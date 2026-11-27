@@ -1,6 +1,6 @@
 # CUDA HooHash V110 FP64 Transform Diagnostic Evidence
 
-Date: 2026-11-27 (Asia/Taipei)  
+Date: 2026-11-27 (Asia/Taipei)
 Result: the diagnostic OpenLibm-compatible route matches pinned Core for all finite `ComplexNonLinear` inputs and the tested `SafeComplexTransform` corpus. Native CUDA FP64 transform parity and full HooHash digest parity remain **not passed**.
 
 ## Host and toolchain
