@@ -620,6 +620,39 @@ def main() -> int:
     )
     if invalid_batch.returncode != 2 or "Invalid live-mining arguments" not in invalid_batch.stderr:
         raise AssertionError("live CLI must reject batch sizes above its documented cap")
+    missing_login_env = subprocess.run(
+        [
+            binary, "--mine", "--endpoint", "stratum+tcp://127.0.0.1:1",
+            "--login-env", "PEPEPOW_LOOPBACK_LOGIN_MISSING",
+            "--extranonce2", "00000000", "--mode", "POOL", "--threads", "1",
+            "--responses", "1", "--max-runtime-seconds", "10",
+        ],
+        capture_output=True, text=True, timeout=5,
+    )
+    if missing_login_env.returncode != 2 or "Invalid live-mining arguments" not in missing_login_env.stderr:
+        raise AssertionError("live CLI must reject an unset login environment variable")
+    invalid_login_env_name = subprocess.run(
+        [
+            binary, "--mine", "--endpoint", "stratum+tcp://127.0.0.1:1",
+            "--login-env", "BAD=NAME", "--extranonce2", "00000000",
+            "--mode", "POOL", "--threads", "1", "--responses", "1",
+            "--max-runtime-seconds", "10",
+        ],
+        capture_output=True, text=True, timeout=5,
+    )
+    if invalid_login_env_name.returncode != 2:
+        raise AssertionError("live CLI must reject malformed environment variable names")
+    conflicting_login_sources = subprocess.run(
+        [
+            binary, "--mine", "--endpoint", "stratum+tcp://127.0.0.1:1",
+            "--login", "mock-wallet.worker", "--login-env", "PEPEPOW_LOOPBACK_LOGIN",
+            "--extranonce2", "00000000", "--mode", "POOL", "--threads", "1",
+            "--responses", "1", "--max-runtime-seconds", "10",
+        ],
+        capture_output=True, text=True, timeout=5,
+    )
+    if conflicting_login_sources.returncode != 2:
+        raise AssertionError("live CLI must reject simultaneous login sources")
     if supports_cuda:
         cuda_without_oracles = subprocess.run(
             [
@@ -680,13 +713,18 @@ def main() -> int:
     server.start()
     command = [
         binary, "--mine", "--endpoint", f"stratum+tcp://127.0.0.1:{port}",
-        "--login", "mock-wallet.worker", "--extranonce2", "00000000",
+        "--login-env", "PEPEPOW_LOOPBACK_LOGIN", "--extranonce2", "00000000",
         "--mode", "POOL", "--threads", "1", "--responses", "2",
         "--max-runtime-seconds", "10", "--batch-size", "10001",
         "--submit-interval-ms", "100",
     ]
+    loopback_env = os.environ.copy()
+    loopback_login = "mock-wallet.worker"
+    loopback_env["PEPEPOW_LOOPBACK_LOGIN"] = loopback_login
     try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=15)
+        result = subprocess.run(
+            command, capture_output=True, text=True, timeout=15, env=loopback_env
+        )
     finally:
         server.join(timeout=2)
     if server.is_alive():
@@ -698,6 +736,8 @@ def main() -> int:
         print(result.stdout, file=sys.stderr)
         print(result.stderr, file=sys.stderr)
         return 1
+    if loopback_login in result.stdout or loopback_login in result.stderr:
+        raise AssertionError("environment-sourced login leaked to CLI output")
     events = [json.loads(line) for line in result.stdout.splitlines() if line.startswith("{")]
     candidates = [item for item in events if item.get("event") == "candidate"]
     duplicate_candidates = [item for item in events if item.get("event") == "duplicate_candidate"]
@@ -708,7 +748,7 @@ def main() -> int:
         raise AssertionError(f"an unchanged notify reset nonce progress: {duplicate_candidates}")
     if len(submissions) != 2 or summary is None or summary.get("accepted") != 2:
         raise AssertionError(f"missing bounded share accounting: {summary}; submits={submissions}")
-    if any(item["params"][0] != "mock-wallet.worker" for item in submissions):
+    if any(item["params"][0] != loopback_login for item in submissions):
         raise AssertionError("submit login did not preserve the authorized worker identity")
     if error_engine:
         run_cuda_error_event(binary, error_engine)

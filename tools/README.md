@@ -195,16 +195,37 @@ inputs to build `pepepow-live-cpu-miner`. The default CPU build remains free of
 this live-session target. The executable opens an external socket only when
 invoked with the explicit `--mine` subcommand.
 
-Example bounded Pool run (replace the example login with the public payout
-address you intend to use):
+Example bounded Pool run using a local environment variable for the public
+payout address:
+
+PowerShell:
+
+```powershell
+$env:PEPEPOW_TEST_LOGIN = 'PUBLIC_ADDRESS.codex-test'
+.\build\reference\pepepow-live-cpu-miner.exe --mine `
+  --endpoint stratum+tcp://pool.example.net:39333 `
+  --login-env PEPEPOW_TEST_LOGIN `
+  --extranonce2 00000000 --mode POOL --threads 1 `
+  --responses 1000 --max-runtime-seconds 1800
+```
+
+Bash:
 
 ```sh
+export PEPEPOW_TEST_LOGIN='PUBLIC_ADDRESS.codex-test'
 build/reference/pepepow-live-cpu-miner --mine \
   --endpoint stratum+tcp://pool.example.net:39333 \
-  --login PUBLIC_ADDRESS.codex-test \
+  --login-env PEPEPOW_TEST_LOGIN \
   --extranonce2 00000000 --mode POOL --threads 1 \
   --responses 1000 --max-runtime-seconds 1800
 ```
+
+`--login-env` accepts one ASCII environment-variable name of up to 128
+characters and reads its value when the live command starts. The value must be
+a valid Stratum login and is not written to CLI output or JSONL events. The
+variable must be set in the process environment; an unset or invalid value
+fails before the network connection is opened. Use either `--login` or
+`--login-env`, not both. The direct `--login` form remains available.
 
 The endpoint parser accepts only `stratum+tcp://HOST:PORT`; TLS, URL
 credentials, paths, and query strings are rejected. DNS resolution uses the
