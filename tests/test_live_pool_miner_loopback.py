@@ -547,6 +547,9 @@ def run_cuda_candidate_submission(binary: str, candidate_engine: str) -> None:
     if candidate.get("job_id") != "cuda-candidate-job" or \
             candidate.get("nonce") != "00000001":
         raise AssertionError(f"candidate identity or nonce was incorrect: {candidate}")
+    if candidate.get("device") != "cuda" or candidate.get("cpu_recheck") != "passed":
+        raise AssertionError(
+            f"candidate omitted successful pinned-Core CPU recheck evidence: {candidate}")
     header_hex = candidate.get("header_hex", "")
     digest_hex = candidate.get("digest_raw", "")
     if len(header_hex) != 160 or any(ch not in "0123456789abcdef" for ch in header_hex):

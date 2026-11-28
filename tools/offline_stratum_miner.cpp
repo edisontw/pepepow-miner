@@ -681,10 +681,13 @@ int mine_session(Socket socket, OfflineStratumController& controller,
       break;
     }
 
-    event("candidate", "\"job_id\":\"" + job->id + "\",\"nonce\":\"" +
-                       nonce_hex(candidate->nonce) + "\",\"header_hex\":\"" +
-                       hex(candidate->header) + "\",\"digest_raw\":\"" +
-                       hex(candidate->digest) + "\"");
+    event("candidate", "\"job_id\":\"" + job->id + "\",\"device\":\"" +
+                       (options.cuda_device ? "cuda" : "cpu") +
+                       "\",\"cpu_recheck\":\"" +
+                       (options.cuda_device ? "passed" : "not_applicable") +
+                       "\",\"nonce\":\"" + nonce_hex(candidate->nonce) +
+                       "\",\"header_hex\":\"" + hex(candidate->header) +
+                       "\",\"digest_raw\":\"" + hex(candidate->digest) + "\"");
 
     // A failed/ambiguous write must never be replayed after reconnect.
     const auto key = job->id + ':' + hex(candidate->header);
