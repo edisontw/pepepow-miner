@@ -888,6 +888,7 @@ int run(const Options& options) {
     unsigned port = options.port;
     std::string transport = "127.0.0.1";
     Socket socket = invalid_socket;
+    pepepow::socket_io::StratumConnectResult connect_result{};
     if (options.live_pool) {
       const auto& endpoint = options.fallback_endpoint && attempt % 2
           ? *options.fallback_endpoint : *options.endpoint;
@@ -895,8 +896,9 @@ int run(const Options& options) {
       port = endpoint.port;
       const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(
           runtime_deadline - Clock::now());
-      socket = connect_stratum_tcp_endpoint(endpoint,
+      connect_result = connect_stratum_tcp_endpoint(endpoint,
           (std::min)(remaining, std::chrono::milliseconds(2000)));
+      socket = connect_result.socket;
     } else {
       port = options.fallback_port && attempt % 2 ? options.fallback_port : options.port;
       socket = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
@@ -926,9 +928,26 @@ int run(const Options& options) {
       }
       close_socket(socket);
     } else if (options.live_pool) {
-      event("connect_failed", "\"endpoint\":\"" + transport +
-                               "\",\"attempt\":" + std::to_string(attempt + 1));
-      std::cerr << "Could not resolve or connect to the Stratum TCP endpoint\n";
+      std::string details = "\"endpoint\":\"" + transport +
+          "\",\"attempt\":" + std::to_string(attempt + 1) +
+          ",\"stage\":\"" + std::string(connect_result.failure_stage) +
+          "\",\"reason\":\"" + std::string(connect_result.failure_reason) + "\"";
+      if (connect_result.error_code != 0)
+        details += ",\"error_code\":" + std::to_string(connect_result.error_code);
+      event("connect_failed", details);
+
+      if (connect_result.failure_stage == "resolve")
+        std::cerr << "Could not resolve the Stratum TCP endpoint";
+      else if (connect_result.failure_stage == "socket")
+        std::cerr << "Could not create a socket for the Stratum TCP endpoint";
+      else
+        std::cerr << "Could not connect to the Stratum TCP endpoint";
+      if (connect_result.failure_reason == "timeout") std::cerr << " (timed out)";
+      else if (connect_result.failure_reason == "busy")
+        std::cerr << " (another resolver request is pending)";
+      if (connect_result.error_code != 0)
+        std::cerr << " (error code " << connect_result.error_code << ")";
+      std::cerr << '\n';
     }
     if (exit_code != 1 || attempt == options.retries || stop_requested) break;
     event("retry_wait", "\"backoff_ms\":" + std::to_string(backoff.count()));
