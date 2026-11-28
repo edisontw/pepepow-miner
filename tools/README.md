@@ -248,6 +248,10 @@ path remains the pinned Core reference; every candidate is computed from the
 complete active 80-byte header. Candidate details and session totals are
 reported as JSONL, but the login/address is not emitted.
 
+Subscribe and authorization failures report the failed handshake stage in the
+JSONL `handshake_failed` event and stderr. The diagnostic omits the login and
+the raw pool response.
+
 This is an experimental single-session feature, not a G1 pass or released
 miner. It does not support TLS, GUI configuration, or unattended operation.
 Run the loopback CTest before using a public endpoint. A live acceptance record

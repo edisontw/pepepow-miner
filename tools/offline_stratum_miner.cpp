@@ -378,14 +378,17 @@ bool wait_handshake_reply(Socket socket, OfflineStratumController& controller,
 
 bool handshake(Socket socket, OfflineStratumController& controller,
                std::uint64_t generation, std::string_view login,
-               std::string_view transport, Clock::time_point runtime_deadline) {
+               std::string_view transport, Clock::time_point runtime_deadline,
+               std::string_view& failed_stage) {
   using Events = OfflineStratumController::WorkEvents;
   using namespace pepepow::socket_io;
+  failed_stage = "subscribe";
   const auto subscribe_deadline = (std::min)(Clock::now() + request_budget, runtime_deadline);
   const auto subscribe = controller.make_subscribe_request();
   if (!subscribe || !send_before(socket, *subscribe, subscribe_deadline, stop_requested) ||
       !wait_handshake_reply(socket, controller, generation, subscribe_deadline, &Events::subscribed))
     return false;
+  failed_stage = "authorize";
   const auto authorize_deadline = (std::min)(Clock::now() + request_budget, runtime_deadline);
   const auto authorize = controller.make_authorize_request(login);
   if (!authorize || !send_before(socket, *authorize, authorize_deadline, stop_requested) ||
@@ -455,10 +458,13 @@ int mine_session(Socket socket, OfflineStratumController& controller,
                  std::string_view transport, Clock::time_point runtime_deadline) {
   using namespace pepepow::socket_io;
   const auto generation = controller.session().session_generation();
-  if (!handshake(socket, controller, generation, options.login, transport, runtime_deadline)) {
-    std::cerr << "Local Stratum subscribe/authorize handshake failed\n";
+  std::string_view failed_stage = "subscribe";
+  if (!handshake(socket, controller, generation, options.login, transport,
+                 runtime_deadline, failed_stage)) {
+    std::cerr << "Local Stratum " << failed_stage << " handshake failed\n";
     if (options.live_pool) event("handshake_failed", "\"transport\":\"" +
-                                  std::string(transport) + "\"");
+                                  std::string(transport) + "\",\"stage\":\"" +
+                                  std::string(failed_stage) + "\"");
     return 1;
   }
   int exit_code = 1;
