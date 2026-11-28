@@ -56,6 +56,8 @@ The shared loopback contract verifies that:
   in CLI output or JSONL events.
 - An unset variable, an empty variable, or a malformed variable name is
   rejected before connecting.
+- A nonempty login containing a control character is rejected before
+  connecting, and the synthetic value is absent from stdout and stderr.
 - Supplying both `--login` and `--login-env` is rejected as invalid input; there
   is no precedence rule.
 - The empty-value failure does not reveal the environment variable name or any

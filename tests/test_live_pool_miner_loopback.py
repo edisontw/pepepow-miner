@@ -646,6 +646,22 @@ def main() -> int:
         raise AssertionError("live CLI must reject an empty login environment variable")
     if "PEPEPOW_LOOPBACK_LOGIN_EMPTY" in empty_login.stdout + empty_login.stderr:
         raise AssertionError("live CLI must not expose the environment variable name on failure")
+    invalid_login_value_env = os.environ.copy()
+    invalid_login_value_env["PEPEPOW_LOOPBACK_LOGIN_INVALID"] = "invalid-login-sentinel\n"
+    invalid_login_value = subprocess.run(
+        [
+            binary, "--mine", "--endpoint", "stratum+tcp://127.0.0.1:1",
+            "--login-env", "PEPEPOW_LOOPBACK_LOGIN_INVALID",
+            "--extranonce2", "00000000", "--mode", "POOL", "--threads", "1",
+            "--responses", "1", "--max-runtime-seconds", "10",
+        ],
+        capture_output=True, text=True, timeout=5, env=invalid_login_value_env,
+    )
+    if invalid_login_value.returncode != 2 or \
+            "Invalid live-mining arguments" not in invalid_login_value.stderr:
+        raise AssertionError("live CLI must reject an invalid login environment value")
+    if "invalid-login-sentinel" in invalid_login_value.stdout + invalid_login_value.stderr:
+        raise AssertionError("live CLI must not leak a rejected login value on failure")
     invalid_login_env_name = subprocess.run(
         [
             binary, "--mine", "--endpoint", "stratum+tcp://127.0.0.1:1",
