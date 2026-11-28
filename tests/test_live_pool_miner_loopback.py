@@ -609,6 +609,12 @@ def main() -> int:
             raise SystemExit("invalid live miner loopback test arguments")
     if (error_engine or cancel_engine or candidate_engine or stale_candidate_engine) and not supports_cuda:
         raise SystemExit("CUDA engine fixtures require --supports-cuda")
+    live_help = subprocess.run(
+        [binary, "--mine", "--help"], capture_output=True, text=True, timeout=5,
+    )
+    if live_help.returncode != 0 or "Explicit live" not in live_help.stdout or \
+            "Invalid live-mining arguments" in live_help.stderr:
+        raise AssertionError("live CLI must show usage for --mine --help without connection settings")
     invalid_batch = subprocess.run(
         [
             binary, "--mine", "--endpoint", "stratum+tcp://127.0.0.1:1",

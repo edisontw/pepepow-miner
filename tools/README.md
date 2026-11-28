@@ -227,6 +227,10 @@ variable must be set in the process environment; an unset or invalid value
 fails before the network connection is opened. Use either `--login` or
 `--login-env`, not both. The direct `--login` form remains available.
 
+To inspect the live-mode options without supplying endpoint or login settings,
+run `pepepow-live-cpu-miner --mine --help` (or `pepepow-live-miner --mine --help`
+for the CUDA product). Help exits before opening a network connection.
+
 The endpoint parser accepts only `stratum+tcp://HOST:PORT`; TLS, URL
 credentials, paths, and query strings are rejected. DNS resolution uses the
 host OS resolver on a detached thread with a one-second deadline, and the

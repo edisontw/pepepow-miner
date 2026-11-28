@@ -980,7 +980,14 @@ int main(int argc, char** argv) {
   const auto process_started = pepepow::SearchClock::now();
   if (argc >= 2 && std::string_view(argv[1]) == "--benchmark")
     return pepepow::run_cpu_benchmark(argc - 1, argv + 1, process_started);
-  if (argc == 2 && std::string_view(argv[1]) == "--help") {
+  const bool general_help = argc == 2 && std::string_view(argv[1]) == "--help";
+#ifdef PEPEPOW_ENABLE_LIVE_POOL_MINER
+  const bool live_help = argc == 3 && std::string_view(argv[1]) == "--mine" &&
+                         std::string_view(argv[2]) == "--help";
+#else
+  constexpr bool live_help = false;
+#endif
+  if (general_help || live_help) {
     std::cout << "Usage: offline_stratum_miner PORT LOGIN START COUNT EXTRANONCE2 "
                  "[--responses N] [--max-ms N] [--scale N] [--retries N]\n"
                  "       [--fallback-port PORT] [--backoff-ms N] [--mode POOL|SOLO] [--threads N]\n"
