@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstdint>
 #include <csignal>
+#include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <optional>
@@ -182,6 +183,21 @@ bool parse_live_options(int argc, char** argv, Options& options) {
     } else if (name == "--login") {
       if (saw_login || !pepepow::encode_authorize_request(1, value)) return false;
       options.login = value;
+      saw_login = true;
+    } else if (name == "--login-env") {
+      if (saw_login || value.empty() || value.size() > 128 ||
+          !((value.front() >= 'A' && value.front() <= 'Z') ||
+            (value.front() >= 'a' && value.front() <= 'z') || value.front() == '_'))
+        return false;
+      for (const char ch : value) {
+        if (!((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
+              (ch >= '0' && ch <= '9') || ch == '_')) return false;
+      }
+      const std::string variable_name(value);
+      const char* const environment_login = std::getenv(variable_name.c_str());
+      if (!environment_login || !*environment_login ||
+          !pepepow::encode_authorize_request(1, environment_login)) return false;
+      options.login = environment_login;
       saw_login = true;
     } else if (name == "--extranonce2") {
       if (saw_extranonce || value.empty() || value.size() > 64 || value.size() % 2 != 0)
@@ -681,10 +697,13 @@ int mine_session(Socket socket, OfflineStratumController& controller,
       break;
     }
 
-    event("candidate", "\"job_id\":\"" + job->id + "\",\"nonce\":\"" +
-                       nonce_hex(candidate->nonce) + "\",\"header_hex\":\"" +
-                       hex(candidate->header) + "\",\"digest_raw\":\"" +
-                       hex(candidate->digest) + "\"");
+    event("candidate", "\"job_id\":\"" + job->id + "\",\"device\":\"" +
+                       (options.cuda_device ? "cuda" : "cpu") +
+                       "\",\"cpu_recheck\":\"" +
+                       (options.cuda_device ? "passed" : "not_applicable") +
+                       "\",\"nonce\":\"" + nonce_hex(candidate->nonce) +
+                       "\",\"header_hex\":\"" + hex(candidate->header) +
+                       "\",\"digest_raw\":\"" + hex(candidate->digest) + "\"");
 
     // A failed/ambiguous write must never be replayed after reconnect.
     const auto key = job->id + ':' + hex(candidate->header);
@@ -974,21 +993,25 @@ int main(int argc, char** argv) {
 #ifdef PEPEPOW_ENABLE_CUDA_PROCESS_SEARCH
     std::cout << "\nExplicit live mode (public TCP only; no TLS):\n"
                  "  pepepow-live-miner --mine --endpoint stratum+tcp://HOST:PORT "
-                 "--login ADDRESS[.WORKER] --extranonce2 HEX --mode POOL|SOLO\n"
+                 "(--login ADDRESS[.WORKER] | --login-env VARIABLE) "
+                 "--extranonce2 HEX --mode POOL|SOLO\n"
                  "      --threads N --responses N --max-runtime-seconds 10..1800\n"
                  "      [--batch-size N] [--submit-interval-ms 100..10000] [--scale N]\n"
                  "      [--retries N] [--fallback-endpoint stratum+tcp://HOST:PORT]\n"
                  "      [--device cpu|cuda --cuda-engine PATH --cpu-oracle PATH]\n"
                  "      [--cuda-batch-size 1..256]\n"
                  "CUDA candidates are checked again by the pinned-Core CPU path.\n"
+                 "--login-env reads the login from the named environment variable and never logs its value.\n"
                  "The public endpoint is contacted only with the explicit --mine command.\n";
 #else
     std::cout << "\nExplicit live CPU mode (public TCP only; no TLS):\n"
                  "  pepepow-live-cpu-miner --mine --endpoint stratum+tcp://HOST:PORT "
-                 "--login ADDRESS[.WORKER] --extranonce2 HEX --mode POOL|SOLO\n"
+                 "(--login ADDRESS[.WORKER] | --login-env VARIABLE) "
+                 "--extranonce2 HEX --mode POOL|SOLO\n"
                  "      --threads N --responses N --max-runtime-seconds 10..1800\n"
                  "      [--batch-size N] [--submit-interval-ms 100..10000] [--scale N]\n"
                  "      [--retries N] [--fallback-endpoint stratum+tcp://HOST:PORT]\n"
+                 "--login-env reads the login from the named environment variable and never logs its value.\n"
                  "The public endpoint is contacted only with the explicit --mine command.\n";
 #endif
 #endif

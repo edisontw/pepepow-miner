@@ -547,6 +547,9 @@ def run_cuda_candidate_submission(binary: str, candidate_engine: str) -> None:
     if candidate.get("job_id") != "cuda-candidate-job" or \
             candidate.get("nonce") != "00000001":
         raise AssertionError(f"candidate identity or nonce was incorrect: {candidate}")
+    if candidate.get("device") != "cuda" or candidate.get("cpu_recheck") != "passed":
+        raise AssertionError(
+            f"candidate omitted successful pinned-Core CPU recheck evidence: {candidate}")
     header_hex = candidate.get("header_hex", "")
     digest_hex = candidate.get("digest_raw", "")
     if len(header_hex) != 160 or any(ch not in "0123456789abcdef" for ch in header_hex):
@@ -617,6 +620,70 @@ def main() -> int:
     )
     if invalid_batch.returncode != 2 or "Invalid live-mining arguments" not in invalid_batch.stderr:
         raise AssertionError("live CLI must reject batch sizes above its documented cap")
+    missing_login_env = subprocess.run(
+        [
+            binary, "--mine", "--endpoint", "stratum+tcp://127.0.0.1:1",
+            "--login-env", "PEPEPOW_LOOPBACK_LOGIN_MISSING",
+            "--extranonce2", "00000000", "--mode", "POOL", "--threads", "1",
+            "--responses", "1", "--max-runtime-seconds", "10",
+        ],
+        capture_output=True, text=True, timeout=5,
+    )
+    if missing_login_env.returncode != 2 or "Invalid live-mining arguments" not in missing_login_env.stderr:
+        raise AssertionError("live CLI must reject an unset login environment variable")
+    empty_login_env = os.environ.copy()
+    empty_login_env["PEPEPOW_LOOPBACK_LOGIN_EMPTY"] = ""
+    empty_login = subprocess.run(
+        [
+            binary, "--mine", "--endpoint", "stratum+tcp://127.0.0.1:1",
+            "--login-env", "PEPEPOW_LOOPBACK_LOGIN_EMPTY",
+            "--extranonce2", "00000000", "--mode", "POOL", "--threads", "1",
+            "--responses", "1", "--max-runtime-seconds", "10",
+        ],
+        capture_output=True, text=True, timeout=5, env=empty_login_env,
+    )
+    if empty_login.returncode != 2 or "Invalid live-mining arguments" not in empty_login.stderr:
+        raise AssertionError("live CLI must reject an empty login environment variable")
+    if "PEPEPOW_LOOPBACK_LOGIN_EMPTY" in empty_login.stdout + empty_login.stderr:
+        raise AssertionError("live CLI must not expose the environment variable name on failure")
+    invalid_login_value_env = os.environ.copy()
+    invalid_login_value_env["PEPEPOW_LOOPBACK_LOGIN_INVALID"] = "invalid-login-sentinel\n"
+    invalid_login_value = subprocess.run(
+        [
+            binary, "--mine", "--endpoint", "stratum+tcp://127.0.0.1:1",
+            "--login-env", "PEPEPOW_LOOPBACK_LOGIN_INVALID",
+            "--extranonce2", "00000000", "--mode", "POOL", "--threads", "1",
+            "--responses", "1", "--max-runtime-seconds", "10",
+        ],
+        capture_output=True, text=True, timeout=5, env=invalid_login_value_env,
+    )
+    if invalid_login_value.returncode != 2 or \
+            "Invalid live-mining arguments" not in invalid_login_value.stderr:
+        raise AssertionError("live CLI must reject an invalid login environment value")
+    if "invalid-login-sentinel" in invalid_login_value.stdout + invalid_login_value.stderr:
+        raise AssertionError("live CLI must not leak a rejected login value on failure")
+    invalid_login_env_name = subprocess.run(
+        [
+            binary, "--mine", "--endpoint", "stratum+tcp://127.0.0.1:1",
+            "--login-env", "BAD=NAME", "--extranonce2", "00000000",
+            "--mode", "POOL", "--threads", "1", "--responses", "1",
+            "--max-runtime-seconds", "10",
+        ],
+        capture_output=True, text=True, timeout=5,
+    )
+    if invalid_login_env_name.returncode != 2:
+        raise AssertionError("live CLI must reject malformed environment variable names")
+    conflicting_login_sources = subprocess.run(
+        [
+            binary, "--mine", "--endpoint", "stratum+tcp://127.0.0.1:1",
+            "--login", "mock-wallet.worker", "--login-env", "PEPEPOW_LOOPBACK_LOGIN",
+            "--extranonce2", "00000000", "--mode", "POOL", "--threads", "1",
+            "--responses", "1", "--max-runtime-seconds", "10",
+        ],
+        capture_output=True, text=True, timeout=5,
+    )
+    if conflicting_login_sources.returncode != 2:
+        raise AssertionError("live CLI must reject simultaneous login sources")
     if supports_cuda:
         cuda_without_oracles = subprocess.run(
             [
@@ -677,13 +744,18 @@ def main() -> int:
     server.start()
     command = [
         binary, "--mine", "--endpoint", f"stratum+tcp://127.0.0.1:{port}",
-        "--login", "mock-wallet.worker", "--extranonce2", "00000000",
+        "--login-env", "PEPEPOW_LOOPBACK_LOGIN", "--extranonce2", "00000000",
         "--mode", "POOL", "--threads", "1", "--responses", "2",
         "--max-runtime-seconds", "10", "--batch-size", "10001",
         "--submit-interval-ms", "100",
     ]
+    loopback_env = os.environ.copy()
+    loopback_login = "mock-wallet.worker"
+    loopback_env["PEPEPOW_LOOPBACK_LOGIN"] = loopback_login
     try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=15)
+        result = subprocess.run(
+            command, capture_output=True, text=True, timeout=15, env=loopback_env
+        )
     finally:
         server.join(timeout=2)
     if server.is_alive():
@@ -695,6 +767,8 @@ def main() -> int:
         print(result.stdout, file=sys.stderr)
         print(result.stderr, file=sys.stderr)
         return 1
+    if loopback_login in result.stdout or loopback_login in result.stderr:
+        raise AssertionError("environment-sourced login leaked to CLI output")
     events = [json.loads(line) for line in result.stdout.splitlines() if line.startswith("{")]
     candidates = [item for item in events if item.get("event") == "candidate"]
     duplicate_candidates = [item for item in events if item.get("event") == "duplicate_candidate"]
@@ -705,7 +779,7 @@ def main() -> int:
         raise AssertionError(f"an unchanged notify reset nonce progress: {duplicate_candidates}")
     if len(submissions) != 2 or summary is None or summary.get("accepted") != 2:
         raise AssertionError(f"missing bounded share accounting: {summary}; submits={submissions}")
-    if any(item["params"][0] != "mock-wallet.worker" for item in submissions):
+    if any(item["params"][0] != loopback_login for item in submissions):
         raise AssertionError("submit login did not preserve the authorized worker identity")
     if error_engine:
         run_cuda_error_event(binary, error_engine)

@@ -33,12 +33,18 @@ Example command shape:
 ```text
 pepepow-live-miner --mine \
   --endpoint stratum+tcp://HOST:PORT \
-  --login ADDRESS.WORKER --extranonce2 00000000 --mode POOL \
+  --login-env PEPEPOW_TEST_LOGIN --extranonce2 00000000 --mode POOL \
   --threads 1 --responses 1 --max-runtime-seconds 30 \
   --device cuda --cuda-engine PATH_TO_CUDA_ENGINE \
   --cpu-oracle PATH_TO_PINNED_CORE_DIGEST_ORACLE \
   --cuda-batch-size 128
 ```
+
+Set `PEPEPOW_TEST_LOGIN` in the process environment before invoking the miner.
+The explicit `--login ADDRESS.WORKER` form remains supported; the two login
+options cannot be combined. An unset, empty, or invalid environment value is
+rejected before connecting, and the environment-sourced value is not emitted
+in CLI output or JSONL events.
 
 This command opens a network connection only when explicitly invoked with
 `--mine`. Do not use it for a production pool or real-share acceptance until
