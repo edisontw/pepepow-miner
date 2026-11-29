@@ -31,6 +31,13 @@ int main() {
 
   cursor.reset();
   CHECK(cursor.next_nonce() == 0 && !cursor.exhausted());
+  CHECK(cursor.restore_next_nonce(12345));
+  CHECK(cursor.next_nonce() == 12345 && !cursor.exhausted());
+  CHECK(!cursor.restore_next_nonce(stratum_nonce_space_size + 1));
+  CHECK(cursor.next_nonce() == 12345);
+  CHECK(cursor.restore_next_nonce(stratum_nonce_space_size));
+  CHECK(cursor.exhausted());
+  cursor.reset();
   batch = cursor.reserve(8);
   CHECK(batch && batch->start == 0 && batch->count == 8);
   CHECK(cursor.advance_after_candidate(7));

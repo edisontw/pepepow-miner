@@ -39,6 +39,19 @@ if(BUILD_TESTING)
     TIMEOUT 8
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+  foreach(scale IN ITEMS 1.0 1.25 1.5 1.75 2.0)
+    string(REPLACE "." "_" scale_label "${scale}")
+    add_test(NAME desktop_alpha_layout_${scale_label}_english
+      COMMAND pepepow-desktop-alpha --self-test-layout --self-test-en)
+    add_test(NAME desktop_alpha_layout_${scale_label}_traditional_chinese
+      COMMAND pepepow-desktop-alpha --self-test-layout --self-test-zh)
+    set_tests_properties(
+      desktop_alpha_layout_${scale_label}_english
+      desktop_alpha_layout_${scale_label}_traditional_chinese
+      PROPERTIES TIMEOUT 10
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=${scale}")
+  endforeach()
+
   add_executable(desktop-alpha-fake-cli tests/fake_live_miner_cli.cpp)
   target_compile_features(desktop-alpha-fake-cli PRIVATE cxx_std_20)
   target_link_libraries(desktop-alpha-fake-cli PRIVATE Qt6::Core)

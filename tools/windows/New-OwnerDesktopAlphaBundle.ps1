@@ -302,7 +302,7 @@ Set-Content -LiteralPath (Join-Path $outputPath "THIRD-PARTY-DLLS.txt") -Value $
 
 $sourceSha = (& git -C $repoRoot rev-parse HEAD).Trim()
 $bundleGuide = @"
-PEPEPOW Miner — Private Windows Desktop Alpha (Owner testing only)
+PEPEPOW Miner — Private Windows Desktop Alpha v0.1.1 (Owner testing only)
 
 This local bundle is not an official release. Do not publish or redistribute it.
 Distribution License Compliance remains an independent pre-release gate.
@@ -310,7 +310,9 @@ Distribution License Compliance remains an independent pre-release gate.
 Start: double-click Start-OwnerDesktopAlpha.cmd, or run pepepow-desktop-alpha.exe.
 The application opens with Miner CLI selected and never starts mining automatically.
 Mock simulation is in Developer options and never contacts a pool or mines.
-Choose POOL or SOLO; the PEPEPOW LAB preset selects its matching endpoint, or choose
+Choose Continuous mining for a normal session. It runs until Stop, Exit, or an
+unrecoverable error. Bounded test is for acceptance runs and supports up to seven
+days. Choose POOL or SOLO; the PEPEPOW LAB preset selects its matching endpoint, or choose
 Custom endpoint for another Stratum pool. Enter a public payout address, select CPU
 or NVIDIA CUDA, then press Start mining explicitly.
 

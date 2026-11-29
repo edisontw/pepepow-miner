@@ -10,7 +10,7 @@ PEPEPOW Miner aims to make mining on Windows and Linux easier to start, understa
 
 [PEPEPOW website](https://pepepow.net/) · [Development progress](docs/DEVELOPMENT_STATUS.md) · [Report an issue](https://github.com/edisontw/pepepow-miner/issues)
 
-> **Pre-release:** The repository includes an explicitly invoked, bounded CPU live-pool validation mode and experimental CUDA components. They are not a supported production miner; no downloadable binary is available.
+> **Pre-release:** The repository includes explicitly invoked continuous and bounded CPU live-pool modes plus experimental CUDA components. They are not a supported production miner; no downloadable binary is available.
 
 ## What makes it different?
 
@@ -38,9 +38,9 @@ CPU support comes first. GPU acceleration and desktop packaging will follow sepa
 
 ## Download and testing
 
-There is no supported public binary release at this stage. Live-pool validation requires explicit CLI flags and bounded settings; the experimental tools are not for production mining.
+There is no supported public binary release at this stage. Live-pool use requires explicit CLI flags and an explicit continuous or bounded run mode; the experimental tools are not for production mining.
 
-Developers can find reproducible build and offline test instructions in the [CLI tools guide](tools/README.md). Follow the bounded validation instructions for explicitly authorized live-pool tests; do not use these experimental tools for production mining.
+Developers can find reproducible build and offline test instructions in the [CLI tools guide](tools/README.md). Use bounded mode for authorized acceptance runs and continuous mode only when the operator intends to run until Stop or an unrecoverable error; these experimental tools are not for production mining.
 
 ## User privacy and trust
 

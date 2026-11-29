@@ -1,5 +1,6 @@
 #include <QApplication>
 #include <QAction>
+#include <QBoxLayout>
 #include <QCheckBox>
 #include <QColor>
 #include <QComboBox>
@@ -11,6 +12,7 @@
 #include <QFormLayout>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFontMetricsF>
 #include <QFrame>
 #include <QHash>
 #include <QGroupBox>
@@ -28,6 +30,7 @@
 #include <QPlainTextEdit>
 #include <QPen>
 #include <QPushButton>
+#include <QResizeEvent>
 #include <QScrollArea>
 #include <QSettings>
 #include <QSizePolicy>
@@ -124,11 +127,15 @@ class DesktopTranslator final : public QTranslator {
   static const QHash<QString, QString>& translations() {
     static const QHash<QString, QString> table{
         {QStringLiteral("PEPEPOW Miner - Desktop Alpha"), QStringLiteral("PEPEPOW Miner - 桌面 Alpha")},
-        {QStringLiteral("Desktop Alpha v0.1"), QStringLiteral("桌面 Alpha v0.1")},
+        {QStringLiteral("Desktop Alpha v0.1.1"), QStringLiteral("桌面 Alpha v0.1.1")},
         {QStringLiteral("MOCK BACKEND - simulation only; no mining and no network connection."), QStringLiteral("模擬後端：僅供模擬，不挖礦、不連線。")},
         {QStringLiteral("CLI BACKEND - Start launches the selected miner process; no mining starts automatically."), QStringLiteral("CLI 後端：按下開始才會執行所選礦工；不會自動挖礦。")},
         {QStringLiteral("Mining settings"), QStringLiteral("挖礦設定")},
         {QStringLiteral("Mining setup"), QStringLiteral("挖礦設定")},
+        {QStringLiteral("Mining run"), QStringLiteral("挖礦模式")},
+        {QStringLiteral("Continuous mining"), QStringLiteral("持續挖礦")},
+        {QStringLiteral("Bounded test"), QStringLiteral("限時測試")},
+        {QStringLiteral("Reconnect attempts"), QStringLiteral("重連次數")},
         {QStringLiteral("Local miner with clear start and stop controls."), QStringLiteral("提供明確啟動與停止控制的本機礦工。")},
         {QStringLiteral("Backend"), QStringLiteral("後端")},
         {QStringLiteral("Miner CLI"), QStringLiteral("礦工 CLI")},
@@ -171,6 +178,10 @@ class DesktopTranslator final : public QTranslator {
         {QStringLiteral("Max answered shares"), QStringLiteral("已回應份額上限")},
         {QStringLiteral("Runtime limit"), QStringLiteral("執行時間上限")},
         {QStringLiteral("Maximum run time"), QStringLiteral("最長執行時間")},
+        {QStringLiteral("5 minutes"), QStringLiteral("5 分鐘")},
+        {QStringLiteral("15 minutes"), QStringLiteral("15 分鐘")},
+        {QStringLiteral("30 minutes"), QStringLiteral("30 分鐘")},
+        {QStringLiteral("60 minutes"), QStringLiteral("60 分鐘")},
         {QStringLiteral("CUDA batch size"), QStringLiteral("CUDA 批次大小")},
         {QStringLiteral("Language"), QStringLiteral("語言")},
         {QStringLiteral("CPU miner"), QStringLiteral("CPU 礦工")},
@@ -194,6 +205,29 @@ class DesktopTranslator final : public QTranslator {
         {QStringLiteral("Not connected"), QStringLiteral("尚未連線")},
         {QStringLiteral("Live status"), QStringLiteral("即時狀態")},
         {QStringLiteral("Hashrate history"), QStringLiteral("算力歷史")},
+        {QStringLiteral("Search rate"), QStringLiteral("搜尋速度")},
+        {QStringLiteral("Accepted work rate"), QStringLiteral("有效工作速度")},
+        {QStringLiteral("Elapsed time"), QStringLiteral("經過時間")},
+        {QStringLiteral("Waiting for samples"), QStringLiteral("等待速度樣本")},
+        {QStringLiteral("Running — history updates once per second."), QStringLiteral("執行中 — 每秒更新歷史資料。")},
+        {QStringLiteral("Stopped — history is retained."), QStringLiteral("已停止 — 保留本次歷史資料。")},
+        {QStringLiteral("Mock simulation — no mining history."), QStringLiteral("模擬模式 — 不會產生挖礦歷史資料。")},
+        {QStringLiteral("Continuous mining is active; press Stop to finish."), QStringLiteral("持續挖礦中；按「停止」結束。")},
+        {QStringLiteral("Bounded test is running."), QStringLiteral("限時測試執行中。")},
+        {QStringLiteral("Bounded test finished after reaching its response goal."), QStringLiteral("限時測試已達回應份額數目標並完成。")},
+        {QStringLiteral("Bounded test reached its runtime limit."), QStringLiteral("限時測試已達執行時間上限。")},
+        {QStringLiteral("Mining stopped by the user."), QStringLiteral("使用者已停止挖礦。")},
+        {QStringLiteral("Mining stopped by an operating system interrupt."), QStringLiteral("挖礦因作業系統中斷訊號停止。")},
+        {QStringLiteral("The miner exhausted its reconnect attempts."), QStringLiteral("礦工已用完重連次數。")},
+        {QStringLiteral("Mining stopped after an unrecoverable connection or protocol error."), QStringLiteral("挖礦因無法復原的連線或通訊協定錯誤停止。")},
+        {QStringLiteral("Mining stopped because the stop-file watcher failed."), QStringLiteral("挖礦因停止檔監看器錯誤而停止。")},
+        {QStringLiteral("Mining stopped because the nonce space was exhausted."), QStringLiteral("Nonce 空間耗盡，挖礦已停止。")},
+        {QStringLiteral("Mining stopped because the nonce cursor failed."), QStringLiteral("Nonce 游標錯誤，挖礦已停止。")},
+        {QStringLiteral("Mining stopped because the CUDA search engine failed."), QStringLiteral("CUDA 搜尋引擎錯誤，挖礦已停止。")},
+        {QStringLiteral("Mining stopped because the pool job was invalid."), QStringLiteral("礦池工作資料無效，挖礦已停止。")},
+        {QStringLiteral("Mining stopped to prevent replay after too many unresolved submissions."), QStringLiteral("未確認的提交數過多，為避免重複提交，挖礦已安全停止。")},
+        {QStringLiteral("Miner process exited without a stop reason (exit %1)."), QStringLiteral("礦工程序未提供停止原因即結束（代碼 %1）。")},
+        {QStringLiteral("Mining stopped: %1."), QStringLiteral("挖礦停止原因：%1。")},
         {QStringLiteral("Starting"), QStringLiteral("啟動中")},
         {QStringLiteral("Connecting"), QStringLiteral("連線中")},
         {QStringLiteral("Authorized"), QStringLiteral("已授權")},
@@ -240,9 +274,6 @@ class DesktopTranslator final : public QTranslator {
         {QStringLiteral("Could not connect to the configured Stratum endpoint; check the endpoint and network.%1"), QStringLiteral("無法連線至設定的 Stratum 端點；請檢查端點及網路。%1")},
         {QStringLiteral("Connection failed (%1: %2)%3"), QStringLiteral("連線失敗（%1：%2）%3")},
         {QStringLiteral("Reconnecting in %1 ms (retry %2)%3"), QStringLiteral("將於 %1 毫秒後重試連線（第 %2 次）%3")},
-        {QStringLiteral("Connection retry limit reached. %1"), QStringLiteral("已達連線重試上限。%1")},
-        {QStringLiteral("Mining stopped after a protocol or search failure; review the event log.%1"),
-         QStringLiteral("挖礦因通訊協定或搜尋錯誤停止；請查看事件記錄。%1")},
         {QStringLiteral("Searching job %1%2"), QStringLiteral("正在搜尋工作 %1%2")},
         {QStringLiteral("New job received%1"), QStringLiteral("已收到新工作%1")},
         {QStringLiteral("%1 H/s%2"), QStringLiteral("%1 H/s%2")},
@@ -366,26 +397,42 @@ class MockMinerBackend final : public QObject {
 class HashrateHistoryChart final : public QWidget {
  public:
   struct Sample {
+    qint64 elapsed_seconds = 0;
     double search_hps = 0;
     double accepted_hps = std::numeric_limits<double>::quiet_NaN();
   };
 
   explicit HashrateHistoryChart(QWidget* parent = nullptr) : QWidget(parent) {
-    setMinimumHeight(170);
-    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    setMinimumHeight(330);
+    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::MinimumExpanding);
     setObjectName(QStringLiteral("hashrateHistoryChart"));
   }
 
-  static constexpr qsizetype max_samples = 120;
+  static constexpr qsizetype max_samples = 3600;
 
-  void append_sample(double search_hps, double accepted_hps) {
+  void append_sample(qint64 elapsed_seconds, double search_hps, double accepted_hps) {
     if (!std::isfinite(search_hps) || search_hps < 0) search_hps = 0;
     if (!std::isfinite(accepted_hps) || accepted_hps < 0)
       accepted_hps = std::numeric_limits<double>::quiet_NaN();
-    samples_.append({search_hps, accepted_hps});
+    if (!samples_.isEmpty() && elapsed_seconds < samples_.back().elapsed_seconds) return;
+    if (!samples_.isEmpty() && elapsed_seconds == samples_.back().elapsed_seconds) {
+      samples_.back() = {elapsed_seconds, search_hps, accepted_hps};
+      update();
+      return;
+    }
+    samples_.append({elapsed_seconds, search_hps, accepted_hps});
     while (samples_.size() > max_samples) samples_.removeFirst();
     update();
   }
+
+  void set_window_minutes(int minutes) {
+    if (minutes != 5 && minutes != 15 && minutes != 30 && minutes != 60) return;
+    if (window_minutes_ == minutes) return;
+    window_minutes_ = minutes;
+    update();
+  }
+
+  int window_minutes() const { return window_minutes_; }
 
   void clear_samples() {
     samples_.clear();
@@ -394,83 +441,217 @@ class HashrateHistoryChart final : public QWidget {
 
   qsizetype sample_count() const { return samples_.size(); }
 
+  bool layout_fits_for_test(const QSize& test_size) const {
+    const auto layout = calculate_layout(test_size, QFontMetricsF(font()));
+    const QRectF bounds(QPointF(0, 0), QSizeF(test_size));
+    return layout.search.plot.width() > 0 && layout.accepted.plot.width() > 0 &&
+        layout.search.plot.height() >= QFontMetricsF(font()).height() * 2 &&
+        layout.accepted.plot.height() >= QFontMetricsF(font()).height() * 2 &&
+        bounds.contains(layout.search.title) && bounds.contains(layout.accepted.title) &&
+        bounds.contains(layout.search.plot) && bounds.contains(layout.accepted.plot) &&
+        bounds.contains(layout.search.y_labels) && bounds.contains(layout.accepted.y_labels) &&
+        bounds.contains(QRectF(0, layout.time_tick_top, test_size.width(),
+                              QFontMetricsF(font()).height())) &&
+        bounds.contains(layout.elapsed_title);
+  }
+
+  bool units_scale_for_test() const {
+    return unit_name(unit_scale(999.9)) == QStringLiteral("H/s") &&
+        unit_name(unit_scale(1000.0)) == QStringLiteral("kH/s") &&
+        unit_name(unit_scale(1.0e6)) == QStringLiteral("MH/s") &&
+        unit_name(unit_scale(1.0e9)) == QStringLiteral("GH/s");
+  }
+
  protected:
   void paintEvent(QPaintEvent*) override {
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
     painter.fillRect(rect(), QColor(QStringLiteral("#ffffff")));
 
-    const QRectF plot = QRectF(rect()).adjusted(48, 12, -12, -27);
-    painter.setPen(QPen(QColor(QStringLiteral("#d8dee9")), 1));
-    for (int row = 0; row <= 3; ++row) {
-      const auto y = plot.top() + (plot.height() * row / 3.0);
-      painter.drawLine(QPointF(plot.left(), y), QPointF(plot.right(), y));
+    const QFontMetricsF metrics(painter.font());
+    const auto layout = calculate_layout(size(), metrics);
+    draw_panel(painter, metrics, layout.search, tr("Search rate"), QColor(QStringLiteral("#2563eb")),
+               false);
+    draw_panel(painter, metrics, layout.accepted, tr("Accepted work rate"),
+               QColor(QStringLiteral("#d97706")), true);
+    painter.setPen(QColor(QStringLiteral("#475467")));
+    const auto last_elapsed = samples_.isEmpty() ? 0 : samples_.back().elapsed_seconds;
+    const auto first_elapsed = qMax<qint64>(0, last_elapsed - window_minutes_ * 60);
+    const auto interval = qMax<qint64>(1, last_elapsed - first_elapsed);
+    for (int tick = 0; tick <= 2; ++tick) {
+      const auto elapsed = first_elapsed + interval * tick / 2;
+      const auto text = format_elapsed(elapsed);
+      const auto x = layout.search.plot.left() +
+          layout.search.plot.width() * static_cast<qreal>(tick) / 2.0;
+      const auto width = metrics.horizontalAdvance(text) + 4.0;
+      QRectF label(x - (tick == 0 ? 0 : tick == 2 ? width : width / 2.0),
+                   layout.time_tick_top, width, metrics.height());
+      painter.drawText(label, (tick == 0 ? Qt::AlignLeft : tick == 2 ? Qt::AlignRight
+                                                                  : Qt::AlignHCenter) |
+                                   Qt::AlignVCenter,
+                       text);
     }
-    painter.setPen(QColor(QStringLiteral("#667085")));
-    painter.drawText(QRectF(0, plot.top() - 8, 42, 18), Qt::AlignRight,
-                     QStringLiteral("H/s"));
-
-    double maximum = 0;
-    for (const auto& sample : samples_) {
-      maximum = qMax(maximum, sample.search_hps);
-      if (std::isfinite(sample.accepted_hps))
-        maximum = qMax(maximum, sample.accepted_hps);
-    }
-    maximum = qMax(maximum, 1.0);
-    for (int row = 0; row <= 3; ++row) {
-      const auto value = maximum * (3 - row) / 3.0;
-      const auto y = plot.top() + (plot.height() * row / 3.0);
-      painter.drawText(QRectF(0, y - 8, 42, 16), Qt::AlignRight | Qt::AlignVCenter,
-                       QString::number(value, 'f', value < 100 ? 1 : 0));
-    }
-
-    if (samples_.isEmpty()) {
-      painter.setPen(QColor(QStringLiteral("#667085")));
-      painter.drawText(plot, Qt::AlignCenter, tr("No accepted shares yet"));
-      return;
-    }
-
-    const auto point_for = [&](qsizetype index, double value) {
-      const auto x_fraction = samples_.size() <= 1 ? 1.0 :
-          static_cast<double>(index) / static_cast<double>(samples_.size() - 1);
-      return QPointF(plot.left() + plot.width() * x_fraction,
-                     plot.bottom() - plot.height() * value / maximum);
-    };
-    QPainterPath search_path;
-    QPainterPath accepted_path;
-    bool search_started = false;
-    bool accepted_started = false;
-    for (qsizetype i = 0; i < samples_.size(); ++i) {
-      const auto search_point = point_for(i, samples_[i].search_hps);
-      if (!search_started) {
-        search_path.moveTo(search_point);
-        search_started = true;
-      } else {
-        search_path.lineTo(search_point);
-      }
-      if (std::isfinite(samples_[i].accepted_hps)) {
-        const auto accepted_point = point_for(i, samples_[i].accepted_hps);
-        if (!accepted_started) {
-          accepted_path.moveTo(accepted_point);
-          accepted_started = true;
-        } else {
-          accepted_path.lineTo(accepted_point);
-        }
-      } else {
-        accepted_started = false;
-      }
-    }
-    painter.setPen(QPen(QColor(QStringLiteral("#2563eb")), 2));
-    painter.drawPath(search_path);
-    painter.setPen(QPen(QColor(QStringLiteral("#d97706")), 2));
-    painter.drawPath(accepted_path);
-    painter.setPen(QColor(QStringLiteral("#667085")));
-    painter.drawText(QRectF(plot.left(), plot.bottom() + 5, plot.width(), 18),
-                     Qt::AlignLeft, tr("Last 120 samples"));
+    painter.drawText(layout.elapsed_title, Qt::AlignHCenter | Qt::AlignVCenter,
+                     tr("Elapsed time"));
   }
 
  private:
+  struct PanelLayout {
+    QRectF title;
+    QRectF plot;
+    QRectF y_labels;
+    double maximum = 1.0;
+    double scale = 1.0;
+    QString unit;
+  };
+
+  struct ChartLayout {
+    PanelLayout search;
+    PanelLayout accepted;
+    QRectF elapsed_title;
+    qreal time_tick_top = 0;
+  };
+
+  static double unit_scale(double maximum) {
+    if (maximum >= 1.0e9) return 1.0e9;
+    if (maximum >= 1.0e6) return 1.0e6;
+    if (maximum >= 1.0e3) return 1.0e3;
+    return 1.0;
+  }
+
+  static QString unit_name(double scale) {
+    if (scale >= 1.0e9) return QStringLiteral("GH/s");
+    if (scale >= 1.0e6) return QStringLiteral("MH/s");
+    if (scale >= 1.0e3) return QStringLiteral("kH/s");
+    return QStringLiteral("H/s");
+  }
+
+  static QString format_elapsed(qint64 seconds) {
+    const auto hours = seconds / 3600;
+    const auto minutes = (seconds / 60) % 60;
+    const auto remainder = seconds % 60;
+    return QStringLiteral("%1:%2:%3")
+        .arg(hours, 2, 10, QLatin1Char('0'))
+        .arg(minutes, 2, 10, QLatin1Char('0'))
+        .arg(remainder, 2, 10, QLatin1Char('0'));
+  }
+
+  double series_maximum(bool accepted) const {
+    const auto last_elapsed = samples_.isEmpty() ? 0 : samples_.back().elapsed_seconds;
+    const auto first_elapsed = qMax<qint64>(0, last_elapsed - window_minutes_ * 60);
+    double maximum = 0.0;
+    for (const auto& sample : samples_) {
+      if (sample.elapsed_seconds < first_elapsed) continue;
+      const auto value = accepted ? sample.accepted_hps : sample.search_hps;
+      if (std::isfinite(value)) maximum = qMax(maximum, value);
+    }
+    return qMax(maximum, 1.0);
+  }
+
+  ChartLayout calculate_layout(const QSizeF& area, const QFontMetricsF& metrics) const {
+    const qreal font_height = metrics.height();
+    const qreal outer_top = 4.0;
+    const qreal outer_bottom = font_height * 2.0 + 10.0;
+    const qreal panel_gap = qMax(8.0, font_height * 0.6);
+    const qreal panel_title_height = font_height + 5.0;
+    const qreal tick_padding = font_height / 2.0 + 2.0;
+    const double search_maximum = series_maximum(false);
+    const double accepted_maximum = series_maximum(true);
+    const double search_scale = unit_scale(search_maximum);
+    const double accepted_scale = unit_scale(accepted_maximum);
+    const auto search_tick = QString::number(search_maximum / search_scale, 'g', 4);
+    const auto accepted_tick = QString::number(accepted_maximum / accepted_scale, 'g', 4);
+    const qreal y_label_width = qMax(metrics.horizontalAdvance(search_tick),
+                                     metrics.horizontalAdvance(accepted_tick)) + 12.0;
+    const qreal plot_left = y_label_width;
+    const qreal plot_right = qMax(plot_left + 10.0, area.width() - 8.0);
+    const qreal panel_height = qMax(0.0,
+        (area.height() - outer_top - outer_bottom - panel_gap) / 2.0);
+    const auto make_panel = [&](int index, double maximum, double scale) {
+      PanelLayout panel;
+      const qreal panel_top = outer_top + index * (panel_height + panel_gap);
+      panel.title = QRectF(plot_left, panel_top,
+                           qMax(0.0, plot_right - plot_left), panel_title_height);
+      const qreal plot_top = panel_top + panel_title_height + tick_padding;
+      const qreal plot_bottom = panel_top + panel_height - tick_padding;
+      panel.plot = QRectF(plot_left, plot_top, qMax(0.0, plot_right - plot_left),
+                          qMax(0.0, plot_bottom - plot_top));
+      panel.y_labels = QRectF(0, plot_top - font_height / 2.0,
+                             qMax(0.0, y_label_width - 5.0),
+                             qMax(0.0, plot_bottom - plot_top + font_height));
+      panel.maximum = maximum;
+      panel.scale = scale;
+      panel.unit = unit_name(scale);
+      return panel;
+    };
+    ChartLayout layout;
+    layout.search = make_panel(0, search_maximum, search_scale);
+    layout.accepted = make_panel(1, accepted_maximum, accepted_scale);
+    layout.time_tick_top = area.height() - outer_bottom + 1.0;
+    layout.elapsed_title = QRectF(plot_left, area.height() - font_height - 3.0,
+                                  qMax(0.0, plot_right - plot_left), font_height);
+    return layout;
+  }
+
+  void draw_panel(QPainter& painter, const QFontMetricsF& metrics,
+                  const PanelLayout& panel, const QString& caption,
+                  const QColor& color, bool accepted) const {
+    painter.setPen(color);
+    painter.drawText(panel.title, Qt::AlignLeft | Qt::AlignVCenter, caption);
+    painter.drawText(panel.title, Qt::AlignRight | Qt::AlignVCenter, panel.unit);
+    painter.setPen(QPen(QColor(QStringLiteral("#d8dee9")), 1));
+    for (int tick = 0; tick <= 3; ++tick) {
+      const qreal fraction = static_cast<qreal>(tick) / 3.0;
+      const auto y = panel.plot.top() + panel.plot.height() * fraction;
+      painter.drawLine(QPointF(panel.plot.left(), y), QPointF(panel.plot.right(), y));
+      const auto value = panel.maximum * (3.0 - tick) / 3.0 / panel.scale;
+      const auto label = QString::number(value, 'g', 4);
+      const auto label_rect = QRectF(panel.y_labels.left(), y - metrics.height() / 2.0,
+                                     panel.y_labels.width(), metrics.height());
+      painter.setPen(QColor(QStringLiteral("#667085")));
+      painter.drawText(label_rect, Qt::AlignRight | Qt::AlignVCenter, label);
+      painter.setPen(QPen(QColor(QStringLiteral("#d8dee9")), 1));
+    }
+
+    const auto last_elapsed = samples_.isEmpty() ? 0 : samples_.back().elapsed_seconds;
+    const auto first_elapsed = qMax<qint64>(0, last_elapsed - window_minutes_ * 60);
+    const auto elapsed_range = qMax<qint64>(1, last_elapsed - first_elapsed);
+    QPainterPath path;
+    bool segment_started = false;
+    QPointF only_point;
+    int point_count = 0;
+    for (const auto& sample : samples_) {
+      if (sample.elapsed_seconds < first_elapsed) continue;
+      const double raw_value = accepted ? sample.accepted_hps : sample.search_hps;
+      if (!std::isfinite(raw_value)) {
+        segment_started = false;
+        continue;
+      }
+      const auto x_fraction = static_cast<qreal>(sample.elapsed_seconds - first_elapsed) /
+          static_cast<qreal>(elapsed_range);
+      const auto y_fraction = qBound(0.0, raw_value / panel.maximum, 1.0);
+      const QPointF point(panel.plot.left() + panel.plot.width() * x_fraction,
+                          panel.plot.bottom() - panel.plot.height() * y_fraction);
+      if (!segment_started) path.moveTo(point);
+      else path.lineTo(point);
+      segment_started = true;
+      only_point = point;
+      ++point_count;
+    }
+    painter.save();
+    painter.setClipRect(panel.plot);
+    painter.setPen(QPen(color, 2));
+    painter.drawPath(path);
+    if (point_count == 1) painter.drawEllipse(only_point, 2.5, 2.5);
+    painter.restore();
+    if (point_count == 0) {
+      painter.setPen(QColor(QStringLiteral("#667085")));
+      painter.drawText(panel.plot, Qt::AlignCenter, tr("Waiting for samples"));
+    }
+  }
+
   QVector<Sample> samples_;
+  int window_minutes_ = 5;
 };
 
 class MainWindow final : public QMainWindow {
@@ -617,6 +798,7 @@ class MainWindow final : public QMainWindow {
       return false;
     }
     backend_selector_->setCurrentIndex(backend_selector_->findData(QStringLiteral("cli")));
+    history_timer_.setInterval(20);
     select_custom_endpoint_for_test();
     const bool paths_start_collapsed = !paths_toggle->isChecked() && paths_box->isHidden();
     paths_toggle->click();
@@ -687,7 +869,7 @@ class MainWindow final : public QMainWindow {
            events.contains(QStringLiteral("\"stop_reason\":\"stop_file\"")) &&
            events.contains(QStringLiteral("[redacted]")) &&
            !events.contains(QStringLiteral("synthetic-public-address")) &&
-           status && status->text().contains(QStringLiteral("130")) &&
+           status && status->text().contains(tr("Mining stopped by the user.")) &&
            connection && connection->text() == tr("Stopped") &&
            job && job->text() == QStringLiteral("—") &&
            accepted && accepted->text() == QStringLiteral("2") &&
@@ -755,11 +937,11 @@ class MainWindow final : public QMainWindow {
 
     const auto events = log->toPlainText();
     const auto expected_status = expect_traditional_chinese
-        ? QStringLiteral("已達連線重試上限。")
-        : QStringLiteral("Connection retry limit reached.");
+        ? QStringLiteral("礦工已用完重連次數。")
+        : QStringLiteral("The miner exhausted its reconnect attempts.");
     const auto expected_search_failure_status = expect_traditional_chinese
-        ? QStringLiteral("挖礦因通訊協定或搜尋錯誤停止；請查看事件記錄。")
-        : QStringLiteral("Mining stopped after a protocol or search failure; review the event log.");
+        ? QStringLiteral("挖礦因無法復原的連線或通訊協定錯誤停止。")
+        : QStringLiteral("Mining stopped after an unrecoverable connection or protocol error.");
     const bool events_are_search_failure =
         events.contains(QStringLiteral("\"event\":\"connected\"")) &&
         events.contains(QStringLiteral("\"event\":\"authorized\"")) &&
@@ -865,6 +1047,7 @@ class MainWindow final : public QMainWindow {
     mode_->setCurrentIndex(mode_->findData(QStringLiteral("POOL")));
     device_->setCurrentIndex(device_->findData(QStringLiteral("cpu")));
     threads_->setValue(1);
+    run_mode_->setCurrentIndex(run_mode_->findData(QStringLiteral("continuous")));
     response_goal_->setValue(10);
     max_runtime_->setValue(30);
     submit_interval_->setValue(1000);
@@ -900,9 +1083,10 @@ class MainWindow final : public QMainWindow {
            events.contains(QStringLiteral("\"event\":\"share_accepted\"")) &&
            events.contains(QStringLiteral("\"event\":\"summary\"")) &&
            events.contains(QStringLiteral("\"stop_reason\":\"stop_file\"")) &&
+           events.contains(QStringLiteral("\"continuous\":true")) &&
            !events.contains(QStringLiteral("synthetic-public-address")) &&
            accepted->text() == QStringLiteral("1") &&
-           status && status->text().contains(QStringLiteral("130"));
+           status && status->text().contains(tr("Mining stopped by the user."));
     if (!passed)
       std::fprintf(stderr, "CPU CLI share loopback status: %s accepted=%s stop=%d\nCPU CLI events: %s\n",
                    status ? status->text().toUtf8().constData() : "missing",
@@ -934,6 +1118,7 @@ class MainWindow final : public QMainWindow {
     cpu_oracle_->setText(cpu_oracle);
     device_->setCurrentIndex(device_->findData(QStringLiteral("cuda")));
     threads_->setValue(1);
+    run_mode_->setCurrentIndex(run_mode_->findData(QStringLiteral("bounded")));
     response_goal_->setValue(1);
     max_runtime_->setValue(30);
     submit_interval_->setValue(1000);
@@ -967,12 +1152,54 @@ class MainWindow final : public QMainWindow {
         events.contains(QStringLiteral("\"event\":\"share_accepted\"")) &&
         events.contains(QStringLiteral("\"stop_reason\":\"response_goal\"")) &&
         !events.contains(QStringLiteral("synthetic-public-address")) &&
-        status && status->text().contains(QStringLiteral("0")) &&
+        status && status->text().contains(
+            tr("Bounded test finished after reaching its response goal.")) &&
         accepted && accepted->text() == QStringLiteral("1");
     if (!passed)
       std::fprintf(stderr, "CUDA CLI handshake self-test status: %s\nCUDA CLI events: %s\n",
                    status ? status->text().toUtf8().constData() : "missing",
                    events.toUtf8().constData());
+    return passed;
+  }
+
+  bool run_layout_self_test(bool expect_traditional_chinese) {
+    const QList<QSize> sizes{QSize(1280, 860), QSize(960, 680), QSize(760, 540),
+                             QSize(560, 400)};
+    auto* chart_widget = findChild<QWidget*>(QStringLiteral("hashrateHistoryChart"));
+    auto* chart = dynamic_cast<HashrateHistoryChart*>(chart_widget);
+    auto* chart_box = findChild<QGroupBox*>(QStringLiteral("hashrateHistoryBox"));
+    const QStringList metric_names{QStringLiteral("hashrateValue"),
+                                   QStringLiteral("effectiveHashrateValue"),
+                                   QStringLiteral("acceptedValue"),
+                                   QStringLiteral("rejectedValue"),
+                                   QStringLiteral("uptimeValue")};
+    if (!chart || !chart_box || !settings_scroll_ || !dashboard_scroll_ || !body_layout_)
+      return false;
+    const QString expected_chart_title = expect_traditional_chinese
+        ? QStringLiteral("算力歷史") : QStringLiteral("Hashrate history");
+    bool passed = chart_box->title() == expected_chart_title && chart->units_scale_for_test();
+    for (const auto& size : sizes) {
+      resize(size);
+      QCoreApplication::processEvents();
+      const bool expected_vertical = size.width() < 980;
+      passed = passed &&
+          ((body_layout_->direction() == QBoxLayout::TopToBottom) == expected_vertical) &&
+          chart->height() >= chart->minimumHeight() &&
+          chart->layout_fits_for_test(chart->size());
+      for (const auto& name : metric_names) {
+        auto* value = findChild<QLabel*>(name);
+        auto* card = value ? qobject_cast<QFrame*>(value->parentWidget()) : nullptr;
+        passed = passed && value && card && card->rect().contains(value->geometry()) &&
+            value->height() >= QFontMetrics(value->font()).height();
+      }
+      if (!passed) {
+        std::fprintf(stderr,
+            "layout self-test failed at %dx%d: chart=%dx%d minimum=%d\n",
+            size.width(), size.height(), chart->width(), chart->height(),
+            chart->minimumHeight());
+        break;
+      }
+    }
     return passed;
   }
 
@@ -1000,6 +1227,11 @@ class MainWindow final : public QMainWindow {
     update_tray_visibility_actions();
   }
 
+  void resizeEvent(QResizeEvent* event) override {
+    QMainWindow::resizeEvent(event);
+    update_responsive_layout();
+  }
+
  private:
   void build_ui() {
     auto* root = new QWidget(this);
@@ -1009,7 +1241,7 @@ class MainWindow final : public QMainWindow {
 
     auto* header = new QHBoxLayout();
     auto* title_block = new QVBoxLayout();
-    auto* title = new QLabel(tr("Desktop Alpha v0.1"), root);
+    auto* title = new QLabel(tr("Desktop Alpha v0.1.1"), root);
     title->setStyleSheet(QStringLiteral("font-size: 20px; font-weight: 700;"));
     title_block->addWidget(title);
     auto* subtitle = new QLabel(tr("Local miner with clear start and stop controls."), root);
@@ -1036,8 +1268,8 @@ class MainWindow final : public QMainWindow {
         "QLabel { background: #e8f3ff; color: #163e67; padding: 10px; font-weight: 600; border-radius: 4px; }"));
     layout->addWidget(banner);
 
-    auto* body = new QHBoxLayout();
-    body->setSpacing(12);
+    body_layout_ = new QBoxLayout(QBoxLayout::LeftToRight);
+    body_layout_->setSpacing(12);
     auto* settings_box = new QGroupBox(tr("Mining setup"), settings_content);
     auto* form = new QFormLayout(settings_box);
     form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
@@ -1045,6 +1277,10 @@ class MainWindow final : public QMainWindow {
     mode_->addItem(QStringLiteral("POOL"), QStringLiteral("POOL"));
     mode_->addItem(QStringLiteral("SOLO"), QStringLiteral("SOLO"));
     mode_->setObjectName(QStringLiteral("modeInput"));
+    run_mode_ = new QComboBox(settings_box);
+    run_mode_->addItem(tr("Continuous mining"), QStringLiteral("continuous"));
+    run_mode_->addItem(tr("Bounded test"), QStringLiteral("bounded"));
+    run_mode_->setObjectName(QStringLiteral("runModeInput"));
     endpoint_preset_ = new QComboBox(settings_box);
     endpoint_preset_->addItem(tr("PEPEPOW LAB"), QStringLiteral("lab"));
     endpoint_preset_->addItem(tr("Custom endpoint"), QStringLiteral("custom"));
@@ -1085,16 +1321,25 @@ class MainWindow final : public QMainWindow {
     response_goal_->setRange(1, 10000);
     response_goal_->setValue(10);
     response_goal_->setObjectName(QStringLiteral("responseGoalInput"));
+    response_goal_label_ = new QLabel(tr("Answered response limit"), settings_box);
+    response_goal_label_->setObjectName(QStringLiteral("responseGoalLabel"));
     max_runtime_ = new QSpinBox(settings_box);
-    max_runtime_->setRange(10, 1800);
+    max_runtime_->setRange(10, 604800);
     max_runtime_->setValue(600);
     max_runtime_->setSuffix(tr(" s"));
     max_runtime_->setObjectName(QStringLiteral("maxRuntimeInput"));
+    max_runtime_label_ = new QLabel(tr("Runtime limit"), settings_box);
+    max_runtime_label_->setObjectName(QStringLiteral("maxRuntimeLabel"));
+    retries_ = new QSpinBox(settings_box);
+    retries_->setRange(0, 10);
+    retries_->setValue(10);
+    retries_->setObjectName(QStringLiteral("reconnectAttemptsInput"));
     cuda_batch_size_ = new QSpinBox(settings_box);
     cuda_batch_size_->setRange(1, 256);
     cuda_batch_size_->setValue(128);
     cuda_batch_size_->setObjectName(QStringLiteral("cudaBatchSizeInput"));
     form->addRow(tr("Mode"), mode_);
+    form->addRow(tr("Mining run"), run_mode_);
     form->addRow(tr("Pool preset"), endpoint_preset_);
     form->addRow(tr("Endpoint"), endpoint_);
     form->addRow(tr("Payout address"), payout_);
@@ -1129,8 +1374,9 @@ class MainWindow final : public QMainWindow {
     advanced_form->addRow(tr("Initial extranonce2 (hex)"), extranonce2_);
     advanced_form->addRow(QString(), extranonce_note);
     advanced_form->addRow(tr("Minimum submit interval"), submit_interval_);
-    advanced_form->addRow(tr("Answered response limit"), response_goal_);
-    advanced_form->addRow(tr("Runtime limit"), max_runtime_);
+    advanced_form->addRow(response_goal_label_, response_goal_);
+    advanced_form->addRow(max_runtime_label_, max_runtime_);
+    advanced_form->addRow(tr("Reconnect attempts"), retries_);
     advanced_form->addRow(tr("CUDA batch size"), cuda_batch_size_);
     settings_layout->addWidget(advanced_settings_box_);
 
@@ -1187,12 +1433,14 @@ class MainWindow final : public QMainWindow {
     developer_layout->addWidget(cli_paths_box_);
     settings_layout->addWidget(developer_options_box_);
     settings_layout->addStretch(1);
+    settings_content->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::MinimumExpanding);
     settings_content->setLayout(settings_layout);
-    auto* settings_scroll = new QScrollArea(root);
-    settings_scroll->setWidgetResizable(true);
-    settings_scroll->setMinimumWidth(340);
-    settings_scroll->setWidget(settings_content);
-    body->addWidget(settings_scroll, 2);
+    settings_scroll_ = new QScrollArea(root);
+    settings_scroll_->setWidgetResizable(true);
+    settings_scroll_->setMinimumWidth(0);
+    settings_scroll_->setFrameShape(QFrame::NoFrame);
+    settings_scroll_->setWidget(settings_content);
+    body_layout_->addWidget(settings_scroll_, 2);
 
     auto* dashboard = new QWidget(root);
     auto* dashboard_layout = new QVBoxLayout(dashboard);
@@ -1226,13 +1474,27 @@ class MainWindow final : public QMainWindow {
       card->setStyleSheet(QStringLiteral("QFrame { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 6px; }"));
       auto* card_layout = new QVBoxLayout(card);
       card_layout->setContentsMargins(10, 8, 10, 8);
+      card_layout->setSpacing(4);
       auto* caption_label = new QLabel(caption, card);
+      caption_label->setWordWrap(true);
+      caption_label->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
       caption_label->setStyleSheet(QStringLiteral("color: #667085; border: 0;"));
       auto* value = new QLabel(initial_text, card);
       value->setObjectName(object_name);
-      value->setStyleSheet(QStringLiteral("font-size: 17px; font-weight: 700; border: 0;"));
+      QFont value_font = value->font();
+      value_font.setPointSize(13);
+      value_font.setBold(true);
+      value->setFont(value_font);
+      value->setMinimumHeight(QFontMetrics(value_font).height() + 8);
+      value->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
+      value->setStyleSheet(QStringLiteral("border: 0;"));
       card_layout->addWidget(caption_label);
       card_layout->addWidget(value);
+      const auto margins = card_layout->contentsMargins();
+      card->setMinimumHeight(margins.top() + margins.bottom() +
+          QFontMetrics(caption_label->font()).height() * 2 +
+          QFontMetrics(value_font).height() + card_layout->spacing() + 8);
+      card->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
       return std::pair<QFrame*, QLabel*>{card, value};
     };
     auto search_metric = make_metric(tr("Average search rate (H/s)"),
@@ -1273,10 +1535,21 @@ class MainWindow final : public QMainWindow {
     chart_legend->addWidget(search_legend);
     chart_legend->addWidget(accepted_legend);
     chart_legend->addStretch(1);
+    history_window_ = new QComboBox(chart_box);
+    history_window_->setObjectName(QStringLiteral("hashrateHistoryWindowInput"));
+    history_window_->addItem(tr("5 minutes"), 5);
+    history_window_->addItem(tr("15 minutes"), 15);
+    history_window_->addItem(tr("30 minutes"), 30);
+    history_window_->addItem(tr("60 minutes"), 60);
+    chart_legend->addWidget(history_window_);
     chart_layout->addLayout(chart_legend);
+    history_state_ = new QLabel(tr("Stopped — history is retained."), chart_box);
+    history_state_->setObjectName(QStringLiteral("hashrateHistoryState"));
+    history_state_->setStyleSheet(QStringLiteral("color: #667085;"));
+    chart_layout->addWidget(history_state_);
     history_chart_ = new HashrateHistoryChart(chart_box);
-    chart_layout->addWidget(history_chart_);
-    dashboard_layout->addWidget(chart_box, 1);
+    chart_layout->addWidget(history_chart_, 0);
+    dashboard_layout->addWidget(chart_box, 0);
 
     diagnostics_toggle_ = new QToolButton(dashboard);
     diagnostics_toggle_->setObjectName(QStringLiteral("diagnosticsToggle"));
@@ -1294,8 +1567,13 @@ class MainWindow final : public QMainWindow {
     log_->setMinimumHeight(150);
     log_->setVisible(false);
     dashboard_layout->addWidget(log_);
-    body->addWidget(dashboard, 3);
-    layout->addLayout(body, 1);
+    dashboard_scroll_ = new QScrollArea(root);
+    dashboard_scroll_->setWidgetResizable(true);
+    dashboard_scroll_->setMinimumWidth(0);
+    dashboard_scroll_->setFrameShape(QFrame::NoFrame);
+    dashboard_scroll_->setWidget(dashboard);
+    body_layout_->addWidget(dashboard_scroll_, 3);
+    layout->addLayout(body_layout_, 1);
 
     auto* buttons = new QHBoxLayout();
     buttons->addStretch(1);
@@ -1313,11 +1591,16 @@ class MainWindow final : public QMainWindow {
     setCentralWidget(root);
     setWindowTitle(tr("PEPEPOW Miner - Desktop Alpha"));
     resize(1280, 860);
-    setMinimumSize(980, 700);
+    setMinimumSize(520, 360);
     connect(start_, &QPushButton::clicked, this, [this] { start_session(); });
     connect(stop_, &QPushButton::clicked, this, [this] { request_active_stop(); });
     connect(backend_selector_, &QComboBox::currentIndexChanged, this,
             [this](int) { update_backend_ui(); });
+    connect(run_mode_, &QComboBox::currentIndexChanged, this,
+            [this](int) { update_run_mode_ui(); });
+    connect(history_window_, &QComboBox::currentIndexChanged, this, [this](int) {
+      history_chart_->set_window_minutes(history_window_->currentData().toInt());
+    });
     connect(mode_, &QComboBox::currentIndexChanged, this, [this](int) {
       update_lab_endpoint();
     });
@@ -1365,6 +1648,8 @@ class MainWindow final : public QMainWindow {
     history_timer_.start();
     current_endpoint_preset_ = QStringLiteral("lab");
     update_lab_endpoint();
+    update_run_mode_ui();
+    update_responsive_layout();
     update_selected_device_status();
     update_backend_ui();
   }
@@ -1424,6 +1709,11 @@ class MainWindow final : public QMainWindow {
       session_clock_.invalidate();
     }
     session_active_ = active;
+    history_state_->setText(active
+        ? backend_selector_->currentData().toString() == QStringLiteral("mock")
+            ? tr("Mock simulation — no mining history.")
+            : tr("Running — history updates once per second.")
+        : tr("Stopped — history is retained."));
     update_uptime_display();
     start_->setEnabled(!active);
     stop_->setEnabled(active);
@@ -1436,6 +1726,23 @@ class MainWindow final : public QMainWindow {
           : backend_selector_->currentData().toString() == QStringLiteral("mock")
               ? tr("Mock simulation continues while hidden.")
               : tr("Mining remains active while hidden. Use Stop mining to end it."));
+  }
+
+  void update_run_mode_ui() {
+    if (!run_mode_ || !response_goal_ || !max_runtime_) return;
+    const bool bounded = run_mode_->currentData().toString() == QStringLiteral("bounded");
+    response_goal_label_->setVisible(bounded);
+    response_goal_->setVisible(bounded);
+    max_runtime_label_->setVisible(bounded);
+    max_runtime_->setVisible(bounded);
+    if (bounded && !advanced_settings_toggle_->isChecked())
+      advanced_settings_toggle_->setChecked(true);
+  }
+
+  void update_responsive_layout() {
+    if (!body_layout_) return;
+    body_layout_->setDirection(width() < 980 ? QBoxLayout::TopToBottom
+                                             : QBoxLayout::LeftToRight);
   }
 
   void update_selected_device_status() {
@@ -1578,6 +1885,8 @@ class MainWindow final : public QMainWindow {
     settings.cuda_engine = cuda_engine_->text().trimmed();
     settings.cpu_oracle = cpu_oracle_->text().trimmed();
     settings.threads = threads_->value();
+    settings.continuous = run_mode_->currentData().toString() == QStringLiteral("continuous");
+    settings.retries = retries_->value();
     settings.response_goal = response_goal_->value();
     settings.max_runtime_seconds = max_runtime_->value();
     settings.submit_interval_ms = submit_interval_->value();
@@ -1604,7 +1913,10 @@ class MainWindow final : public QMainWindow {
     const auto simulated = event[QStringLiteral("simulated")].toBool();
     const auto suffix = simulated ? tr(" (simulated)") : tr(" (CLI)");
     if (name == QStringLiteral("run_started")) {
-      status_->setText(tr("Starting") + suffix);
+      if (active_cli_session_ && event.value(QStringLiteral("continuous")).toBool())
+        status_->setText(tr("Continuous mining is active; press Stop to finish.") + suffix);
+      else
+        status_->setText(tr("Bounded test is running.") + suffix);
       connection_status_->setText(tr("Connecting"));
     } else if (name == QStringLiteral("connected")) {
       cli_terminal_status_.clear();
@@ -1670,18 +1982,38 @@ class MainWindow final : public QMainWindow {
           accepted_rate.toDouble() >= 0.0) {
         effective_hashrate_->setText(QStringLiteral("%1 H/s")
             .arg(accepted_rate.toDouble(), 0, 'f', 2));
-        history_chart_->append_sample(latest_search_rate_, accepted_rate.toDouble());
       }
       if (active_cli_session_) {
         const auto stop_reason = event.value(QStringLiteral("stop_reason")).toString();
-        if (stop_reason == QStringLiteral("connect_failed") ||
-            stop_reason == QStringLiteral("transport_or_protocol")) {
+        if (stop_reason == QStringLiteral("stop_file")) {
+          cli_terminal_status_ = tr("Mining stopped by the user.");
+        } else if (stop_reason == QStringLiteral("signal")) {
+          cli_terminal_status_ = tr("Mining stopped by an operating system interrupt.");
+        } else if (stop_reason == QStringLiteral("response_goal")) {
+          cli_terminal_status_ = tr("Bounded test finished after reaching its response goal.");
+        } else if (stop_reason == QStringLiteral("runtime_limit")) {
+          cli_terminal_status_ = tr("Bounded test reached its runtime limit.");
+        } else if (stop_reason == QStringLiteral("stop_file_error")) {
+          cli_terminal_status_ = tr("Mining stopped because the stop-file watcher failed.");
+        } else if (stop_reason == QStringLiteral("nonce_space_exhausted")) {
+          cli_terminal_status_ = tr("Mining stopped because the nonce space was exhausted.");
+        } else if (stop_reason == QStringLiteral("nonce_cursor_error")) {
+          cli_terminal_status_ = tr("Mining stopped because the nonce cursor failed.");
+        } else if (stop_reason == QStringLiteral("engine_failure")) {
+          cli_terminal_status_ = tr("Mining stopped because the CUDA search engine failed.");
+        } else if (stop_reason == QStringLiteral("invalid_work")) {
+          cli_terminal_status_ = tr("Mining stopped because the pool job was invalid.");
+        } else if (stop_reason == QStringLiteral("ambiguous_submission_limit")) {
+          cli_terminal_status_ = tr("Mining stopped to prevent replay after too many unresolved submissions.");
+        } else if (stop_reason == QStringLiteral("connect_failed") ||
+                   stop_reason == QStringLiteral("transport_or_protocol")) {
           connection_status_->setText(tr("Connection failed"));
           cli_terminal_status_ = last_cli_failure_status_.isEmpty()
-              ? tr("Mining stopped after a protocol or search failure; review the event log.%1")
-                    .arg(suffix)
-              : tr("Connection retry limit reached. %1")
-                    .arg(last_cli_failure_status_);
+              ? tr("Mining stopped after an unrecoverable connection or protocol error.")
+              : tr("The miner exhausted its reconnect attempts.") + QStringLiteral(" ") +
+                    last_cli_failure_status_;
+        } else if (!stop_reason.isEmpty()) {
+          cli_terminal_status_ = tr("Mining stopped: %1.").arg(stop_reason);
         }
       } else {
         status_->setText(tr("Stopped (mock simulation)"));
@@ -1694,12 +2026,13 @@ class MainWindow final : public QMainWindow {
   void append_history_sample() {
     if (!session_active_ || backend_selector_->currentData().toString() == QStringLiteral("mock"))
       return;
-    const double elapsed_seconds = qMax<qint64>(1, session_clock_.elapsed()) / 1000.0;
+    const qint64 elapsed_seconds = qMax<qint64>(0, session_clock_.elapsed() / 1000);
+    const double elapsed = qMax<qint64>(1, session_clock_.elapsed()) / 1000.0;
     const bool has_accepted = accepted_wire_difficulty_sum_ > 0.0;
     const double accepted_rate = has_accepted
-        ? accepted_wire_difficulty_sum_ / elapsed_seconds
+        ? accepted_wire_difficulty_sum_ / elapsed
         : std::numeric_limits<double>::quiet_NaN();
-    history_chart_->append_sample(latest_search_rate_, accepted_rate);
+    history_chart_->append_sample(elapsed_seconds, latest_search_rate_, accepted_rate);
     if (has_accepted)
       effective_hashrate_->setText(QStringLiteral("%1 H/s").arg(accepted_rate, 0, 'f', 2));
   }
@@ -1723,8 +2056,9 @@ class MainWindow final : public QMainWindow {
     if (!cli_terminal_status_.isEmpty()) {
       status_->setText(cli_terminal_status_);
     } else {
-      status_->setText(exit_status == QProcess::NormalExit
-                           ? tr("Stopped (exit %1)").arg(exit_code)
+      status_->setText(exit_status == QProcess::NormalExit && exit_code == 0
+                           ? tr("Miner process exited without a stop reason (exit %1).")
+                                 .arg(exit_code)
                            : tr("Miner process stopped after an error (exit %1)")
                                  .arg(exit_code));
     }
@@ -1751,6 +2085,11 @@ class MainWindow final : public QMainWindow {
         ? settings.value(QStringLiteral("backend"), QStringLiteral("cli")).toString()
         : QStringLiteral("cli");
     backend_selector_->setCurrentIndex(backend_selector_->findData(backend));
+    const auto run_mode = settings.value(QStringLiteral("runModeVersion"), 0).toInt() >= 1
+        ? settings.value(QStringLiteral("runMode"), QStringLiteral("continuous")).toString()
+        : QStringLiteral("continuous");
+    const auto run_mode_index = run_mode_->findData(run_mode);
+    run_mode_->setCurrentIndex(run_mode_index >= 0 ? run_mode_index : 0);
     const auto mode = settings.value(QStringLiteral("mode"), QStringLiteral("POOL")).toString();
     mode_->setCurrentIndex(mode_->findData(mode));
     const auto saved_endpoint = settings.value(QStringLiteral("endpoint")).toString();
@@ -1787,6 +2126,7 @@ class MainWindow final : public QMainWindow {
     const auto device = settings.value(QStringLiteral("device"), QStringLiteral("cpu")).toString();
     device_->setCurrentIndex(device_->findData(device));
     threads_->setValue(settings.value(QStringLiteral("threads"), 1).toInt());
+    retries_->setValue(settings.value(QStringLiteral("reconnectAttempts"), 10).toInt());
     submit_interval_->setValue(settings.value(QStringLiteral("submitIntervalMs"), 1000).toInt());
     response_goal_->setValue(settings.value(QStringLiteral("responseGoal"), 10).toInt());
     max_runtime_->setValue(settings.value(QStringLiteral("maxRuntime"), 600).toInt());
@@ -1811,6 +2151,7 @@ class MainWindow final : public QMainWindow {
         settings, QStringLiteral("cpuOracle"),
         native_executable_name(QStringLiteral("pepepow-hoohash-digest-core-oracle")),
         prefer_bundled_components));
+    update_run_mode_ui();
     update_backend_ui();
   }
 
@@ -1819,6 +2160,8 @@ class MainWindow final : public QMainWindow {
                        QStringLiteral("PEPEPOW"), QStringLiteral("DesktopAlphaMock"));
     settings.setValue(QStringLiteral("backend"), backend_selector_->currentData());
     settings.setValue(QStringLiteral("backendModeVersion"), 2);
+    settings.setValue(QStringLiteral("runModeVersion"), 1);
+    settings.setValue(QStringLiteral("runMode"), run_mode_->currentData());
     settings.setValue(QStringLiteral("language"), language_selector_->currentData());
     settings.setValue(QStringLiteral("mode"), mode_->currentData());
     settings.setValue(QStringLiteral("endpointPreset"), endpoint_preset_->currentData());
@@ -1834,6 +2177,7 @@ class MainWindow final : public QMainWindow {
     settings.setValue(QStringLiteral("extranonce2"), extranonce2_->text());
     settings.setValue(QStringLiteral("device"), device_->currentData());
     settings.setValue(QStringLiteral("threads"), threads_->value());
+    settings.setValue(QStringLiteral("reconnectAttempts"), retries_->value());
     settings.setValue(QStringLiteral("submitIntervalMs"), submit_interval_->value());
     settings.setValue(QStringLiteral("responseGoal"), response_goal_->value());
     settings.setValue(QStringLiteral("maxRuntime"), max_runtime_->value());
@@ -1859,9 +2203,13 @@ class MainWindow final : public QMainWindow {
   }
 
   QWidget* settings_panel_ = nullptr;
+  QBoxLayout* body_layout_ = nullptr;
+  QScrollArea* settings_scroll_ = nullptr;
+  QScrollArea* dashboard_scroll_ = nullptr;
   QComboBox* backend_selector_ = nullptr;
   QComboBox* language_selector_ = nullptr;
   QComboBox* mode_ = nullptr;
+  QComboBox* run_mode_ = nullptr;
   QComboBox* endpoint_preset_ = nullptr;
   QLineEdit* endpoint_ = nullptr;
   QLineEdit* payout_ = nullptr;
@@ -1869,9 +2217,12 @@ class MainWindow final : public QMainWindow {
   QComboBox* device_ = nullptr;
   QSpinBox* threads_ = nullptr;
   QLabel* threads_label_ = nullptr;
+  QSpinBox* retries_ = nullptr;
   QSpinBox* submit_interval_ = nullptr;
   QSpinBox* response_goal_ = nullptr;
+  QLabel* response_goal_label_ = nullptr;
   QSpinBox* max_runtime_ = nullptr;
+  QLabel* max_runtime_label_ = nullptr;
   QSpinBox* cuda_batch_size_ = nullptr;
   QLineEdit* cpu_executable_ = nullptr;
   QLineEdit* cuda_executable_ = nullptr;
@@ -1904,6 +2255,8 @@ class MainWindow final : public QMainWindow {
   QGroupBox* developer_options_box_ = nullptr;
   QToolButton* diagnostics_toggle_ = nullptr;
   HashrateHistoryChart* history_chart_ = nullptr;
+  QComboBox* history_window_ = nullptr;
+  QLabel* history_state_ = nullptr;
   QString custom_endpoint_;
   QString current_endpoint_preset_ = QStringLiteral("lab");
   QTimer uptime_timer_;
@@ -1959,6 +2312,8 @@ bool run_settings_persistence_self_test(MainWindow& first_window) {
 
   auto* backend = first_window.findChild<QComboBox*>(QStringLiteral("backendInput"));
   auto* mode = first_window.findChild<QComboBox*>(QStringLiteral("modeInput"));
+  auto* run_mode = first_window.findChild<QComboBox*>(QStringLiteral("runModeInput"));
+  auto* history_window = first_window.findChild<QComboBox*>(QStringLiteral("hashrateHistoryWindowInput"));
   auto* endpoint_preset = first_window.findChild<QComboBox*>(QStringLiteral("endpointPresetInput"));
   auto* endpoint = first_window.findChild<QLineEdit*>(QStringLiteral("endpointInput"));
   auto* payout = first_window.findChild<QLineEdit*>(QStringLiteral("payoutAddressInput"));
@@ -1966,6 +2321,7 @@ bool run_settings_persistence_self_test(MainWindow& first_window) {
   auto* extranonce2 = first_window.findChild<QLineEdit*>(QStringLiteral("extranonce2Input"));
   auto* device = first_window.findChild<QComboBox*>(QStringLiteral("deviceInput"));
   auto* threads = first_window.findChild<QSpinBox*>(QStringLiteral("threadsInput"));
+  auto* retries = first_window.findChild<QSpinBox*>(QStringLiteral("reconnectAttemptsInput"));
   auto* submit_interval = first_window.findChild<QSpinBox*>(QStringLiteral("submitIntervalInput"));
   auto* response_goal = first_window.findChild<QSpinBox*>(QStringLiteral("responseGoalInput"));
   auto* max_runtime = first_window.findChild<QSpinBox*>(QStringLiteral("maxRuntimeInput"));
@@ -1991,8 +2347,9 @@ bool run_settings_persistence_self_test(MainWindow& first_window) {
   auto* history_chart = dynamic_cast<HashrateHistoryChart*>(history_chart_widget);
   auto* start_initial = first_window.findChild<QPushButton*>(QStringLiteral("startButton"));
   auto* stop_initial = first_window.findChild<QPushButton*>(QStringLiteral("stopButton"));
-  if (!backend || !mode || !endpoint_preset || !endpoint || !payout || !extranonce2 || !device ||
-      !threads || !submit_interval || !response_goal || !max_runtime ||
+  if (!backend || !mode || !run_mode || !history_window || !endpoint_preset || !endpoint ||
+      !payout || !extranonce2 || !device || !threads || !retries || !submit_interval ||
+      !response_goal || !max_runtime ||
       !cuda_batch || !cpu_executable || !cuda_executable || !cuda_engine ||
       !cpu_oracle || !start || !stop || !remember_payout || !event_log ||
       !payout->text().isEmpty() || remember_payout->isChecked()) {
@@ -2001,6 +2358,9 @@ bool run_settings_persistence_self_test(MainWindow& first_window) {
   }
 
   bool default_endpoint_profiles = backend->currentData().toString() == QStringLiteral("cli") &&
+      run_mode->currentData().toString() == QStringLiteral("continuous") &&
+      response_goal->value() == 10 && max_runtime->value() == 600 &&
+      history_window->currentData().toInt() == 5 &&
       endpoint_preset->currentData().toString() == QStringLiteral("lab") &&
       endpoint->text() == QStringLiteral("stratum+tcp://pool.pepepow.net:39333") &&
       endpoint->isReadOnly() &&
@@ -2009,12 +2369,17 @@ bool run_settings_persistence_self_test(MainWindow& first_window) {
       event_log->isHidden() &&
       developer_options && !developer_options->isVisible() && history_chart;
   if (history_chart) {
-    for (int index = 0; index < 150; ++index)
-      history_chart->append_sample(index + 1, index + 0.5);
+    for (int index = 1; index <= HashrateHistoryChart::max_samples + 10; ++index)
+      history_chart->append_sample(index, index * 1000.0, index * 0.25);
     default_endpoint_profiles = default_endpoint_profiles &&
-        history_chart->sample_count() == HashrateHistoryChart::max_samples;
+        history_chart->sample_count() == HashrateHistoryChart::max_samples &&
+        history_chart->layout_fits_for_test(QSize(640, 350));
     history_chart->clear_samples();
   }
+  history_window->setCurrentIndex(history_window->findData(15));
+  default_endpoint_profiles = default_endpoint_profiles && history_chart &&
+      history_chart->window_minutes() == 15;
+  history_window->setCurrentIndex(history_window->findData(5));
   mode->setCurrentIndex(mode->findData(QStringLiteral("SOLO")));
   default_endpoint_profiles = default_endpoint_profiles &&
       endpoint->text() == QStringLiteral("stratum+tcp://pool.pepepow.net:39334");
@@ -2024,12 +2389,14 @@ bool run_settings_persistence_self_test(MainWindow& first_window) {
   endpoint->setText(QStringLiteral("stratum+tcp://127.0.0.1:39334"));
 
   backend->setCurrentIndex(backend->findData(QStringLiteral("cli")));
+  run_mode->setCurrentIndex(run_mode->findData(QStringLiteral("bounded")));
   mode->setCurrentIndex(mode->findData(QStringLiteral("SOLO")));
   endpoint->setText(QStringLiteral("stratum+tcp://127.0.0.1:39334"));
   payout->setText(QStringLiteral("synthetic-login-must-not-persist"));
   extranonce2->setText(QStringLiteral("a1b2c3d4"));
   device->setCurrentIndex(device->findData(QStringLiteral("cuda")));
   threads->setValue(3);
+  retries->setValue(7);
   submit_interval->setValue(2000);
   response_goal->setValue(4);
   max_runtime->setValue(75);
@@ -2058,6 +2425,7 @@ bool run_settings_persistence_self_test(MainWindow& first_window) {
   MainWindow restored_window(true);
   auto* restored_backend = restored_window.findChild<QComboBox*>(QStringLiteral("backendInput"));
   auto* restored_mode = restored_window.findChild<QComboBox*>(QStringLiteral("modeInput"));
+  auto* restored_run_mode = restored_window.findChild<QComboBox*>(QStringLiteral("runModeInput"));
   auto* restored_endpoint_preset = restored_window.findChild<QComboBox*>(QStringLiteral("endpointPresetInput"));
   auto* restored_endpoint = restored_window.findChild<QLineEdit*>(QStringLiteral("endpointInput"));
   auto* restored_payout = restored_window.findChild<QLineEdit*>(QStringLiteral("payoutAddressInput"));
@@ -2065,6 +2433,7 @@ bool run_settings_persistence_self_test(MainWindow& first_window) {
   auto* restored_extranonce2 = restored_window.findChild<QLineEdit*>(QStringLiteral("extranonce2Input"));
   auto* restored_device = restored_window.findChild<QComboBox*>(QStringLiteral("deviceInput"));
   auto* restored_threads = restored_window.findChild<QSpinBox*>(QStringLiteral("threadsInput"));
+  auto* restored_retries = restored_window.findChild<QSpinBox*>(QStringLiteral("reconnectAttemptsInput"));
   auto* restored_submit_interval = restored_window.findChild<QSpinBox*>(QStringLiteral("submitIntervalInput"));
   auto* restored_response_goal = restored_window.findChild<QSpinBox*>(QStringLiteral("responseGoalInput"));
   auto* restored_max_runtime = restored_window.findChild<QSpinBox*>(QStringLiteral("maxRuntimeInput"));
@@ -2078,6 +2447,7 @@ bool run_settings_persistence_self_test(MainWindow& first_window) {
   const bool controls_restored =
       restored_backend && restored_backend->currentData().toString() == QStringLiteral("cli") &&
       restored_mode && restored_mode->currentData().toString() == QStringLiteral("SOLO") &&
+      restored_run_mode && restored_run_mode->currentData().toString() == QStringLiteral("bounded") &&
       restored_endpoint_preset && restored_endpoint_preset->currentData().toString() == QStringLiteral("custom") &&
       restored_endpoint && restored_endpoint->text() == QStringLiteral("stratum+tcp://127.0.0.1:39334") &&
       restored_payout && restored_payout->text().isEmpty() &&
@@ -2085,6 +2455,7 @@ bool run_settings_persistence_self_test(MainWindow& first_window) {
       restored_extranonce2 && restored_extranonce2->text() == QStringLiteral("a1b2c3d4") &&
       restored_device && restored_device->currentData().toString() == QStringLiteral("cuda") &&
       restored_threads && restored_threads->value() == 3 &&
+      restored_retries && restored_retries->value() == 7 &&
       restored_submit_interval && restored_submit_interval->value() == 2000 &&
       restored_response_goal && restored_response_goal->value() == 4 &&
       restored_max_runtime && restored_max_runtime->value() == 75 &&
@@ -2175,20 +2546,26 @@ int main(int argc, char** argv) {
     legacy.setValue(QStringLiteral("payoutAddress"),
                     QStringLiteral("legacy-login-must-be-removed"));
     legacy.setValue(QStringLiteral("backend"), QStringLiteral("mock"));
+    legacy.setValue(QStringLiteral("responseGoal"), 10);
+    legacy.setValue(QStringLiteral("maxRuntime"), 600);
+    legacy.remove(QStringLiteral("runModeVersion"));
+    legacy.remove(QStringLiteral("runMode"));
     legacy.sync();
   }
-  const bool force_traditional_chinese = arguments.contains(QStringLiteral("--self-test-zh"));
+    const bool force_traditional_chinese = arguments.contains(QStringLiteral("--self-test-zh"));
+    const bool force_english = arguments.contains(QStringLiteral("--self-test-en"));
   QSettings preferences(application_settings_format(), QSettings::UserScope,
                         QStringLiteral("PEPEPOW"), QStringLiteral("DesktopAlphaMock"));
   DesktopTranslator translator;
   translator.set_traditional_chinese(force_traditional_chinese ||
-      preferences.value(QStringLiteral("language"), QStringLiteral("en")).toString() ==
-      QStringLiteral("zh-TW"));
+      (!force_english && preferences.value(QStringLiteral("language"), QStringLiteral("en")).toString() ==
+       QStringLiteral("zh-TW")));
   app.installTranslator(&translator);
   const InstalledTranslatorGuard translator_guard(app, translator);
 
   const bool mock_self_test = app.arguments().contains(QStringLiteral("--self-test-mock"));
   const bool tray_self_test = app.arguments().contains(QStringLiteral("--self-test-tray"));
+  const bool layout_self_test = arguments.contains(QStringLiteral("--self-test-layout"));
   const auto cli_test_index = arguments.indexOf(QStringLiteral("--self-test-cli"));
   const bool cli_self_test = cli_test_index >= 0 && cli_test_index + 1 < arguments.size();
   const auto cli_exit_test_index = arguments.indexOf(QStringLiteral("--self-test-cli-exit"));
@@ -2208,7 +2585,7 @@ int main(int argc, char** argv) {
       arguments.indexOf(QStringLiteral("--self-test-cuda-cli-handshake"));
   const bool cuda_handshake_self_test = cuda_handshake_test_index >= 0 &&
                                         cuda_handshake_test_index + 4 < arguments.size();
-  MainWindow window(settings_self_test || (!mock_self_test && !tray_self_test && !cli_self_test &&
+  MainWindow window(settings_self_test || (!mock_self_test && !tray_self_test && !layout_self_test && !cli_self_test &&
                     !cli_exit_self_test && !cli_reconnect_self_test &&
                     !cpu_cli_loopback_self_test &&
                     !cuda_handshake_self_test));
@@ -2229,6 +2606,13 @@ int main(int argc, char** argv) {
     const bool passed = window.run_tray_self_test(force_traditional_chinese);
     window.close();
     if (!passed) std::fprintf(stderr, "tray self-test failed\n");
+    return passed ? 0 : 1;
+  }
+  if (layout_self_test) {
+    window.show();
+    const bool passed = window.run_layout_self_test(force_traditional_chinese);
+    if (!passed) std::fprintf(stderr, "responsive layout self-test failed\n");
+    window.close();
     return passed ? 0 : 1;
   }
   if (cli_exit_self_test) {

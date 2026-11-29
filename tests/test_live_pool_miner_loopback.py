@@ -145,6 +145,88 @@ def run_handshake_failure(binary: str, failure_stage: str) -> None:
         raise AssertionError(f"{failure_stage} handshake failure leaked the login value")
 
 
+def serve_ambiguous_submission_reconnect(
+    listener: socket.socket, errors: list[BaseException], submissions: list[dict],
+    resolve_first_submission: bool,
+) -> None:
+    try:
+        listener.settimeout(10)
+        for session in range(2):
+            peer, _ = listener.accept()
+            with peer:
+                peer.settimeout(10)
+                subscribe = read_line(peer)
+                assert subscribe["method"] == "mining.subscribe"
+                send_line(peer, {"id": subscribe["id"], "result": [[
+                    ["mining.set_difficulty", "mock"], ["mining.notify", "mock"]
+                ], "aabbccdd", 4], "error": None})
+                authorize = read_line(peer)
+                assert authorize["method"] == "mining.authorize"
+                send_line(peer, {"id": authorize["id"], "result": True, "error": None})
+                peer.sendall(
+                    b'{"id":null,"method":"mining.set_difficulty","params":[0.0000015]}\n'
+                    b'{"id":null,"method":"mining.notify","params":["ambiguous-job",'
+                    b'"0000000000000000000000000000000000000000000000000000000000000000",'
+                    b'"01000000","ffffffff",[],"20000000","1d00ffff","65a0bc00",true]}\n'
+                )
+                submit = read_line(peer)
+                assert submit["method"] == "mining.submit"
+                submissions.append(submit)
+                if session == 1 or resolve_first_submission:
+                    send_line(peer, {"id": submit["id"], "result": True, "error": None})
+    except BaseException as exc:  # Preserve server-thread assertions for the caller.
+        errors.append(exc)
+    finally:
+        listener.close()
+
+
+def run_submission_reconnect_progress(
+    binary: str, resolve_first_submission: bool, response_goal: int,
+    expected_nonces: list[str],
+) -> None:
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(2)
+    port = listener.getsockname()[1]
+    submissions: list[dict] = []
+    errors: list[BaseException] = []
+    server = threading.Thread(
+        target=serve_ambiguous_submission_reconnect,
+        args=(listener, errors, submissions, resolve_first_submission), daemon=True,
+    )
+    server.start()
+    command = [
+        binary, "--mine", "--endpoint", f"stratum+tcp://127.0.0.1:{port}",
+        "--login", "mock-wallet.worker", "--extranonce2", "00000000",
+        "--mode", "POOL", "--threads", "1", "--responses", str(response_goal),
+        "--max-runtime-seconds", "10", "--batch-size", "10001",
+        "--submit-interval-ms", "100", "--retries", "1",
+    ]
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=15)
+    finally:
+        server.join(timeout=2)
+    if server.is_alive():
+        raise AssertionError("ambiguous-submit reconnect server did not stop")
+    if errors:
+        raise errors[0]
+    if result.returncode != 0:
+        raise AssertionError(
+            f"ambiguous-submit reconnect did not recover: stdout={result.stdout}; stderr={result.stderr}"
+        )
+    events = [json.loads(line) for line in result.stdout.splitlines()
+              if line.startswith("{")]
+    nonces = [item["params"][4] for item in submissions]
+    if nonces != expected_nonces:
+        raise AssertionError(
+            f"work progress was not preserved across reconnect: {submissions}"
+        )
+    summary = next((item for item in events if item.get("event") == "summary"), None)
+    if summary is None or summary.get("accepted") != response_goal:
+        raise AssertionError(f"reconnect acceptance was not accounted: {summary}")
+
+
 def serve_cuda_error(listener: socket.socket, errors: list[BaseException]) -> None:
     try:
         listener.settimeout(10)
@@ -854,6 +936,43 @@ def main() -> int:
     if live_help.returncode != 0 or "Explicit live" not in live_help.stdout or \
             "Invalid live-mining arguments" in live_help.stderr:
         raise AssertionError("live CLI must show usage for --mine --help without connection settings")
+    bounded_day = subprocess.run(
+        [
+            binary, "--mine", "--endpoint", "stratum+tcp://127.0.0.1:1",
+            "--login", "mock-wallet.worker", "--extranonce2", "00000000",
+            "--mode", "POOL", "--threads", "1", "--retries", "0",
+            "--responses", "1", "--max-runtime-seconds", "86400",
+        ],
+        capture_output=True, text=True, timeout=5,
+    )
+    bounded_day_events = [json.loads(line) for line in bounded_day.stdout.splitlines()
+                          if line.startswith("{")]
+    if bounded_day.returncode == 2 or "Invalid live-mining arguments" in bounded_day.stderr or \
+            not any(item.get("event") == "connect_failed" for item in bounded_day_events):
+        raise AssertionError("live CLI must accept a bounded 24-hour validation run")
+    continuous_with_caps = subprocess.run(
+        [
+            binary, "--mine", "--endpoint", "stratum+tcp://127.0.0.1:1",
+            "--login", "mock-wallet.worker", "--extranonce2", "00000000",
+            "--mode", "POOL", "--threads", "1", "--retries", "0",
+            "--continuous", "--responses", "1", "--max-runtime-seconds", "86400",
+        ],
+        capture_output=True, text=True, timeout=5,
+    )
+    if continuous_with_caps.returncode != 2 or \
+            "Invalid live-mining arguments" not in continuous_with_caps.stderr:
+        raise AssertionError("continuous mode must reject bounded share/time caps")
+    overlong_bounded = subprocess.run(
+        [
+            binary, "--mine", "--endpoint", "stratum+tcp://127.0.0.1:1",
+            "--login", "mock-wallet.worker", "--extranonce2", "00000000",
+            "--mode", "POOL", "--threads", "1", "--responses", "1",
+            "--max-runtime-seconds", "604801",
+        ],
+        capture_output=True, text=True, timeout=5,
+    )
+    if overlong_bounded.returncode != 2:
+        raise AssertionError("live CLI must reject bounded runs above its seven-day cap")
     invalid_batch = subprocess.run(
         [
             binary, "--mine", "--endpoint", "stratum+tcp://127.0.0.1:1",
@@ -980,6 +1099,14 @@ def main() -> int:
             raise AssertionError("the CPU-only executable must not accept CUDA mode")
         run_stop_file(binary)
         run_connect_failure(binary)
+    run_submission_reconnect_progress(
+        binary, resolve_first_submission=False, response_goal=1,
+        expected_nonces=["00000000", "00000001"],
+    )
+    run_submission_reconnect_progress(
+        binary, resolve_first_submission=True, response_goal=2,
+        expected_nonces=["00000000", "00000001"],
+    )
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     listener.bind(("127.0.0.1", 0))

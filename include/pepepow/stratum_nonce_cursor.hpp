@@ -23,6 +23,12 @@ class StratumNonceCursor {
 
   void reset() noexcept { next_nonce_ = 0; }
 
+  [[nodiscard]] bool restore_next_nonce(std::uint64_t next_nonce) noexcept {
+    if (next_nonce > stratum_nonce_space_size) return false;
+    next_nonce_ = next_nonce;
+    return true;
+  }
+
   [[nodiscard]] std::optional<StratumNonceBatch> reserve(
       std::uint32_t maximum_count) const noexcept {
     if (maximum_count == 0 || exhausted()) return std::nullopt;
