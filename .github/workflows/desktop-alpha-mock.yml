@@ -1,0 +1,54 @@
+name: Desktop Alpha Qt mock and process tests
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/desktop-alpha-mock.yml"
+      - "CMakeLists.txt"
+      - "gui/**"
+      - "docs/GUI_ALPHA_DECISION.md"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/desktop-alpha-mock.yml"
+      - "CMakeLists.txt"
+      - "gui/**"
+      - "docs/GUI_ALPHA_DECISION.md"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  ubuntu-qt-mock:
+    name: Ubuntu 24.04 Qt mock and process smoke tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Qt and build tools
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            cmake ninja-build g++ qt6-base-dev
+
+      - name: Configure GUI-only mock build
+        run: |
+          cmake -S . -B build/desktop-alpha -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DHARNESS_CONTRACT_TESTS_ONLY=ON \
+            -DPEPEPOW_ENABLE_DESKTOP_ALPHA=ON \
+            -DBUILD_TESTING=ON
+
+      - name: Build Desktop Alpha mock and process fixture
+        run: cmake --build build/desktop-alpha --target pepepow-desktop-alpha desktop-alpha-fake-cli --parallel 2
+
+      - name: Run the mock and CLI process smoke tests
+        run: ctest --test-dir build/desktop-alpha --output-on-failure -R '^desktop_alpha_(mock(_traditional_chinese)?|cli_process)_smoke$'
