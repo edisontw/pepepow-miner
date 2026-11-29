@@ -103,14 +103,17 @@ int main(int argc, char** argv) {
   event("search_started", {{QStringLiteral("job_id"), QStringLiteral("fixture-job")}});
   event("search_metrics", {{QStringLiteral("local_hashrate"), 12.5},
                             {QStringLiteral("average_local_hashrate"), 15.0},
-                            {QStringLiteral("hashes"), 25}});
+                            {QStringLiteral("hashes"), 25},
+                            {QStringLiteral("total_hashes"), 25}});
   // Give the GUI's periodic history sampler time to observe a real metric
   // before the test triggers cooperative stop on the following rejection.
   QThread::msleep(60);
   event("share_accepted", {{QStringLiteral("count"), 2},
                              {QStringLiteral("wire_difficulty"), 20.0}});
   event("share_rejected");
+  event("stale_candidate", {{QStringLiteral("stale_candidates"), 1}});
   std::fputs("fixture diagnostic contains synthetic-public-address\n", stderr);
+  std::fputs("fixture diagnostic contains P11111111111111111111111111\n", stderr);
   std::fflush(stderr);
 
   for (int attempt = 0; attempt < 400 && !QFileInfo::exists(stop_path); ++attempt)
@@ -121,9 +124,12 @@ int main(int argc, char** argv) {
   }
   event("summary", {{QStringLiteral("accepted"), 2},
                      {QStringLiteral("rejected"), 1},
+                     {QStringLiteral("stale_candidates"), 1},
+                     {QStringLiteral("hashes"), 25},
+                     {QStringLiteral("local_hashrate_hps"), 15.0},
+                     {QStringLiteral("elapsed_seconds"), 10.0},
                      {QStringLiteral("accepted_wire_difficulty_sum"), 40.0},
                      {QStringLiteral("difficulty_weighted_accepted_hashrate_hps"), 4.0},
-                     {QStringLiteral("elapsed_seconds"), 10.0},
                      {QStringLiteral("stop_reason"), QStringLiteral("stop_file")} });
   return 130;
 }

@@ -219,6 +219,10 @@ foreach ($scaleFactor in @("1.0", "1.25", "1.5", "1.75", "2.0")) {
   Invoke-CleanPathSmoke "pepepow-desktop-alpha.exe" `
     @("--self-test-layout", "--self-test-zh") 0 "" -ScaleFactor $scaleFactor -Offscreen
 }
+Invoke-CleanPathSmoke "pepepow-desktop-alpha.exe" `
+  @("--self-test-telemetry", "--self-test-en") 0 "" -Offscreen
+Invoke-CleanPathSmoke "pepepow-desktop-alpha.exe" `
+  @("--self-test-telemetry", "--self-test-zh") 0 "" -Offscreen
 Invoke-CleanPathSmoke "bin\pepepow-live-cpu-miner.exe" @("--help") 0 "Usage:"
 Invoke-CleanPathSmoke "bin\pepepow-live-miner.exe" @("--help") 0 "Usage:"
 Invoke-CleanPathSmoke "cuda\pepepow-cuda-hoohash-search.exe" @() 64 "invalid_arguments"

@@ -1,6 +1,7 @@
 param(
   [string]$BuildDirectory = "desktop-alpha-v01",
   [string]$CudaBuildDirectory = "cuda-gui-loopback",
+  [string]$BundleVersion = "0.1.2",
   [string]$OutputDirectory = "",
   [string]$QtBin = "D:\Dev\msys64\ucrt64\bin",
   [string]$Msys2Root = "D:\Dev\msys64",
@@ -302,7 +303,7 @@ Set-Content -LiteralPath (Join-Path $outputPath "THIRD-PARTY-DLLS.txt") -Value $
 
 $sourceSha = (& git -C $repoRoot rev-parse HEAD).Trim()
 $bundleGuide = @"
-PEPEPOW Miner — Private Windows Desktop Alpha v0.1.1 (Owner testing only)
+PEPEPOW Miner — Private Windows Desktop Alpha v$BundleVersion (Owner testing only)
 
 This local bundle is not an official release. Do not publish or redistribute it.
 Distribution License Compliance remains an independent pre-release gate.
@@ -319,6 +320,11 @@ or NVIDIA CUDA, then press Start mining explicitly.
 The payout address is not saved by default. Enable “Remember public payout address
 on this device” only if you want it in local user settings. It is excluded from the
 event log and diagnostics. CUDA candidates continue to receive CPU full-digest recheck.
+When CUDA is selected, the dashboard can show read-only NVIDIA utilization,
+temperature, power, core clock, and memory clock from nvidia-smi. If those readings
+are unavailable, mining may still work with a compatible driver. Expand Diagnostics
+and use Export cleaned diagnostics to save the allowlisted GUI-filtered event stream;
+it is not raw Miner output.
 
 Use Stop to request cooperative shutdown. Wait for the CLI process to exit before
 closing Windows or moving the folder. Keep the whole folder together; bin/ contains

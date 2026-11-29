@@ -38,6 +38,14 @@ if(BUILD_TESTING)
   set_tests_properties(desktop_alpha_settings_persistence_smoke PROPERTIES
     TIMEOUT 8
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+  add_test(NAME desktop_alpha_nvidia_telemetry_parser_smoke
+    COMMAND pepepow-desktop-alpha --self-test-telemetry --self-test-en)
+  add_test(NAME desktop_alpha_nvidia_telemetry_parser_traditional_chinese_smoke
+    COMMAND pepepow-desktop-alpha --self-test-telemetry --self-test-zh)
+  set_tests_properties(
+    desktop_alpha_nvidia_telemetry_parser_smoke
+    desktop_alpha_nvidia_telemetry_parser_traditional_chinese_smoke
+    PROPERTIES TIMEOUT 5 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
   foreach(scale IN ITEMS 1.0 1.25 1.5 1.75 2.0)
     string(REPLACE "." "_" scale_label "${scale}")
