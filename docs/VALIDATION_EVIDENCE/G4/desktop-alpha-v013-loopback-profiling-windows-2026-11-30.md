@@ -1,11 +1,11 @@
 # Desktop Alpha v0.1.3 localhost profiling and Windows regression evidence
 
-**Run date:** 2026-11-30 (Asia/Taipei)  
-**Source:** `35cd08b36883bbdd576c2bcd605b72085dbb5416`  
-**Local branch:** `codex/desktop-alpha-v0.1.3-reliability`  
-**Host:** Windows 11 Pro x64, build 26300  
-**GPU:** NVIDIA GeForce RTX 3060, compute capability 8.6  
-**CUDA compiler:** NVIDIA CUDA Toolkit 13.3.73
+- **Run date:** 2026-11-30 (Asia/Taipei)
+- **Source:** `35cd08b36883bbdd576c2bcd605b72085dbb5416`
+- **Local branch:** `codex/desktop-alpha-v0.1.3-reliability`
+- **Host:** Windows 11 Pro x64, build 26300
+- **GPU:** NVIDIA GeForce RTX 3060, compute capability 8.6
+- **CUDA compiler:** NVIDIA CUDA Toolkit 13.3.73
 
 ## Scope
 

@@ -1,8 +1,8 @@
 # Desktop Alpha v0.1.3 Linux WSL build and loopback evidence
 
-**Run date:** 2026-11-30 (Asia/Taipei)  
-**Source head:** `4f768af081e03da03ce031b1865faa771fd763f4`  
-**Scope:** WSL2 Release build, offscreen GUI/CLI regression tests, and a bounded localhost-only CPU profile. No public pool was contacted.
+- **Run date:** 2026-11-30 (Asia/Taipei)
+- **Source head:** `4f768af081e03da03ce031b1865faa771fd763f4`
+- **Scope:** WSL2 Release build, offscreen GUI/CLI regression tests, and a bounded localhost-only CPU profile. No public pool was contacted.
 
 ## Environment
 

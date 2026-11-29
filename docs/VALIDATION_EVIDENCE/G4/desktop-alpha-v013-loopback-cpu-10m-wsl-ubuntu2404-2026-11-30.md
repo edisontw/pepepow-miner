@@ -1,8 +1,8 @@
 # Desktop Alpha v0.1.3 WSL CPU loopback soak
 
-**Run date:** 2026-11-30 (Asia/Taipei)  
-**Source head:** `d54f592f2e5e71cba41a0a956fa3cb215b90e690`  
-**Scope:** One CPU worker, deterministic high-difficulty Stratum fixture bound to `127.0.0.1`; no public-pool or external mining connection.
+- **Run date:** 2026-11-30 (Asia/Taipei)
+- **Source head:** `d54f592f2e5e71cba41a0a956fa3cb215b90e690`
+- **Scope:** One CPU worker, deterministic high-difficulty Stratum fixture bound to `127.0.0.1`; no public-pool or external mining connection.
 
 ## Environment and provenance
 
