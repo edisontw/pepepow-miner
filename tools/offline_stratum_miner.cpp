@@ -868,6 +868,21 @@ int mine_session(Socket socket, OfflineStratumController& controller,
     if (options.live_pool) refresh_stop_file_request(options.stop_file);
     if (stop_requested) break;
 
+    if (options.live_pool &&
+        (totals.ambiguous_submissions.size() >= Totals::max_ambiguous_submissions ||
+         key.size() > Totals::max_ambiguous_submission_bytes -
+                          totals.ambiguous_submission_bytes)) {
+      event("ambiguous_submission_limit",
+            "\"count_limit\":" + std::to_string(Totals::max_ambiguous_submissions) +
+            ",\"byte_limit\":" +
+                std::to_string(Totals::max_ambiguous_submission_bytes));
+      totals.terminal_stop_reason = "ambiguous_submission_limit";
+      std::cerr << "Too many unresolved share submissions; stopping to prevent replay\n";
+      exit_code = 3;
+      failed = true;
+      break;
+    }
+
     auto submit = work->make_mock_submit(controller, options.login);
     if (!submit) {
       // A notify may invalidate a candidate in the narrow interval after
@@ -886,19 +901,6 @@ int mine_session(Socket socket, OfflineStratumController& controller,
       break;
     }
     if (options.live_pool) {
-      if (totals.ambiguous_submissions.size() >= Totals::max_ambiguous_submissions ||
-          key.size() > Totals::max_ambiguous_submission_bytes -
-                           totals.ambiguous_submission_bytes) {
-        event("ambiguous_submission_limit",
-              "\"count_limit\":" + std::to_string(Totals::max_ambiguous_submissions) +
-              ",\"byte_limit\":" +
-                  std::to_string(Totals::max_ambiguous_submission_bytes));
-        totals.terminal_stop_reason = "ambiguous_submission_limit";
-        std::cerr << "Too many unresolved share submissions; stopping to prevent replay\n";
-        exit_code = 3;
-        failed = true;
-        break;
-      }
       totals.ambiguous_submission_bytes += key.size();
       totals.ambiguous_submissions.insert(key);
     }
