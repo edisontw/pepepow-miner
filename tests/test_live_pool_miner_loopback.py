@@ -654,6 +654,39 @@ def run_cuda_candidate_submission(binary: str, candidate_engine: str) -> None:
             item.get("nonce") != candidate["nonce"]) for item in events):
         raise AssertionError(f"miner submitted work other than the candidate: {events}")
 
+def run_connect_failure(binary: str) -> None:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as reservation:
+        reservation.bind(("127.0.0.1", 0))
+        port = reservation.getsockname()[1]
+    login_value = "mock-wallet.worker"
+    loopback_env = os.environ.copy()
+    loopback_env["PEPEPOW_LOOPBACK_CONNECT_LOGIN"] = login_value
+    result = subprocess.run(
+        [
+            binary, "--mine", "--endpoint", f"stratum+tcp://127.0.0.1:{port}",
+            "--login-env", "PEPEPOW_LOOPBACK_CONNECT_LOGIN",
+            "--extranonce2", "00000000", "--mode", "POOL", "--threads", "1",
+            "--responses", "1", "--max-runtime-seconds", "10",
+        ],
+        capture_output=True, text=True, timeout=15, env=loopback_env,
+    )
+    if result.returncode == 0:
+        raise AssertionError("closed loopback endpoint unexpectedly connected")
+    events = [json.loads(line) for line in result.stdout.splitlines()
+              if line.startswith("{")]
+    failure = next((item for item in events if item.get("event") == "connect_failed"), None)
+    if not failure or failure.get("stage") != "connect":
+        raise AssertionError(f"missing TCP connect failure diagnostic: {events}")
+    if failure.get("reason") not in ("failed", "timeout"):
+        raise AssertionError(f"unexpected TCP connect failure reason: {failure}")
+    if failure.get("reason") == "failed" and not isinstance(failure.get("error_code"), int):
+        raise AssertionError(f"TCP connect failure omitted its OS error code: {failure}")
+    if "Could not connect to the Stratum TCP endpoint" not in result.stderr:
+        raise AssertionError("stderr omitted the TCP connect failure diagnostic")
+    if login_value in result.stdout or login_value in result.stderr:
+        raise AssertionError("TCP connect failure leaked the login value")
+
+
 def main() -> int:
     args = sys.argv[2:]
     binary = str(Path(sys.argv[1]).resolve())
@@ -807,6 +840,7 @@ def main() -> int:
         )
         if cuda_on_cpu_binary.returncode != 2:
             raise AssertionError("the CPU-only executable must not accept CUDA mode")
+        run_connect_failure(binary)
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     listener.bind(("127.0.0.1", 0))

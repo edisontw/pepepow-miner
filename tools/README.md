@@ -236,6 +236,11 @@ request may remain outstanding at a time.
 Use `--fallback-endpoint` only for a second endpoint of the same explicitly
 selected mode, and pair it with `--retries`.
 
+Endpoint connection failures report whether DNS resolution, socket creation, or
+TCP connection failed. The `connect_failed` JSONL event includes a stable reason
+and, when available, a numeric error code from the resolver or socket API. The
+diagnostic does not include the login value.
+
 `--threads` is required and accepts 1–256. `--responses` is required and counts
 answered submit requests, including pool errors or rejections; it is not an
 accepted-share goal. `--max-runtime-seconds` is required and capped at 1,800.

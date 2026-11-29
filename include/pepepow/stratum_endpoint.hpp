@@ -37,9 +37,19 @@ inline std::atomic_bool resolver_in_flight{false};
 
 inline std::unique_ptr<addrinfo, decltype(&freeaddrinfo)> resolve_with_timeout(
     std::string host, std::string service, addrinfo hints,
-    std::chrono::milliseconds timeout) {
-  if (timeout.count() <= 0 || resolver_in_flight.exchange(true))
+    std::chrono::milliseconds timeout, int* resolver_error = nullptr,
+    bool* timed_out = nullptr, bool* busy = nullptr) {
+  if (resolver_error) *resolver_error = 0;
+  if (timed_out) *timed_out = false;
+  if (busy) *busy = false;
+  if (timeout.count() <= 0) {
+    if (timed_out) *timed_out = true;
     return {nullptr, &freeaddrinfo};
+  }
+  if (resolver_in_flight.exchange(true)) {
+    if (busy) *busy = true;
+    return {nullptr, &freeaddrinfo};
+  }
   auto state = std::make_shared<ResolveState>();
   try {
     std::thread([state, host = std::move(host), service = std::move(service), hints]() {
@@ -65,8 +75,10 @@ inline std::unique_ptr<addrinfo, decltype(&freeaddrinfo)> resolve_with_timeout(
   std::unique_lock lock(state->mutex);
   if (!state->finished.wait_for(lock, timeout, [&] { return state->done; })) {
     state->abandoned = true;
+    if (timed_out) *timed_out = true;
     return {nullptr, &freeaddrinfo};
   }
+  if (resolver_error) *resolver_error = state->status;
   if (state->status != 0 || !state->addresses)
     return {nullptr, &freeaddrinfo};
   return {state->addresses, &freeaddrinfo};
@@ -188,9 +200,22 @@ inline bool set_blocking_mode(Socket socket, bool blocking) {
 
 inline bool connect_address_with_timeout(Socket socket, const sockaddr* address,
                                          std::size_t address_length,
-                                         std::chrono::milliseconds timeout) {
-  if (socket == invalid_socket || !address || address_length == 0 || timeout.count() <= 0 ||
-      !set_blocking_mode(socket, false)) return false;
+                                         std::chrono::milliseconds timeout,
+                                         int& error_code, bool& timed_out) {
+  error_code = 0;
+  timed_out = false;
+  if (socket == invalid_socket || !address || address_length == 0 || timeout.count() <= 0) {
+    timed_out = timeout.count() <= 0;
+    return false;
+  }
+  if (!set_blocking_mode(socket, false)) {
+#ifdef _WIN32
+    error_code = WSAGetLastError();
+#else
+    error_code = errno;
+#endif
+    return false;
+  }
 
 #ifdef _WIN32
   const int length = static_cast<int>(address_length);
@@ -200,8 +225,9 @@ inline bool connect_address_with_timeout(Socket socket, const sockaddr* address,
   bool connected = ::connect(socket, address, length) == 0;
   if (!connected) {
 #ifdef _WIN32
-    const auto error = WSAGetLastError();
-    if (error == WSAEWOULDBLOCK || error == WSAEINPROGRESS || error == WSAEALREADY) {
+    const auto connect_error = WSAGetLastError();
+    if (connect_error == WSAEWOULDBLOCK || connect_error == WSAEINPROGRESS ||
+        connect_error == WSAEALREADY) {
       fd_set writable, errors;
       FD_ZERO(&writable);
       FD_ZERO(&errors);
@@ -210,60 +236,122 @@ inline bool connect_address_with_timeout(Socket socket, const sockaddr* address,
       timeval wait{static_cast<long>(timeout.count() / 1000),
                    static_cast<long>((timeout.count() % 1000) * 1000)};
       const auto ready = select(0, nullptr, &writable, &errors, &wait);
-      connected = ready > 0 && !FD_ISSET(socket, &errors) && FD_ISSET(socket, &writable);
+      if (ready == 0) {
+        timed_out = true;
+        error_code = WSAETIMEDOUT;
+      } else if (ready < 0) {
+        error_code = WSAGetLastError();
+      } else {
+        int socket_error = 0;
+        int size = sizeof(socket_error);
+        if (getsockopt(socket, SOL_SOCKET, SO_ERROR,
+                       reinterpret_cast<char*>(&socket_error), &size) != 0) {
+          error_code = WSAGetLastError();
+        } else {
+          error_code = socket_error;
+          connected = socket_error == 0 && !FD_ISSET(socket, &errors) &&
+                      FD_ISSET(socket, &writable);
+        }
+      }
+    } else {
+      error_code = connect_error;
     }
 #else
-    if (errno == EINPROGRESS) {
+    const auto connect_error = errno;
+    if (connect_error == EINPROGRESS) {
       pollfd pending{socket, POLLOUT, 0};
       const auto ready = poll(&pending, 1, static_cast<int>(timeout.count()));
-      connected = ready > 0 && (pending.revents & POLLOUT) != 0 &&
-                  (pending.revents & (POLLERR | POLLHUP | POLLNVAL)) == 0;
+      if (ready == 0) {
+        timed_out = true;
+        error_code = ETIMEDOUT;
+      } else if (ready < 0) {
+        error_code = errno;
+      } else {
+        int socket_error = 0;
+        socklen_t size = sizeof(socket_error);
+        if (getsockopt(socket, SOL_SOCKET, SO_ERROR, &socket_error, &size) != 0) {
+          error_code = errno;
+        } else {
+          error_code = socket_error;
+          connected = socket_error == 0 && (pending.revents & POLLOUT) != 0 &&
+                      (pending.revents & (POLLERR | POLLHUP | POLLNVAL)) == 0;
+          if (!connected && error_code == 0) error_code = EIO;
+        }
+      }
+    } else {
+      error_code = connect_error;
     }
 #endif
-    if (connected) {
-      int error = 0;
-#ifdef _WIN32
-      int size = sizeof(error);
-#else
-      socklen_t size = sizeof(error);
-#endif
-      connected = getsockopt(socket, SOL_SOCKET, SO_ERROR,
-                             reinterpret_cast<char*>(&error), &size) == 0 && error == 0;
-    }
   }
   const bool restored = set_blocking_mode(socket, true);
+  if (!restored) {
+#ifdef _WIN32
+    error_code = WSAGetLastError();
+#else
+    error_code = errno;
+#endif
+  }
   return connected && restored;
 }
+
+struct StratumConnectResult {
+  Socket socket = invalid_socket;
+  std::string_view failure_stage;
+  std::string_view failure_reason;
+  int error_code = 0;
+};
 
 // Resolve once per connection attempt and try each returned address within one
 // shared budget. The OS resolver runs off-thread and cannot block the miner past
 // its resolution deadline; at most one resolver request may remain outstanding.
-inline Socket connect_stratum_tcp_endpoint(
+inline StratumConnectResult connect_stratum_tcp_endpoint(
     const StratumTcpEndpoint& endpoint,
     std::chrono::milliseconds timeout = std::chrono::seconds(2)) {
-  if (endpoint.host.empty() || endpoint.port == 0 || timeout.count() <= 0)
-    return invalid_socket;
+  if (endpoint.host.empty() || endpoint.port == 0) {
+    return {invalid_socket, "validate", "invalid_endpoint", 0};
+  }
+  if (timeout.count() <= 0)
+    return {invalid_socket, "connect", "timeout", 0};
   addrinfo hints{};
   hints.ai_family = AF_UNSPEC;
   hints.ai_socktype = SOCK_STREAM;
   hints.ai_protocol = IPPROTO_TCP;
   const auto deadline = Clock::now() + timeout;
   const auto resolve_budget = (std::max)(std::chrono::milliseconds(1), timeout / 2);
+  int resolver_error = 0;
+  bool resolver_timed_out = false;
+  bool resolver_busy = false;
   auto addresses = resolve_with_timeout(endpoint.host, std::to_string(endpoint.port),
-                                        hints, resolve_budget);
-  if (!addresses) return invalid_socket;
+                                        hints, resolve_budget, &resolver_error,
+                                        &resolver_timed_out, &resolver_busy);
+  if (!addresses) {
+    return {invalid_socket, "resolve", resolver_busy ? "busy" :
+            resolver_timed_out ? "timeout" : "failed", resolver_error};
+  }
+  StratumConnectResult failure{invalid_socket, "connect", "timeout", 0};
   for (auto* address = addresses.get(); address && Clock::now() < deadline;
        address = address->ai_next) {
     const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(deadline - Clock::now());
     const Socket socket = ::socket(address->ai_family, address->ai_socktype,
                                    address->ai_protocol);
-    if (socket == invalid_socket) continue;
+    if (socket == invalid_socket) {
+#ifdef _WIN32
+      failure = {invalid_socket, "socket", "failed", WSAGetLastError()};
+#else
+      failure = {invalid_socket, "socket", "failed", errno};
+#endif
+      continue;
+    }
+    int error_code = 0;
+    bool timed_out = false;
     if (connect_address_with_timeout(socket, address->ai_addr,
-                                     static_cast<std::size_t>(address->ai_addrlen), remaining))
-      return socket;
+                                     static_cast<std::size_t>(address->ai_addrlen),
+                                     remaining, error_code, timed_out))
+      return {socket, {}, {}, 0};
+    failure = {invalid_socket, "connect", timed_out ? "timeout" : "failed", error_code};
     close_socket(socket);
   }
-  return invalid_socket;
+  return failure;
 }
 
 }  // namespace pepepow::socket_io
