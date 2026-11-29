@@ -23,7 +23,7 @@ This is a development-framework choice, not a redistribution clearance. Qt modul
 - English and Traditional Chinese UI text is available from a local language selector. A language change is saved locally and applied after restarting the application.
 - The system tray offers Show, Hide, Stop, and Exit actions when the desktop provides a tray host. Hiding keeps the selected session running and the tooltip explains that behavior. Stop and Exit use the active session and cooperative CLI stop-file path; Exit waits for the child to stop before closing.
 - A GUI crash must not silently restart mining, and startup must never start a miner automatically.
-- JSONL diagnostics are sanitized before display or export. Credentials must never enter settings, logs, or support bundles.
+- The payout login is excluded from saved settings and must be entered for each live session; older saved payout values are deleted at startup. Credentials must never enter settings, logs, or support bundles. JSONL diagnostics are sanitized before display or export.
 - Sleep/resume, bare-metal Linux tray-host behavior, disconnect recovery, clean installation, and 24-hour platform observation remain unimplemented acceptance work.
 
 ## Reproducible prototype check

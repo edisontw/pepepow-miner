@@ -33,6 +33,11 @@ if(BUILD_TESTING)
   set_tests_properties(desktop_alpha_tray_traditional_chinese_smoke PROPERTIES
     TIMEOUT 5
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+  add_test(NAME desktop_alpha_settings_persistence_smoke
+    COMMAND pepepow-desktop-alpha --self-test-settings)
+  set_tests_properties(desktop_alpha_settings_persistence_smoke PROPERTIES
+    TIMEOUT 8
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
   add_executable(desktop-alpha-fake-cli tests/fake_live_miner_cli.cpp)
   target_compile_features(desktop-alpha-fake-cli PRIVATE cxx_std_20)
