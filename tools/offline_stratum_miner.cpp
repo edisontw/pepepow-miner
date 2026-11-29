@@ -10,6 +10,7 @@
 
 #include <atomic>
 #include <algorithm>
+#include <bit>
 #include <charconv>
 #include <cmath>
 #include <cstdint>
@@ -523,8 +524,49 @@ struct Totals {
   // response arrives, the key is no longer ambiguous and can be discarded.
   std::unordered_set<std::string> ambiguous_submissions;
   std::size_t ambiguous_submission_bytes = 0;
+  struct LiveNonceProgress {
+    std::string work_identity;
+    std::string extranonce2;
+    std::uint64_t next_nonce = 0;
+  };
+  std::optional<LiveNonceProgress> live_nonce_progress;
   std::uint64_t responses() const { return accepted + rejected + pool_errors; }
 };
+
+std::string live_work_identity(const OfflineStratumController& controller,
+                               const pepepow::JobSnapshot& job,
+                               std::string_view transport,
+                               std::string_view initial_extranonce2,
+                               double wire_scale) {
+  const auto& subscription = controller.session().subscription();
+  const auto* notify = controller.session().active_notify();
+  if (!subscription || !notify) return {};
+  std::string identity;
+  const auto append = [&identity](std::string_view part) {
+    identity += std::to_string(part.size());
+    identity.push_back(':');
+    identity.append(part);
+  };
+  append(job.id);
+  append(transport);
+  append(subscription->extranonce1);
+  append(std::to_string(subscription->extranonce2_size));
+  append(initial_extranonce2);
+  append(notify->prevhash);
+  append(notify->coinb1);
+  append(notify->coinb2);
+  append(notify->version);
+  append(notify->bits);
+  append(notify->ntime);
+  append(std::to_string(notify->merkle_branch.size()));
+  for (const auto& branch : notify->merkle_branch) append(branch);
+  const auto difficulty_bits = std::bit_cast<std::uint64_t>(job.difficulty);
+  append(std::string_view(reinterpret_cast<const char*>(&difficulty_bits),
+                          sizeof(difficulty_bits)));
+  const auto scale_bits = std::bit_cast<std::uint64_t>(wire_scale);
+  append(std::string_view(reinterpret_cast<const char*>(&scale_bits), sizeof(scale_bits)));
+  return identity;
+}
 
 pepepow::SearchResult search_live_batch(
     pepepow::CpuWorkerPool& cpu, const pepepow::Header& header,
@@ -573,6 +615,13 @@ int mine_session(Socket socket, OfflineStratumController& controller,
   pepepow::StratumNonceCursor nonce_cursor;
   std::string extranonce2 = options.extranonce2;
   const std::string initial_extranonce2 = options.extranonce2;
+  std::string cursor_work_identity;
+  const auto save_live_nonce_progress = [&] {
+    if (options.live_pool && !cursor_work_identity.empty()) {
+      totals.live_nonce_progress = Totals::LiveNonceProgress{
+          cursor_work_identity, extranonce2, nonce_cursor.next_nonce()};
+    }
+  };
   auto next_submit_at = Clock::time_point::min();
   bool failed = false;
   while ((options.continuous || totals.responses() < options.response_goal) &&
@@ -599,8 +648,30 @@ int mine_session(Socket socket, OfflineStratumController& controller,
 
     if (options.live_pool && cursor_job_generation != job->generation) {
       cursor_job_generation = job->generation;
-      nonce_cursor.reset();
-      extranonce2 = initial_extranonce2;
+      cursor_work_identity = live_work_identity(
+          controller, *job, transport, initial_extranonce2, options.wire_scale);
+      if (cursor_work_identity.empty()) {
+        event("nonce_cursor_error", "\"job_id\":\"" + job->id + "\"");
+        totals.terminal_stop_reason = "nonce_cursor_error";
+        exit_code = 3;
+        failed = true;
+        break;
+      }
+      if (totals.live_nonce_progress &&
+          totals.live_nonce_progress->work_identity == cursor_work_identity) {
+        extranonce2 = totals.live_nonce_progress->extranonce2;
+        if (!nonce_cursor.restore_next_nonce(totals.live_nonce_progress->next_nonce)) {
+          event("nonce_cursor_error", "\"job_id\":\"" + job->id + "\"");
+          totals.terminal_stop_reason = "nonce_cursor_error";
+          exit_code = 3;
+          failed = true;
+          break;
+        }
+      } else {
+        nonce_cursor.reset();
+        extranonce2 = initial_extranonce2;
+      }
+      save_live_nonce_progress();
     }
     if (options.live_pool && nonce_cursor.exhausted()) {
       if (!pepepow::increment_stratum_extranonce2(extranonce2)) {
@@ -611,6 +682,7 @@ int mine_session(Socket socket, OfflineStratumController& controller,
         break;
       }
       nonce_cursor.reset();
+      save_live_nonce_progress();
       event("extranonce2_advanced", "\"job_id\":\"" + job->id + "\"");
     }
 
@@ -780,6 +852,7 @@ int mine_session(Socket socket, OfflineStratumController& controller,
           failed = true;
           break;
         }
+        save_live_nonce_progress();
         event("nonce_batch_exhausted", "\"job_id\":\"" + job->id +
                                          "\",\"next_nonce\":" +
                                          std::to_string(nonce_cursor.next_nonce()));
@@ -810,6 +883,7 @@ int mine_session(Socket socket, OfflineStratumController& controller,
       failed = true;
       break;
     }
+    save_live_nonce_progress();
 
     event("candidate", "\"job_id\":\"" + job->id + "\",\"device\":\"" +
                        (options.cuda_device ? "cuda" : "cpu") +

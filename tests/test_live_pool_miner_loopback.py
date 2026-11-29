@@ -146,7 +146,8 @@ def run_handshake_failure(binary: str, failure_stage: str) -> None:
 
 
 def serve_ambiguous_submission_reconnect(
-    listener: socket.socket, errors: list[BaseException], submissions: list[dict]
+    listener: socket.socket, errors: list[BaseException], submissions: list[dict],
+    resolve_first_submission: bool,
 ) -> None:
     try:
         listener.settimeout(10)
@@ -171,7 +172,7 @@ def serve_ambiguous_submission_reconnect(
                 submit = read_line(peer)
                 assert submit["method"] == "mining.submit"
                 submissions.append(submit)
-                if session == 1:
+                if session == 1 or resolve_first_submission:
                     send_line(peer, {"id": submit["id"], "result": True, "error": None})
     except BaseException as exc:  # Preserve server-thread assertions for the caller.
         errors.append(exc)
@@ -179,7 +180,10 @@ def serve_ambiguous_submission_reconnect(
         listener.close()
 
 
-def run_ambiguous_submission_replay_guard(binary: str) -> None:
+def run_submission_reconnect_progress(
+    binary: str, resolve_first_submission: bool, response_goal: int,
+    expected_nonces: list[str],
+) -> None:
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     listener.bind(("127.0.0.1", 0))
@@ -189,13 +193,13 @@ def run_ambiguous_submission_replay_guard(binary: str) -> None:
     errors: list[BaseException] = []
     server = threading.Thread(
         target=serve_ambiguous_submission_reconnect,
-        args=(listener, errors, submissions), daemon=True,
+        args=(listener, errors, submissions, resolve_first_submission), daemon=True,
     )
     server.start()
     command = [
         binary, "--mine", "--endpoint", f"stratum+tcp://127.0.0.1:{port}",
         "--login", "mock-wallet.worker", "--extranonce2", "00000000",
-        "--mode", "POOL", "--threads", "1", "--responses", "1",
+        "--mode", "POOL", "--threads", "1", "--responses", str(response_goal),
         "--max-runtime-seconds", "10", "--batch-size", "10001",
         "--submit-interval-ms", "100", "--retries", "1",
     ]
@@ -214,15 +218,13 @@ def run_ambiguous_submission_replay_guard(binary: str) -> None:
     events = [json.loads(line) for line in result.stdout.splitlines()
               if line.startswith("{")]
     nonces = [item["params"][4] for item in submissions]
-    if nonces != ["00000000", "00000001"]:
+    if nonces != expected_nonces:
         raise AssertionError(
-            f"an unresolved share must not be replayed after reconnect: {submissions}"
+            f"work progress was not preserved across reconnect: {submissions}"
         )
-    if sum(item.get("event") == "duplicate_candidate" for item in events) != 1:
-        raise AssertionError(f"the reconnect did not suppress exactly one ambiguous replay: {events}")
     summary = next((item for item in events if item.get("event") == "summary"), None)
-    if summary is None or summary.get("accepted") != 1:
-        raise AssertionError(f"reconnect acceptance was not accounted once: {summary}")
+    if summary is None or summary.get("accepted") != response_goal:
+        raise AssertionError(f"reconnect acceptance was not accounted: {summary}")
 
 
 def serve_cuda_error(listener: socket.socket, errors: list[BaseException]) -> None:
@@ -1097,7 +1099,14 @@ def main() -> int:
             raise AssertionError("the CPU-only executable must not accept CUDA mode")
         run_stop_file(binary)
         run_connect_failure(binary)
-    run_ambiguous_submission_replay_guard(binary)
+    run_submission_reconnect_progress(
+        binary, resolve_first_submission=False, response_goal=1,
+        expected_nonces=["00000000", "00000001"],
+    )
+    run_submission_reconnect_progress(
+        binary, resolve_first_submission=True, response_goal=2,
+        expected_nonces=["00000000", "00000001"],
+    )
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     listener.bind(("127.0.0.1", 0))
