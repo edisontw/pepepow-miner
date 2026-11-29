@@ -104,6 +104,9 @@ int main(int argc, char** argv) {
   event("search_metrics", {{QStringLiteral("local_hashrate"), 12.5},
                             {QStringLiteral("average_local_hashrate"), 15.0},
                             {QStringLiteral("hashes"), 25}});
+  // Give the GUI's periodic history sampler time to observe a real metric
+  // before the test triggers cooperative stop on the following rejection.
+  QThread::msleep(60);
   event("share_accepted", {{QStringLiteral("count"), 2},
                              {QStringLiteral("wire_difficulty"), 20.0}});
   event("share_rejected");
