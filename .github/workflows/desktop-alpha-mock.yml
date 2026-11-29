@@ -51,4 +51,4 @@ jobs:
         run: cmake --build build/desktop-alpha --target pepepow-desktop-alpha desktop-alpha-fake-cli --parallel 2
 
       - name: Run the mock and CLI process smoke tests
-        run: ctest --test-dir build/desktop-alpha --output-on-failure -R '^desktop_alpha_(mock|cli_process)_smoke$'
+        run: ctest --test-dir build/desktop-alpha --output-on-failure -R '^desktop_alpha_(mock(_traditional_chinese)?|cli_process)_smoke$'
