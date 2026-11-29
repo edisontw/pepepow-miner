@@ -63,6 +63,9 @@
 #include <utility>
 
 namespace {
+constexpr qint64 maximum_diagnostic_spool_bytes = 4 * 1024 * 1024;
+constexpr qint64 diagnostic_rotation_target_bytes = 3 * 1024 * 1024;
+constexpr qsizetype maximum_diagnostic_record_bytes = 64 * 1024;
 bool isolated_settings_test = false;
 
 QSettings::Format application_settings_format() {
@@ -247,7 +250,10 @@ class DesktopTranslator final : public QTranslator {
         {QStringLiteral("Select NVIDIA CUDA to view read-only telemetry."), QStringLiteral("選擇 NVIDIA CUDA 以查看唯讀監測資料。")},
         {QStringLiteral("NVIDIA telemetry unavailable; install a compatible driver or check nvidia-smi."), QStringLiteral("無法取得 NVIDIA 監測資料；請安裝相容驅動或檢查 nvidia-smi。")},
         {QStringLiteral("NVIDIA GPU telemetry (read-only)"), QStringLiteral("NVIDIA GPU 監測（唯讀）")},
-        {QStringLiteral("Average search rate (active hashing)"), QStringLiteral("平均搜尋速度（實際雜湊時間）")},
+        {QStringLiteral("Average active search rate"), QStringLiteral("平均有效搜尋速度")},
+        {QStringLiteral("N/A (timing unavailable)"), QStringLiteral("N/A（無計時資料）")},
+        {QStringLiteral("Oversized miner JSONL line suppressed."), QStringLiteral("礦工 JSONL 行超過大小上限，已略過。")},
+        {QStringLiteral("Oversized miner diagnostic line suppressed."), QStringLiteral("礦工診斷行超過大小上限，已略過。")},
         {QStringLiteral("Whole-session hash rate"), QStringLiteral("整段工作階段平均算力")},
         {QStringLiteral("Rejected / rate"), QStringLiteral("拒絕數 / 比率")},
         {QStringLiteral("Stale candidates"), QStringLiteral("過期候選份額")},
@@ -257,7 +263,7 @@ class DesktopTranslator final : public QTranslator {
         {QStringLiteral("No diagnostic session is available to export."), QStringLiteral("目前沒有可匯出的診斷工作階段。")},
         {QStringLiteral("Could not write the diagnostics file."), QStringLiteral("無法寫入診斷檔案。")},
         {QStringLiteral("Cleaned diagnostics exported."), QStringLiteral("清理後診斷已匯出。")},
-        {QStringLiteral("Search rate is averaged over active hashing time; whole-session rate includes connection and idle time. Accepted work rate is difficulty-weighted pool work, not a local hash measurement."), QStringLiteral("搜尋速度以實際雜湊時間計算；整段工作階段算力包含連線與閒置時間。有效工作速度依礦池接受難度加權，並非本機雜湊測量值。")},
+        {QStringLiteral("Active search rate uses measured CPU search time or CUDA kernel time. Missing timing is shown as N/A. Whole-session rate includes connection and idle time; accepted work rate is difficulty-weighted pool work, not a local hash measurement."), QStringLiteral("有效搜尋速度依實測 CPU 搜尋時間或 CUDA 核心執行時間計算；缺少計時資料時顯示 N/A。整段工作階段算力包含連線與閒置時間；有效工作速度依礦池接受難度加權，並非本機雜湊測量值。")},
         {QStringLiteral("Connection"), QStringLiteral("連線")},
         {QStringLiteral("Job"), QStringLiteral("工作")},
         {QStringLiteral("Average search rate (H/s)"), QStringLiteral("平均搜尋速度（H/s）")},
@@ -933,7 +939,11 @@ class MainWindow final : public QMainWindow {
           start->isEnabled())
         loop.quit();
     });
-    QTimer::singleShot(0, start, &QPushButton::click);
+    QTimer::singleShot(0, &loop, [start] {
+      qputenv("PEPEPOW_FAKE_DIAGNOSTIC_STRESS", "1");
+      start->click();
+      qunsetenv("PEPEPOW_FAKE_DIAGNOSTIC_STRESS");
+    });
     QTimer::singleShot(5000, &loop, &QEventLoop::quit);
     poll.start();
     loop.exec();
@@ -943,13 +953,25 @@ class MainWindow final : public QMainWindow {
     const auto* status = findChild<QLabel*>(QStringLiteral("statusValue"));
     const auto* accepted = findChild<QLabel*>(QStringLiteral("acceptedValue"));
     const auto* rejected = findChild<QLabel*>(QStringLiteral("rejectedValue"));
-    const auto* hashrate = findChild<QLabel*>(QStringLiteral("hashrateValue"));
     const auto* whole_session_hashrate = findChild<QLabel*>(QStringLiteral("wholeSessionHashrateValue"));
     const auto* accepted_rate = findChild<QLabel*>(QStringLiteral("effectiveHashrateValue"));
     const auto* stale_candidates = findChild<QLabel*>(QStringLiteral("staleCandidatesValue"));
     const auto* connection = findChild<QLabel*>(QStringLiteral("connectionStatusValue"));
     const auto* job = findChild<QLabel*>(QStringLiteral("jobStatusValue"));
+    for (int index = 0; index < 4000; ++index) {
+      append_diagnostic_record(QJsonObject{
+          {QStringLiteral("event"), QStringLiteral("diagnostic_rotation_self_test")},
+          {QStringLiteral("sequence"), index},
+          {QStringLiteral("payload"), QString(1400, QLatin1Char('x'))}});
+    }
+    append_diagnostic_record(QJsonObject{
+        {QStringLiteral("event"), QStringLiteral("diagnostic_oversize_self_test")},
+        {QStringLiteral("payload"), QString(128 * 1024, QLatin1Char('x'))}});
+    append_diagnostic_record(QJsonObject{
+        {QStringLiteral("event"), QStringLiteral("diagnostic_redaction_self_test")},
+        {QStringLiteral("message"), QStringLiteral("synthetic-public-address")}});
     const auto diagnostics = diagnostic_spool_contents_for_test();
+    const auto diagnostic_spool_size = diagnostic_spool_size_for_test();
     const bool passed = paths_start_collapsed && paths_expand_on_demand &&
            paths_collapse_on_demand && invalid_extranonce_rejected && stop_scheduled &&
            diagnostics_export_available &&
@@ -960,6 +982,10 @@ class MainWindow final : public QMainWindow {
            events.contains(QStringLiteral("\"event\":\"search_started\"")) &&
            events.contains(QStringLiteral("\"event\":\"share_accepted\"")) &&
            events.contains(QStringLiteral("\"event\":\"share_rejected\"")) &&
+           events.contains(QStringLiteral("\"event\":\"post_oversized_line\"")) &&
+           events.contains(QStringLiteral("Oversized miner JSONL line suppressed.")) &&
+           events.contains(QStringLiteral("Oversized miner diagnostic line suppressed.")) &&
+           events.contains(QStringLiteral("post oversized stderr line")) &&
            events.contains(QStringLiteral("\"event\":\"summary\"")) &&
            events.contains(QStringLiteral("\"stop_reason\":\"stop_file\"")) &&
            events.contains(QStringLiteral("[redacted]")) &&
@@ -974,19 +1000,15 @@ class MainWindow final : public QMainWindow {
            whole_session_hashrate && whole_session_hashrate->text().contains(QStringLiteral("2.50")) &&
            stale_candidates && stale_candidates->text() == QStringLiteral("1") &&
            diagnostics.contains("\"source\":\"Desktop Alpha sanitized GUI event stream\"") &&
-           diagnostics.contains("\"event\":\"share_rejected\"") &&
+           diagnostics.contains("\"event\":\"diagnostic_history_rotated\"") &&
+           diagnostics.contains("\"sequence\":3999") &&
+           diagnostics.contains("\"event\":\"diagnostic_record_suppressed\"") &&
+           diagnostics.contains("\"event\":\"diagnostic_redaction_self_test\"") &&
+           diagnostic_spool_size <= maximum_diagnostic_spool_bytes &&
            !diagnostics.contains("synthetic-public-address") &&
            !diagnostics.contains("P11111111111111111111111111") &&
            diagnostics.contains("[redacted]") &&
            history_chart_->sample_count() > 0 && saw_hashrate;
-    if (!passed)
-      std::fprintf(stderr, "CLI self-test state: stop=%d start=%d selector=%d accepted=%s rejected=%s hashrate=%s\nCLI self-test status: %s\nCLI self-test events: %s\n",
-                   stop_scheduled, start->isEnabled(), backend_selector_->isEnabled(),
-                   accepted ? accepted->text().toUtf8().constData() : "missing",
-                   rejected ? rejected->text().toUtf8().constData() : "missing",
-                   hashrate ? hashrate->text().toUtf8().constData() : "missing",
-                   status ? status->text().toUtf8().constData() : "missing",
-                   events.toUtf8().constData());
     return passed;
   }
 
@@ -1333,6 +1355,10 @@ class MainWindow final : public QMainWindow {
     return data;
   }
 
+  qint64 diagnostic_spool_size_for_test() const {
+    return diagnostic_spool_.isOpen() ? diagnostic_spool_.size() : 0;
+  }
+
  protected:
   void closeEvent(QCloseEvent* event) override {
     if (cli_backend_.is_running()) {
@@ -1630,7 +1656,7 @@ class MainWindow final : public QMainWindow {
       card->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
       return std::pair<QFrame*, QLabel*>{card, value};
     };
-    auto search_metric = make_metric(tr("Average search rate (active hashing)"),
+    auto search_metric = make_metric(tr("Average active search rate"),
         QStringLiteral("hashrateValue"), tr("Not available"));
     hashrate_ = search_metric.second;
     auto session_rate_metric = make_metric(tr("Whole-session hash rate"),
@@ -1995,6 +2021,7 @@ class MainWindow final : public QMainWindow {
       diagnostic_spool_.close();
       QFile::remove(previous_path);
     }
+    diagnostic_dropped_records_ = 0;
     diagnostic_sensitive_values_.clear();
     for (const auto& value : {payout_->text().trimmed(), cpu_executable_->text().trimmed(),
                               cuda_executable_->text().trimmed(), cuda_engine_->text().trimmed(),
@@ -2015,11 +2042,71 @@ class MainWindow final : public QMainWindow {
 
   void append_diagnostic_record(const QJsonObject& event) {
     if (!diagnostic_spool_.isOpen()) return;
-    const auto serialized = QJsonDocument(redact_diagnostic_object(event))
+    QByteArray serialized = QJsonDocument(redact_diagnostic_object(event))
         .toJson(QJsonDocument::Compact);
-    diagnostic_spool_.write(serialized);
-    diagnostic_spool_.write("\n", 1);
+    if (serialized.size() > maximum_diagnostic_record_bytes) {
+      serialized = QJsonDocument(QJsonObject{
+          {QStringLiteral("event"), QStringLiteral("diagnostic_record_suppressed")},
+          {QStringLiteral("reason"), QStringLiteral("record_exceeded_64KiB")}})
+          .toJson(QJsonDocument::Compact);
+    }
+    serialized.append('\n');
+    if (diagnostic_spool_.size() + serialized.size() > maximum_diagnostic_spool_bytes)
+      rotate_diagnostic_spool(serialized.size());
+    if (diagnostic_spool_.size() + serialized.size() <= maximum_diagnostic_spool_bytes) {
+      diagnostic_spool_.seek(diagnostic_spool_.size());
+      diagnostic_spool_.write(serialized);
+    }
     diagnostic_spool_.flush();
+  }
+
+  void rotate_diagnostic_spool(qint64 incoming_size) {
+    if (!diagnostic_spool_.isOpen()) return;
+    diagnostic_spool_.flush();
+    if (diagnostic_spool_.size() > maximum_diagnostic_spool_bytes) {
+      diagnostic_spool_.resize(maximum_diagnostic_spool_bytes);
+    }
+    diagnostic_spool_.seek(0);
+    QByteArray contents = diagnostic_spool_.readAll();
+    const auto metadata_end = contents.indexOf('\n');
+    QByteArray metadata = metadata_end >= 0 ? contents.left(metadata_end) : contents;
+    QByteArray tail = metadata_end >= 0 ? contents.mid(metadata_end + 1) : QByteArray{};
+    if (tail.startsWith("{\"event\":\"diagnostic_history_rotated\"")) {
+      const auto marker_end = tail.indexOf('\n');
+      if (marker_end >= 0) tail.remove(0, marker_end + 1);
+      else tail.clear();
+    }
+
+    const auto make_marker = [this] {
+      return QJsonDocument(QJsonObject{
+          {QStringLiteral("event"), QStringLiteral("diagnostic_history_rotated")},
+          {QStringLiteral("dropped_records"), static_cast<qint64>(diagnostic_dropped_records_)},
+          {QStringLiteral("retention_bytes"), diagnostic_rotation_target_bytes}})
+          .toJson(QJsonDocument::Compact) + '\n';
+    };
+    QByteArray marker = make_marker();
+    auto would_exceed_target = [&] {
+      return metadata.size() + 1 + marker.size() + tail.size() + incoming_size + 1 >
+          diagnostic_rotation_target_bytes;
+    };
+    while (would_exceed_target() && !tail.isEmpty()) {
+      const auto line_end = tail.indexOf('\n');
+      if (line_end < 0) {
+        tail.clear();
+        ++diagnostic_dropped_records_;
+      } else {
+        const QByteArray dropped = tail.left(line_end);
+        tail.remove(0, line_end + 1);
+        if (!dropped.contains("\"event\":\"diagnostic_history_rotated\""))
+          ++diagnostic_dropped_records_;
+      }
+      marker = make_marker();
+    }
+    QByteArray rewritten = metadata + '\n' + marker + tail;
+    diagnostic_spool_.resize(0);
+    diagnostic_spool_.seek(0);
+    diagnostic_spool_.write(rewritten);
+    diagnostic_spool_.seek(diagnostic_spool_.size());
   }
 
   void export_diagnostics() {
@@ -2268,10 +2355,15 @@ class MainWindow final : public QMainWindow {
       const auto job_id = event.value(QStringLiteral("job_id")).toString();
       if (!job_id.isEmpty()) job_status_->setText(job_id);
     } else if (name == QStringLiteral("search_metrics")) {
-      const auto average = cleaned.value(QStringLiteral("average_local_hashrate"));
-      const auto latest = cleaned.value(QStringLiteral("local_hashrate"));
-      latest_search_rate_ = average.isDouble() ? average.toDouble() : latest.toDouble();
-      hashrate_->setText(format_hashrate(latest_search_rate_) + suffix);
+      const auto average = cleaned.value(QStringLiteral("average_active_search_rate_hps"));
+      const auto active_rate = cleaned.value(QStringLiteral("active_search_rate_hps"));
+      if (average.isDouble() || active_rate.isDouble()) {
+        latest_search_rate_ = average.isDouble() ? average.toDouble() : active_rate.toDouble();
+        hashrate_->setText(format_hashrate(latest_search_rate_) + suffix);
+      } else {
+        latest_search_rate_ = std::numeric_limits<double>::quiet_NaN();
+        hashrate_->setText(tr("N/A (timing unavailable)") + suffix);
+      }
       const auto cumulative_hashes = cleaned.value(QStringLiteral("total_hashes"));
       if (cumulative_hashes.isDouble()) total_hashes_ = cumulative_hashes.toVariant().toLongLong();
       if (session_clock_.isValid() && session_clock_.elapsed() > 0 && total_hashes_ > 0) {
@@ -2318,10 +2410,13 @@ class MainWindow final : public QMainWindow {
           elapsed_seconds.toDouble() > 0.0)
         whole_session_hashrate_->setText(format_hashrate(
             total_hashes.toDouble() / elapsed_seconds.toDouble()));
-      const auto search_rate = cleaned.value(QStringLiteral("local_hashrate_hps"));
+      const auto search_rate = cleaned.value(QStringLiteral("average_active_search_rate_hps"));
       if (search_rate.isDouble()) {
         latest_search_rate_ = search_rate.toDouble();
         hashrate_->setText(format_hashrate(latest_search_rate_));
+      } else if (active_cli_session_) {
+        latest_search_rate_ = std::numeric_limits<double>::quiet_NaN();
+        hashrate_->setText(tr("N/A (timing unavailable)"));
       }
       if (active_cli_session_) {
         const auto stop_reason = cleaned.value(QStringLiteral("stop_reason")).toString();
@@ -2612,6 +2707,7 @@ class MainWindow final : public QMainWindow {
   QProcess* gpu_telemetry_process_ = nullptr;
   QTemporaryFile diagnostic_spool_;
   QStringList diagnostic_sensitive_values_;
+  std::uint64_t diagnostic_dropped_records_ = 0;
   QElapsedTimer session_clock_;
   qint64 last_session_elapsed_ms_ = 0;
   bool session_active_ = false;

@@ -8,23 +8,59 @@
 #include <QJsonParseError>
 #include <QProcessEnvironment>
 #include <QRegularExpression>
+#include <QTimer>
 
+#include <algorithm>
 #include <array>
 
 namespace {
 constexpr auto login_environment_name = "PEPEPOW_GUI_LOGIN";
+constexpr qsizetype maximum_stdout_line_bytes = 64 * 1024;
+constexpr qsizetype maximum_stderr_line_bytes = 16 * 1024;
+constexpr qint64 maximum_read_chunk_bytes = 8192;
+constexpr qint64 maximum_read_turn_bytes = 64 * 1024;
 
 QStringList safe_event_fields() {
   return {
-      QStringLiteral("event"), QStringLiteral("transport"),
+      QStringLiteral("event"), QStringLiteral("session_id"),
+      QStringLiteral("event_time_us"), QStringLiteral("transport"),
+      QStringLiteral("process_spawn_us"), QStringLiteral("process_runtime_us"),
+      QStringLiteral("process_teardown_us"), QStringLiteral("process_exit_code"),
+      QStringLiteral("process_exit_status"), QStringLiteral("process_startup_us"),
       QStringLiteral("port"), QStringLiteral("mode"),
+      QStringLiteral("connection_setup_us"), QStringLiteral("handshake_us"),
       QStringLiteral("continuous"), QStringLiteral("retries"),
       QStringLiteral("response_goal"), QStringLiteral("max_runtime_seconds"),
       QStringLiteral("connection_generation"), QStringLiteral("stage"),
-      QStringLiteral("reason"), QStringLiteral("error_code"),
-      QStringLiteral("job_id"), QStringLiteral("generation"),
+      QStringLiteral("reason"), QStringLiteral("code"), QStringLiteral("error_code"),
+      QStringLiteral("job_id"), QStringLiteral("job_generation"),
+      QStringLiteral("generation"), QStringLiteral("share_correlation_id"),
+      QStringLiteral("outcome"), QStringLiteral("clean_jobs"),
+      QStringLiteral("repeated_notification"), QStringLiteral("difficulty"),
+      QStringLiteral("applied"),
       QStringLiteral("workers"), QStringLiteral("hashes"),
       QStringLiteral("total_hashes"), QStringLiteral("elapsed_ms"),
+      QStringLiteral("backend_wall_us"), QStringLiteral("job_prepare_us"),
+      QStringLiteral("search_window_us"), QStringLiteral("worker_execution_us"),
+      QStringLiteral("job_wait_us"), QStringLiteral("unclassified_search_window_us"),
+      QStringLiteral("measured_overlap_us"), QStringLiteral("timing_overlap_policy"),
+      QStringLiteral("timing_overlap_notes"), QStringLiteral("gpu_timing_overlap"),
+      QStringLiteral("timing_accounting_status"),
+      QStringLiteral("socket_poll_interval_samples"),
+      QStringLiteral("worker_socket_poll_wait_us"), QStringLiteral("cpu_search_us"),
+      QStringLiteral("active_search_us"), QStringLiteral("active_search_rate_hps"),
+      QStringLiteral("average_active_search_rate_hps"),
+      QStringLiteral("active_search_timing_status"),
+      QStringLiteral("cuda_child_startup_us"), QStringLiteral("cuda_child_wait_us"),
+      QStringLiteral("cuda_child_cleanup_us"),
+      QStringLiteral("cuda_process_wall_us"),
+      QStringLiteral("cuda_result_read_decode_us"), QStringLiteral("cuda_job_prepare_us"),
+      QStringLiteral("gpu_kernel_us"), QStringLiteral("host_to_device_us"),
+      QStringLiteral("device_to_host_us"),
+      QStringLiteral("engine_cpu_candidate_recheck_us"),
+      QStringLiteral("parent_cpu_candidate_recheck_us"),
+      QStringLiteral("submit_schedule_wait_us"), QStringLiteral("submit_response_wait_us"),
+      QStringLiteral("planned_backoff_us"), QStringLiteral("actual_backoff_us"),
       QStringLiteral("local_hashrate"), QStringLiteral("average_local_hashrate"),
       QStringLiteral("local_hashrate_hps"),
       QStringLiteral("difficulty_weighted_accepted_hashrate_hps"),
@@ -56,15 +92,42 @@ LiveCliBackend::LiveCliBackend(EventHandler event_handler,
                    [this] { consume_stderr(); });
   QObject::connect(&process_, &QProcess::started, this, [this] {
     finished_callback_sent_ = false;
+    if (event_handler_) event_handler_(QJsonObject{
+        {QStringLiteral("event"), QStringLiteral("process_lifecycle")},
+        {QStringLiteral("process_spawn_us"),
+         process_lifetime_timer_.nsecsElapsed() / 1000}});
     if (started_handler_) started_handler_();
   });
   QObject::connect(&process_, &QProcess::finished, this,
                    [this](int exit_code, QProcess::ExitStatus exit_status) {
-    consume_stdout();
-    consume_stderr();
-    if (!stdout_buffer_.trimmed().isEmpty()) process_jsonl_line(stdout_buffer_);
+    process_.setReadChannel(QProcess::StandardOutput);
+    while (process_.bytesAvailable() > 0) consume_stdout();
+    while (true) {
+      process_.setReadChannel(QProcess::StandardError);
+      if (process_.bytesAvailable() <= 0) break;
+      consume_stderr();
+    }
+    process_.setReadChannel(QProcess::StandardOutput);
+    if (!discarding_stdout_line_ && !stdout_buffer_.trimmed().isEmpty())
+      process_jsonl_line(stdout_buffer_);
+    if (!discarding_stderr_line_ && !stderr_buffer_.trimmed().isEmpty())
+      emit_diagnostic(QString::fromUtf8(stderr_buffer_).trimmed());
     stdout_buffer_.clear();
     stderr_buffer_.clear();
+    discarding_stdout_line_ = false;
+    discarding_stderr_line_ = false;
+    if (event_handler_) {
+      QJsonObject lifecycle{
+          {QStringLiteral("event"), QStringLiteral("process_lifecycle")},
+          {QStringLiteral("process_runtime_us"),
+           process_lifetime_timer_.nsecsElapsed() / 1000},
+          {QStringLiteral("process_exit_code"), exit_code},
+          {QStringLiteral("process_exit_status"), static_cast<int>(exit_status)}};
+      if (stop_request_elapsed_us_ >= 0)
+        lifecycle.insert(QStringLiteral("process_teardown_us"),
+            process_lifetime_timer_.nsecsElapsed() / 1000 - stop_request_elapsed_us_);
+      event_handler_(lifecycle);
+    }
     if (finished_callback_sent_) return;
     finished_callback_sent_ = true;
     login_for_redaction_.clear();
@@ -152,6 +215,10 @@ bool LiveCliBackend::start(const LiveCliSettings& settings) {
   }
   stdout_buffer_.clear();
   stderr_buffer_.clear();
+  discarding_stdout_line_ = false;
+  discarding_stderr_line_ = false;
+  process_lifetime_timer_.start();
+  stop_request_elapsed_us_ = -1;
   login_for_redaction_ = settings.login;
   finished_callback_sent_ = false;
   process_.setProgram(executable.absoluteFilePath());
@@ -166,6 +233,8 @@ bool LiveCliBackend::start(const LiveCliSettings& settings) {
 
 void LiveCliBackend::request_stop() {
   if (!is_running()) return;
+  if (stop_request_elapsed_us_ < 0)
+    stop_request_elapsed_us_ = process_lifetime_timer_.nsecsElapsed() / 1000;
   QFile stop_file(stop_file_path_);
   if (!stop_file.open(QIODevice::WriteOnly)) {
     emit_diagnostic(QCoreApplication::translate("LiveCliBackend", "Could not request cooperative stop; miner is still running."));
@@ -207,23 +276,87 @@ QStringList LiveCliBackend::build_arguments(const LiveCliSettings& settings) con
 }
 
 void LiveCliBackend::consume_stdout() {
-  stdout_buffer_.append(process_.readAllStandardOutput());
-  qsizetype newline = -1;
-  while ((newline = stdout_buffer_.indexOf('\n')) >= 0) {
-    const QByteArray line = stdout_buffer_.left(newline).trimmed();
-    stdout_buffer_.remove(0, newline + 1);
-    if (!line.isEmpty()) process_jsonl_line(line);
+  process_.setReadChannel(QProcess::StandardOutput);
+  qint64 read_this_turn = 0;
+  while (process_.bytesAvailable() > 0 && read_this_turn < maximum_read_turn_bytes) {
+    const auto amount = (std::min)(maximum_read_chunk_bytes,
+        (std::min)(process_.bytesAvailable(), maximum_read_turn_bytes - read_this_turn));
+    const QByteArray chunk = process_.read(amount);
+    if (chunk.isEmpty()) break;
+    read_this_turn += chunk.size();
+    qsizetype offset = 0;
+    while (offset < chunk.size()) {
+      if (discarding_stdout_line_) {
+        const auto newline = chunk.indexOf('\n', offset);
+        if (newline < 0) break;
+        offset = newline + 1;
+        discarding_stdout_line_ = false;
+        continue;
+      }
+      const auto newline = chunk.indexOf('\n', offset);
+      const auto end = newline < 0 ? chunk.size() : newline;
+      const auto segment_size = end - offset;
+      if (stdout_buffer_.size() + segment_size > maximum_stdout_line_bytes) {
+        stdout_buffer_.clear();
+        discarding_stdout_line_ = newline < 0;
+        emit_diagnostic(QCoreApplication::translate(
+            "LiveCliBackend", "Oversized miner JSONL line suppressed."));
+        offset = newline < 0 ? chunk.size() : newline + 1;
+        continue;
+      }
+      stdout_buffer_.append(chunk.constData() + offset, segment_size);
+      if (newline < 0) break;
+      const QByteArray line = stdout_buffer_.trimmed();
+      stdout_buffer_.clear();
+      offset = newline + 1;
+      if (!line.isEmpty()) process_jsonl_line(line);
+    }
   }
+  if (process_.bytesAvailable() > 0)
+    QTimer::singleShot(0, this, [this] { consume_stdout(); });
 }
 
 void LiveCliBackend::consume_stderr() {
-  stderr_buffer_.append(process_.readAllStandardError());
-  qsizetype newline = -1;
-  while ((newline = stderr_buffer_.indexOf('\n')) >= 0) {
-    const QString line = QString::fromUtf8(stderr_buffer_.left(newline)).trimmed();
-    stderr_buffer_.remove(0, newline + 1);
-    if (!line.isEmpty()) emit_diagnostic(line);
+  process_.setReadChannel(QProcess::StandardError);
+  qint64 read_this_turn = 0;
+  while (process_.bytesAvailable() > 0 && read_this_turn < maximum_read_turn_bytes) {
+    const auto amount = (std::min)(maximum_read_chunk_bytes,
+        (std::min)(process_.bytesAvailable(), maximum_read_turn_bytes - read_this_turn));
+    const QByteArray chunk = process_.read(amount);
+    if (chunk.isEmpty()) break;
+    read_this_turn += chunk.size();
+    qsizetype offset = 0;
+    while (offset < chunk.size()) {
+      if (discarding_stderr_line_) {
+        const auto newline = chunk.indexOf('\n', offset);
+        if (newline < 0) break;
+        offset = newline + 1;
+        discarding_stderr_line_ = false;
+        continue;
+      }
+      const auto newline = chunk.indexOf('\n', offset);
+      const auto end = newline < 0 ? chunk.size() : newline;
+      const auto segment_size = end - offset;
+      if (stderr_buffer_.size() + segment_size > maximum_stderr_line_bytes) {
+        stderr_buffer_.clear();
+        discarding_stderr_line_ = newline < 0;
+        emit_diagnostic(QCoreApplication::translate(
+            "LiveCliBackend", "Oversized miner diagnostic line suppressed."));
+        offset = newline < 0 ? chunk.size() : newline + 1;
+        continue;
+      }
+      stderr_buffer_.append(chunk.constData() + offset, segment_size);
+      if (newline < 0) break;
+      const QString line = QString::fromUtf8(stderr_buffer_).trimmed();
+      stderr_buffer_.clear();
+      offset = newline + 1;
+      if (!line.isEmpty()) emit_diagnostic(line);
+    }
   }
+  const bool more_stderr = process_.bytesAvailable() > 0;
+  process_.setReadChannel(QProcess::StandardOutput);
+  if (more_stderr)
+    QTimer::singleShot(0, this, [this] { consume_stderr(); });
 }
 
 void LiveCliBackend::process_jsonl_line(const QByteArray& line) {

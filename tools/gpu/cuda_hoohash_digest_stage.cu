@@ -930,6 +930,16 @@ struct SearchDeviceBuffers {
   ~SearchDeviceBuffers() { (void)release(); }
 };
 
+struct SearchKernelEvents {
+  cudaEvent_t started = nullptr;
+  cudaEvent_t finished = nullptr;
+
+  ~SearchKernelEvents() {
+    if (finished != nullptr) (void)cudaEventDestroy(finished);
+    if (started != nullptr) (void)cudaEventDestroy(started);
+  }
+};
+
 struct SearchCandidate {
   std::uint32_t nonce = 0;
   std::array<std::uint8_t, 32> digest{};
@@ -1181,6 +1191,11 @@ void emitSearchSuccess(const char *search_status, const char *stop_reason,
                        std::uint64_t processed_count, std::uint32_t batch_size,
                        std::uint64_t batch_count,
                        const std::vector<SearchCandidate> &candidates,
+                       std::uint64_t job_prepare_us,
+                       std::uint64_t gpu_kernel_us,
+                       std::uint64_t host_to_device_us,
+                       std::uint64_t device_to_host_us,
+                       std::uint64_t cpu_candidate_recheck_us,
                        const cudaDeviceProp &properties, int driver_version,
                        int runtime_version) {
   std::cout << "{\"schema_version\":1,\"status\":\""
@@ -1196,6 +1211,11 @@ void emitSearchSuccess(const char *search_status, const char *stop_reason,
             << ",\"next_nonce\":" << (static_cast<std::uint64_t>(nonce_start) + processed_count)
             << ",\"batch_size\":" << batch_size
             << ",\"batch_count\":" << batch_count
+            << ",\"timing\":{\"job_prepare_us\":" << job_prepare_us
+            << ",\"gpu_kernel_us\":" << gpu_kernel_us
+            << ",\"host_to_device_us\":" << host_to_device_us
+            << ",\"device_to_host_us\":" << device_to_host_us
+            << ",\"cpu_candidate_recheck_us\":" << cpu_candidate_recheck_us << '}'
             << ",\"matrix_cache\":{\"builds\":1,\"reuses\":"
             << (batch_count == 0U ? 0U : batch_count - 1U)
             << ",\"key\":\"80-byte header with nonce bytes 76..79 zeroed\"}"
@@ -1253,10 +1273,29 @@ int runBoundedSearch(const std::uint8_t header[80],
 
   SearchDeviceBuffers buffers;
   if (error == cudaSuccess) error = buffers.allocate(batch_size);
-  if (error == cudaSuccess) error = cudaMemcpy(buffers.header, header, 80U,
-                                                cudaMemcpyHostToDevice);
-  if (error == cudaSuccess) error = cudaMemcpy(buffers.target, target, 32U,
-                                                cudaMemcpyHostToDevice);
+  std::uint64_t job_prepare_us = 0U;
+  std::uint64_t gpu_kernel_us = 0U;
+  std::uint64_t host_to_device_us = 0U;
+  std::uint64_t device_to_host_us = 0U;
+  std::uint64_t cpu_candidate_recheck_us = 0U;
+  const auto elapsed_us = [](const auto& start, const auto& end) {
+    return static_cast<std::uint64_t>(std::chrono::duration_cast<
+        std::chrono::microseconds>(end - start).count());
+  };
+  if (error == cudaSuccess) {
+    const auto transfer_started = std::chrono::steady_clock::now();
+    error = cudaMemcpy(buffers.header, header, 80U, cudaMemcpyHostToDevice);
+    host_to_device_us += elapsed_us(transfer_started, std::chrono::steady_clock::now());
+  }
+  if (error == cudaSuccess) {
+    const auto transfer_started = std::chrono::steady_clock::now();
+    error = cudaMemcpy(buffers.target, target, 32U, cudaMemcpyHostToDevice);
+    host_to_device_us += elapsed_us(transfer_started, std::chrono::steady_clock::now());
+  }
+  SearchKernelEvents kernel_events;
+  if (error == cudaSuccess) error = cudaEventCreate(&kernel_events.started);
+  if (error == cudaSuccess) error = cudaEventCreate(&kernel_events.finished);
+  const auto prepare_started = std::chrono::steady_clock::now();
   if (error == cudaSuccess) {
     // The zero-nonce header seed and its 32 KiB FP64 matrix are invariant for
     // this immutable job. Build once, then reuse them across every bounded batch.
@@ -1269,6 +1308,8 @@ int runBoundedSearch(const std::uint8_t header[80],
     error = cudaGetLastError();
   }
   if (error == cudaSuccess) error = cudaDeviceSynchronize();
+  if (error == cudaSuccess)
+    job_prepare_us = elapsed_us(prepare_started, std::chrono::steady_clock::now());
 
   const auto started = std::chrono::steady_clock::now();
   const auto deadline = started + std::chrono::milliseconds(timeout_ms);
@@ -1305,6 +1346,8 @@ int runBoundedSearch(const std::uint8_t header[80],
     const std::uint32_t batch_start = static_cast<std::uint32_t>(
         static_cast<std::uint64_t>(nonce_start) + processed_count);
     const unsigned int blocks = (count + 127U) / 128U;
+    error = cudaEventRecord(kernel_events.started);
+    if (error != cudaSuccess) break;
     prepareHashInputs<<<blocks, 128>>>(buffers.header, batch_start, count,
                                        buffers.first_passes, buffers.matrix_seed);
     error = cudaGetLastError();
@@ -1322,11 +1365,14 @@ int runBoundedSearch(const std::uint8_t header[80],
           buffers.candidate_digests);
       error = cudaGetLastError();
     }
+    if (error == cudaSuccess) error = cudaEventRecord(kernel_events.finished);
 
     std::uint32_t candidate_count = 0U;
     if (error == cudaSuccess) {
+      const auto transfer_started = std::chrono::steady_clock::now();
       error = cudaMemcpy(&candidate_count, buffers.candidate_count,
                          sizeof(candidate_count), cudaMemcpyDeviceToHost);
+      device_to_host_us += elapsed_us(transfer_started, std::chrono::steady_clock::now());
     }
     if (error == cudaSuccess && candidate_count > count) {
       error = cudaErrorUnknown;
@@ -1335,15 +1381,27 @@ int runBoundedSearch(const std::uint8_t header[80],
     std::vector<std::uint8_t> candidate_digests(
         static_cast<std::size_t>(candidate_count) * 32U);
     if (error == cudaSuccess && candidate_count != 0U) {
+      const auto transfer_started = std::chrono::steady_clock::now();
       error = cudaMemcpy(candidate_nonces.data(), buffers.candidate_nonces,
                          candidate_nonces.size() * sizeof(std::uint32_t),
                          cudaMemcpyDeviceToHost);
+      device_to_host_us += elapsed_us(transfer_started, std::chrono::steady_clock::now());
     }
     if (error == cudaSuccess && candidate_count != 0U) {
+      const auto transfer_started = std::chrono::steady_clock::now();
       error = cudaMemcpy(candidate_digests.data(), buffers.candidate_digests,
                          candidate_digests.size(), cudaMemcpyDeviceToHost);
+      device_to_host_us += elapsed_us(transfer_started, std::chrono::steady_clock::now());
     }
     if (error != cudaSuccess) break;
+    error = cudaEventSynchronize(kernel_events.finished);
+    float kernel_elapsed_ms = 0.0F;
+    if (error == cudaSuccess)
+      error = cudaEventElapsedTime(&kernel_elapsed_ms, kernel_events.started,
+                                   kernel_events.finished);
+    if (error != cudaSuccess) break;
+    if (kernel_elapsed_ms > 0.0F)
+      gpu_kernel_us += static_cast<std::uint64_t>(kernel_elapsed_ms * 1000.0F + 0.5F);
 
     processed_count += count;
     ++batch_count;
@@ -1410,9 +1468,12 @@ int runBoundedSearch(const std::uint8_t header[80],
       std::uint32_t failed_nonce = 0U;
       std::string gpu_digest_hex;
       std::string cpu_digest_hex;
+      const auto recheck_started = std::chrono::steady_clock::now();
       const RecheckStatus recheck = verifier.recheck(
           header, target, batch_candidates, failed_nonce, gpu_digest_hex,
           cpu_digest_hex);
+      cpu_candidate_recheck_us += elapsed_us(recheck_started,
+                                               std::chrono::steady_clock::now());
       if (recheck != RecheckStatus::ok) {
         if (searchCancellationRequested()) {
           search_status = "cancelled";
@@ -1480,7 +1541,9 @@ int runBoundedSearch(const std::uint8_t header[80],
   }
   emitSearchSuccess(search_status, stop_reason, nonce_start, nonce_count,
                     processed_count, batch_size, batch_count,
-                    verified_candidates, properties, driver_version,
+                    verified_candidates, job_prepare_us, gpu_kernel_us,
+                    host_to_device_us, device_to_host_us,
+                    cpu_candidate_recheck_us, properties, driver_version,
                     runtime_version);
   return std::string_view(search_status) == "cancelled" ? 130 : 0;
 }

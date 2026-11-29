@@ -442,15 +442,31 @@ struct CudaSearchProcessOptions {
   std::chrono::milliseconds cancellation_grace{5000};
 };
 
+struct CudaSearchProcessTimings {
+  bool engine_timings_available = true;
+  std::uint64_t cuda_child_startup_us = 0;
+  std::uint64_t cuda_child_wait_us = 0;
+  std::uint64_t cuda_child_cleanup_us = 0;
+  std::uint64_t cuda_result_read_decode_us = 0;
+  std::uint64_t job_prepare_us = 0;
+  std::uint64_t gpu_kernel_us = 0;
+  std::uint64_t host_to_device_us = 0;
+  std::uint64_t device_to_host_us = 0;
+  std::uint64_t cpu_candidate_recheck_us = 0;
+  std::uint64_t parent_cpu_candidate_recheck_us = 0;
+};
+
 inline SearchResult search_cuda_with_process(
     CpuWorkerPool& cpu, const CudaSearchProcessOptions& options,
     const Header& header, const Digest& target, std::uint32_t start,
     std::uint32_t count, SearchClock::time_point deadline,
     const std::atomic_bool* cancel = nullptr,
-    std::string* diagnostic = nullptr) {
+    std::string* diagnostic = nullptr,
+    CudaSearchProcessTimings* timings = nullptr) {
   constexpr std::uint32_t maximum_count = 10000000;
   constexpr std::uint64_t nonce_space = std::uint64_t{1} << 32;
   if (diagnostic) diagnostic->clear();
+  if (timings) *timings = {};
   if (options.engine.empty() || options.cpu_oracle.empty() ||
       options.batch_size == 0 || options.batch_size > 256 ||
       options.timeout_ms == 0 || options.timeout_ms > max_search_timeout_ms ||
@@ -494,11 +510,16 @@ inline SearchResult search_cuda_with_process(
     arguments.insert(arguments.end(), engine_arguments.begin(), engine_arguments.end());
 
     detail::CudaChildProcess child;
+    const auto child_startup_started = SearchClock::now();
     if (!child.start(options.engine, arguments, output_path, error_path))
       return invalid("failed to launch CUDA search engine");
+    if (timings) timings->cuda_child_startup_us += static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(
+            SearchClock::now() - child_startup_started).count());
 
     const auto invocation_deadline = (std::min)(deadline,
         invocation_started + std::chrono::milliseconds(invocation_timeout));
+    const auto child_wait_started = SearchClock::now();
     bool requested_cancel = false;
     bool requested_timeout = false;
     std::optional<SearchClock::time_point> cancellation_grace_deadline;
@@ -528,13 +549,37 @@ inline SearchResult search_cuda_with_process(
       std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     if (!exit_code) return invalid("failed to collect CUDA search engine status");
+    if (timings) timings->cuda_child_wait_us += static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(
+            SearchClock::now() - child_wait_started).count());
+    const auto child_cleanup_started = SearchClock::now();
     child.cleanup();
+    if (timings) timings->cuda_child_cleanup_us += static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(
+            SearchClock::now() - child_cleanup_started).count());
 
+    const auto result_decode_started = SearchClock::now();
     std::string json;
     if (!detail::read_bounded_file(output_path, json))
       return invalid("CUDA search engine did not produce bounded result JSON");
-    auto result = decode_cuda_search_result(json, header, nonce, remaining);
+    detail::CudaSearchEngineTimings engine_timings;
+    auto result = decode_cuda_search_result(json, header, nonce, remaining,
+                                            &engine_timings);
     if (!result) return invalid("CUDA search engine result failed validation");
+    if (timings) {
+      timings->cuda_result_read_decode_us += static_cast<std::uint64_t>(
+          std::chrono::duration_cast<std::chrono::microseconds>(
+              SearchClock::now() - result_decode_started).count());
+      timings->engine_timings_available = timings->engine_timings_available &&
+                                           engine_timings.available;
+      if (engine_timings.available) {
+        timings->job_prepare_us += engine_timings.job_prepare_us;
+        timings->gpu_kernel_us += engine_timings.gpu_kernel_us;
+        timings->host_to_device_us += engine_timings.host_to_device_us;
+        timings->device_to_host_us += engine_timings.device_to_host_us;
+        timings->cpu_candidate_recheck_us += engine_timings.cpu_candidate_recheck_us;
+      }
+    }
     if (*exit_code != 0 && *exit_code != 130)
       return invalid("CUDA search engine exited with code " +
                      std::to_string(*exit_code));
@@ -549,8 +594,13 @@ inline SearchResult search_cuda_with_process(
       const auto* gpu_candidate = result->candidate ? &*result->candidate : nullptr;
       if (!gpu_candidate)
         return invalid("CUDA search engine omitted its found candidate");
+      const auto parent_recheck_started = SearchClock::now();
       const auto verified = cpu.search(header, target, gpu_candidate->nonce, 1,
                                        deadline, cancel);
+      if (timings) timings->parent_cpu_candidate_recheck_us +=
+          static_cast<std::uint64_t>(std::chrono::duration_cast<
+              std::chrono::microseconds>(SearchClock::now() -
+                  parent_recheck_started).count());
       if (verified.status != SearchStatus::Found || !verified.candidate ||
           verified.candidate->digest != gpu_candidate->digest ||
           verified.candidate->header != gpu_candidate->header) {

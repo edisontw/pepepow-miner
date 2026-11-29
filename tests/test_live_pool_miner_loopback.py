@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import socket
 import subprocess
@@ -731,6 +732,13 @@ def run_cuda_candidate_submission(binary: str, candidate_engine: str) -> None:
         raise AssertionError(f"mock accepted reply was not accounted once: {events}")
     if summary.get("hashes", 0) < 2:
         raise AssertionError(f"CPU recheck/search accounting omitted processed work: {summary}")
+    elapsed = summary.get("elapsed_seconds")
+    whole_session_rate = summary.get("whole_session_hashrate_hps")
+    if not isinstance(elapsed, (int, float)) or elapsed <= 0 or \
+            not isinstance(whole_session_rate, (int, float)) or \
+            not math.isclose(whole_session_rate, summary["hashes"] / elapsed,
+                             rel_tol=1e-5):
+        raise AssertionError(f"whole-session rate did not include full session elapsed time: {summary}")
     if any(item.get("event") == "submit_sent" and
            (item.get("job_id") != candidate["job_id"] or
             item.get("nonce") != candidate["nonce"]) for item in events):

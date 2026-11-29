@@ -52,12 +52,14 @@ class OfflineStratumSession {
     if (!event || !jobs_.apply(*event)) return false;
     return true;
   }
-  bool difficulty(std::string_view line) {
+  bool difficulty(std::string_view line, JobState::Event* applied_event = nullptr) {
     if (!subscribed_) return false;
     auto event = decode_difficulty(line);
-    return event && jobs_.apply(*event);
+    if (!event || !jobs_.apply(*event)) return false;
+    if (applied_event) *applied_event = *event;
+    return true;
   }
-  bool notify(std::string_view line) {
+  bool notify(std::string_view line, JobState::Event* applied_event = nullptr) {
     if (!subscribed_) return false;
     NotifyWork work;
     auto event = decode_notify(line, &work);
@@ -66,10 +68,13 @@ class OfflineStratumSession {
     // Pools may repeat a non-clean notification without changing any search
     // input. Keep its current generation so an in-flight search can continue.
     if (!event->clean_jobs && active && work_ && active->id == event->job_id &&
-        active->difficulty == jobs_.current_difficulty() && same_notify_work(*work_, work))
+        active->difficulty == jobs_.current_difficulty() && same_notify_work(*work_, work)) {
+      if (applied_event) *applied_event = *event;
       return true;
+    }
     if (!jobs_.apply(*event)) return false;
     work_ = std::move(work);
+    if (applied_event) *applied_event = *event;
     return true;
   }
   // Track a share only while its job is current. Once sent, its reply can

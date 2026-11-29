@@ -159,6 +159,15 @@ struct CudaSearchDecodedCandidate {
   Digest digest{};
 };
 
+struct CudaSearchEngineTimings {
+  bool available = false;
+  std::uint64_t job_prepare_us = 0;
+  std::uint64_t gpu_kernel_us = 0;
+  std::uint64_t host_to_device_us = 0;
+  std::uint64_t device_to_host_us = 0;
+  std::uint64_t cpu_candidate_recheck_us = 0;
+};
+
 inline bool decode_digest_hex(std::string_view text, Digest& digest) {
   if (text.size() != digest.size() * 2) return false;
   auto nibble = [](char ch) -> int {
@@ -204,6 +213,40 @@ inline bool decode_cuda_candidate(CudaSearchJsonCursor& cursor,
   return have_nonce && have_digest && decode_digest_hex(digest_hex, candidate.digest);
 }
 
+inline bool decode_cuda_timings(CudaSearchJsonCursor& cursor,
+                                CudaSearchEngineTimings& timings) {
+  if (!cursor.take('{')) return false;
+  bool prepare = false, kernel = false, h2d = false, d2h = false, recheck = false;
+  if (cursor.take('}')) return false;
+  while (true) {
+    std::string_view key;
+    std::uint64_t value = 0;
+    if (!cursor.string(key) || !cursor.take(':')) return false;
+    if (key == "job_prepare_us") {
+      if (prepare || !cursor.unsigned_integer(value)) return false;
+      timings.job_prepare_us = value; prepare = true;
+    } else if (key == "gpu_kernel_us") {
+      if (kernel || !cursor.unsigned_integer(value)) return false;
+      timings.gpu_kernel_us = value; kernel = true;
+    } else if (key == "host_to_device_us") {
+      if (h2d || !cursor.unsigned_integer(value)) return false;
+      timings.host_to_device_us = value; h2d = true;
+    } else if (key == "device_to_host_us") {
+      if (d2h || !cursor.unsigned_integer(value)) return false;
+      timings.device_to_host_us = value; d2h = true;
+    } else if (key == "cpu_candidate_recheck_us") {
+      if (recheck || !cursor.unsigned_integer(value)) return false;
+      timings.cpu_candidate_recheck_us = value; recheck = true;
+    } else if (!cursor.skip_value(1)) {
+      return false;
+    }
+    if (cursor.take('}')) break;
+    if (!cursor.take(',')) return false;
+  }
+  timings.available = prepare && kernel && h2d && d2h && recheck;
+  return timings.available;
+}
+
 }  // namespace detail
 
 // Decode one stable bounded-search JSON result and bind it to the exact request
@@ -211,7 +254,8 @@ inline bool decode_cuda_candidate(CudaSearchJsonCursor& cursor,
 // hash counter remains representable.
 inline std::optional<SearchResult> decode_cuda_search_result(
     std::string_view json, const Header& header, std::uint32_t expected_start,
-    std::uint64_t expected_count) {
+    std::uint64_t expected_count,
+    detail::CudaSearchEngineTimings* decoded_timings = nullptr) {
   constexpr std::size_t max_json_bytes = 1U << 20;
   constexpr std::size_t max_candidates = 256U;
   constexpr std::uint64_t nonce_space = std::uint64_t{1} << 32;
@@ -235,12 +279,14 @@ inline std::optional<SearchResult> decode_cuda_search_result(
   bool have_processed = false, have_next = false, have_batch_size = false;
   bool have_batch_count = false, have_engine = false, have_target_encoding = false;
   bool have_cpu_recheck = false, have_candidates = false, have_error = false;
+  bool have_timing = false;
   std::uint64_t schema = 0, nonce_start = 0, nonce_count = 0, processed = 0;
   std::uint64_t next_nonce = 0, batch_size = 0, batch_count = 0;
   std::string_view status, search_status, engine, target_encoding, cpu_recheck;
   std::string_view stop_reason;
   bool stop_reason_is_null = false;
   std::vector<detail::CudaSearchDecodedCandidate> candidates;
+  detail::CudaSearchEngineTimings timings;
 
   if (cursor.take('}')) return std::nullopt;
   while (true) {
@@ -300,6 +346,10 @@ inline std::optional<SearchResult> decode_cuda_search_result(
           if (!cursor.take(',')) return std::nullopt;
         }
       }
+    } else if (key == "timing") {
+      if (have_timing || !detail::decode_cuda_timings(cursor, timings))
+        return std::nullopt;
+      have_timing = true;
     } else if (key == "error") {
       if (have_error || !cursor.null_value()) return std::nullopt;
       have_error = true;
@@ -322,6 +372,8 @@ inline std::optional<SearchResult> decode_cuda_search_result(
       next_nonce != static_cast<std::uint64_t>(expected_start) + processed ||
       batch_size == 0 || batch_size > 256 || batch_count > processed)
     return std::nullopt;
+
+  if (decoded_timings) *decoded_timings = timings;
   const auto expected_batches =
       processed == 0 ? 0 : (processed + batch_size - 1) / batch_size;
   if (batch_count != expected_batches || candidates.size() > batch_size)

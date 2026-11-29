@@ -61,7 +61,7 @@ def check_real_core_timeout(binary, notify_template, extranonce2, drip=False, ca
             try:
                 events.put(json.loads(line))
             except json.JSONDecodeError as error:
-                events.put(error)
+                events.put(AssertionError(f"invalid miner JSONL: {error}: {line!r}"))
                 return
         events.put(EOFError("timeout-case miner closed stdout"))
 
@@ -223,6 +223,15 @@ def check_submit_without_reply(binary, notify_template, extranonce2):
         encoding="utf-8",
     )
     peer = None
+    captured = {}
+    communicate_thread = threading.Thread(
+        target=lambda: captured.update(zip(("stdout", "stderr"), process.communicate())),
+        daemon=True,
+    )
+    # The GUI drains both channels continuously. Keep the loopback test faithful
+    # to that contract so verbose diagnostic output cannot fill a pipe and stall
+    # the miner while this test deliberately delays the submit reply.
+    communicate_thread.start()
     try:
         peer, address = listener.accept()
         assert address[0] == "127.0.0.1"
@@ -255,13 +264,24 @@ def check_submit_without_reply(binary, notify_template, extranonce2):
         elapsed = time.monotonic() - started
         if process.poll() is None and elapsed >= 3.0:
             peer.sendall(json.dumps({"id": submit["id"], "result": True, "error": None}).encode() + b"\n")
-        stdout, stderr = process.communicate(timeout=4)
+        communicate_thread.join(timeout=4)
+        assert not communicate_thread.is_alive(), "miner process did not finish"
+        stdout, stderr = captured["stdout"], captured["stderr"]
         assert 1.3 <= elapsed < 2.9, (elapsed, stdout, stderr)
         assert process.returncode == 1, (process.returncode, stdout, stderr)
         events = [json.loads(line) for line in stdout.splitlines()]
         assert any(event.get("event") == "submit_sent" for event in events), events
+        submit_request = next(event for event in events if event.get("event") == "submit_request")
+        submit_sent = next(event for event in events if event.get("event") == "submit_sent")
+        unknown_outcome = next(event for event in events
+                               if event.get("event") == "submit_outcome_unknown")
+        assert submit_request["share_correlation_id"] == submit_sent["share_correlation_id"]
+        assert unknown_outcome["share_correlation_id"] == submit_sent["share_correlation_id"]
+        assert unknown_outcome["reason"] == "unknown"
+        assert isinstance(unknown_outcome["submit_response_wait_us"], int)
         summary = next(event for event in events if event.get("event") == "summary")
         assert summary["accepted"] == 0 and summary["rejected"] == 0, summary
+        assert not any(event.get("event") == "share_rejected" for event in events)
         assert_peer_closed(peer)
         print("PASS: missing submit reply times out, accounts no share, and closes the socket")
     finally:
@@ -286,6 +306,16 @@ def check_reconnect(binary, notify_template, extranonce2, failover):
         command = [binary, str(first.getsockname()[1]), "mock.worker", "0", "10", extranonce2]
         with subprocess.Popen(command + options, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                               text=True) as process:
+            captured = {}
+            communicate_thread = threading.Thread(
+                target=lambda: captured.update(
+                    zip(("stdout", "stderr"), process.communicate())),
+                daemon=True,
+            )
+            # This test keeps the miner interactive across several sessions;
+            # continuously drain its diagnostic stream like the desktop does.
+            communicate_thread.start()
+
             def establish(listener, request_id):
                 peer, address = listener.accept()
                 assert address[0] == "127.0.0.1"
@@ -328,7 +358,9 @@ def check_reconnect(binary, notify_template, extranonce2, failover):
                     submit = json.loads(read_line(peer))
                     assert submit["id"] == 9 and submit["params"][1] == "third-session", submit
                     peer.sendall(b'{"id":9,"result":true,"error":null}\n')
-                stdout, stderr = process.communicate(timeout=5)
+                communicate_thread.join(timeout=5)
+                assert not communicate_thread.is_alive(), "miner process did not finish"
+                stdout, stderr = captured["stdout"], captured["stderr"]
                 assert process.returncode == 0, (stdout, stderr)
                 events = [json.loads(line) for line in stdout.splitlines()]
                 connected = [event for event in events if event["event"] == "connected"]
@@ -431,14 +463,17 @@ def main():
         bufsize=1,
     )
     output_events = queue.Queue()
+    all_output_events = []
 
     def read_stdout():
         assert process.stdout is not None
         for line in process.stdout:
             try:
-                output_events.put(json.loads(line))
+                parsed = json.loads(line)
+                all_output_events.append(parsed)
+                output_events.put(parsed)
             except json.JSONDecodeError as error:
-                output_events.put(error)
+                output_events.put(AssertionError(f"invalid miner JSONL: {error}: {line!r}"))
                 return
         output_events.put(EOFError("offline miner closed stdout"))
 
@@ -448,7 +483,7 @@ def main():
     def next_event(timeout=5):
         item = output_events.get(timeout=timeout)
         if isinstance(item, BaseException):
-            raise AssertionError(str(item))
+            raise AssertionError(f"{item}; received_events={all_output_events!r}")
         return item
 
     def until(predicate, timeout=5):
@@ -485,8 +520,16 @@ def main():
                 b'{"id":null,"method":"mining.set_difficulty","params":[1e15]}\n'
                 + notify_for(notify_template, current_job)
             )
+            difficulty_update = until(lambda item: item.get("event") == "difficulty_update")
+            assert difficulty_update["difficulty"] == 1e15
+            initial_transition = until(lambda item: item.get("event") == "job_transition" and
+                                       item.get("job_id") == current_job)
+            assert initial_transition["clean_jobs"] is True
             current_search = until(lambda item: item.get("event") == "search_started" and
                                    item.get("job_id") == current_job)
+            assert current_search["session_id"].startswith("s-")
+            assert isinstance(current_search["event_time_us"], int)
+            assert current_search["connection_generation"] == 1
             stale_switch_latencies_ms = []
 
             # Repeatedly replace an active high-difficulty job. This exercises
@@ -495,6 +538,10 @@ def main():
                 replacement_job = f"stale-job-{replacement_index:03d}"
                 switch_started = time.perf_counter()
                 peer.sendall(notify_for(notify_template, replacement_job))
+                transition = until(lambda item: item.get("event") == "job_transition" and
+                                   item.get("job_id") == replacement_job)
+                assert transition["clean_jobs"] is True
+                assert transition["job_generation"] > current_search["generation"]
                 until(lambda item: item.get("event") == "search_cancel_requested" and
                      item.get("job_id") == current_job)
                 metrics = until(lambda item: item.get("event") == "search_metrics" and
@@ -503,6 +550,16 @@ def main():
                               item.get("job_id") == current_job)
                 assert metrics["reason"] == "job_replaced", metrics
                 assert metrics["workers"] == 8, metrics
+                assert metrics["active_search_timing_status"] == "measured", metrics
+                assert isinstance(metrics["active_search_us"], int), metrics
+                assert isinstance(metrics["active_search_rate_hps"], (int, float)), metrics
+                assert isinstance(metrics["backend_wall_us"], int), metrics
+                assert isinstance(metrics["job_prepare_us"], int), metrics
+                assert isinstance(metrics["worker_socket_poll_wait_us"], int), metrics
+                assert isinstance(metrics["unclassified_search_window_us"], int), metrics
+                assert isinstance(metrics["measured_overlap_us"], int), metrics
+                assert metrics["timing_accounting_status"] == "complete", metrics
+                assert metrics["timing_overlap_policy"] == "interval_union", metrics
                 assert stale["search_status"] == "cancelled", stale
                 stale_switch_latencies_ms.append((time.perf_counter() - switch_started) * 1000)
                 current_job = replacement_job
@@ -517,6 +574,11 @@ def main():
                 b'{"id":null,"method":"mining.set_difficulty","params":[98.304]}\n'
                 + notify_for(notify_template, "accepted-job")
             )
+            difficulty_update = until(lambda item: item.get("event") == "difficulty_update")
+            assert difficulty_update["difficulty"] == 98.304
+            transition = until(lambda item: item.get("event") == "job_transition" and
+                               item.get("job_id") == "accepted-job")
+            assert transition["clean_jobs"] is True
             until(lambda item: item.get("event") == "search_cancel_requested" and
                  item.get("job_id") == current_job)
             metrics = until(lambda item: item.get("event") == "search_metrics" and
@@ -531,6 +593,7 @@ def main():
             assert max(stale_switch_latencies_ms) < 2000, stale_switch_latencies_ms
             accepted_candidate = until(lambda item: item.get("event") == "candidate" and
                                        item.get("job_id") == "accepted-job")
+            accepted_correlation = accepted_candidate["share_correlation_id"]
             assert accepted_candidate["nonce"] == f'{expected["expected_nonce"]:08x}'
             assert accepted_candidate["header_hex"] == expected["header_hex"]
             assert accepted_candidate["digest_raw"] == expected["digest_raw_hex"]
@@ -542,13 +605,26 @@ def main():
                 "params": ["mock.worker", "accepted-job", extranonce2,
                            ntime, f'{expected["expected_nonce"]:08x}'],
             }
+            accepted_request = until(lambda item: item.get("event") == "submit_request" and
+                                     item.get("share_correlation_id") == accepted_correlation)
+            accepted_sent = until(lambda item: item.get("event") == "submit_sent" and
+                                  item.get("share_correlation_id") == accepted_correlation)
+            assert accepted_request["job_generation"] == accepted_candidate["job_generation"]
+            assert accepted_sent["connection_generation"] == accepted_candidate["connection_generation"]
             peer.sendall(
                 b'{"id":3,"result":true,"error":null}\n'
                 + notify_for(notify_template, "rejected-job")
             )
+            accepted_response = until(lambda item: item.get("event") == "submit_response" and
+                                       item.get("share_correlation_id") == accepted_correlation)
+            assert accepted_response["outcome"] == "accepted"
+            transition = until(lambda item: item.get("event") == "job_transition" and
+                               item.get("job_id") == "rejected-job")
+            assert transition["clean_jobs"] is True
 
             rejected_candidate = until(lambda item: item.get("event") == "candidate" and
                                        item.get("job_id") == "rejected-job")
+            rejected_correlation = rejected_candidate["share_correlation_id"]
             assert rejected_candidate["header_hex"] == expected["header_hex"]
             assert rejected_candidate["digest_raw"] == expected["digest_raw_hex"]
             rejected_submit = json.loads(read_line(peer))
@@ -558,16 +634,38 @@ def main():
                 "params": ["mock.worker", "rejected-job", extranonce2,
                            ntime, f'{expected["expected_nonce"]:08x}'],
             }
+            rejected_request = until(lambda item: item.get("event") == "submit_request" and
+                                     item.get("share_correlation_id") == rejected_correlation)
+            rejected_sent = until(lambda item: item.get("event") == "submit_sent" and
+                                  item.get("share_correlation_id") == rejected_correlation)
+            assert rejected_request["share_correlation_id"] == rejected_sent["share_correlation_id"]
             peer.sendall(b'{"id":4,"result":false,"error":null}\n')
+            rejected_response = until(lambda item: item.get("event") == "submit_response" and
+                                      item.get("share_correlation_id") == rejected_correlation)
+            assert rejected_response["outcome"] == "rejected"
+            assert rejected_response["reason"] == "unknown"
+            share_rejected = until(lambda item: item.get("event") == "share_rejected")
+            assert share_rejected["share_correlation_id"] == rejected_correlation
+            assert share_rejected["code"] == "unknown" and share_rejected["reason"] == "unknown"
+            submit_metrics = until(lambda item: item.get("event") == "submit_metrics" and
+                                   item.get("share_correlation_id") == rejected_correlation)
+            assert isinstance(submit_metrics["submit_schedule_wait_us"], int)
+            assert isinstance(submit_metrics["submit_response_wait_us"], int)
 
             summary = until(lambda item: item.get("event") == "summary")
-            assert summary == {
+            assert {key: summary.get(key) for key in (
+                "event", "accepted", "rejected", "pool_errors", "stale_candidates"
+            )} == {
                 "event": "summary",
                 "accepted": 1,
                 "rejected": 1,
                 "pool_errors": 0,
                 "stale_candidates": 33,
             }, summary
+            assert summary["session_id"].startswith("s-")
+            assert isinstance(summary["event_time_us"], int)
+            assert summary["session_id"] == current_search["session_id"]
+            assert summary["event_time_us"] > rejected_candidate["event_time_us"]
             print(
                 "PASS: 33 consecutive stale-job replacements; cancellation latency ms "
                 f"min/median/max={min(stale_switch_latencies_ms):.2f}/"
