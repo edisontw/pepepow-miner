@@ -1,5 +1,5 @@
 param(
-  [string]$BuildDirectory = "round24-gui-cli-stack",
+  [string]$BuildDirectory = "desktop-alpha-v01",
   [string]$CudaBuildDirectory = "cuda-gui-loopback",
   [string]$OutputDirectory = "",
   [string]$QtBin = "D:\Dev\msys64\ucrt64\bin",
@@ -47,6 +47,7 @@ foreach ($source in $requiredSources) {
 $windeployqt = Join-Path $QtBin "windeployqt.exe"
 $objdump = Join-Path $QtBin "objdump.exe"
 $pluginRoot = Join-Path (Split-Path $QtBin -Parent) "share\qt6\plugins"
+$offscreenPluginSource = Join-Path $pluginRoot "platforms\qoffscreen.dll"
 $pacman = Join-Path $Msys2Root "usr\bin\pacman.exe"
 if (-not (Test-Path -LiteralPath $windeployqt -PathType Leaf)) {
   throw "windeployqt.exe was not found under QtBin: $QtBin"
@@ -56,6 +57,9 @@ if (-not (Test-Path -LiteralPath $objdump -PathType Leaf)) {
 }
 if (-not (Test-Path -LiteralPath $pluginRoot -PathType Container)) {
   throw "Qt plugin source directory was not found: $pluginRoot"
+}
+if (-not (Test-Path -LiteralPath $offscreenPluginSource -PathType Leaf)) {
+  throw "Qt offscreen platform plugin was not found: $offscreenPluginSource"
 }
 if (-not (Test-Path -LiteralPath $pacman -PathType Leaf)) {
   throw "MSYS2 pacman.exe was not found: $pacman"
@@ -92,6 +96,7 @@ try {
 } finally {
   $env:PATH = $previousPath
 }
+Copy-Item -LiteralPath $offscreenPluginSource -Destination (Join-Path $outputPath "platforms\qoffscreen.dll") -Force
 
 foreach ($name in $runtimeNames) {
   Copy-Item -LiteralPath (Join-Path $QtBin $name) -Destination $outputPath -Force
@@ -303,9 +308,11 @@ This local bundle is not an official release. Do not publish or redistribute it.
 Distribution License Compliance remains an independent pre-release gate.
 
 Start: double-click Start-OwnerDesktopAlpha.cmd, or run pepepow-desktop-alpha.exe.
-The application opens in Mock simulation mode and never starts mining automatically.
-To use a miner, select Miner CLI, choose POOL or SOLO, set the endpoint and public
-payout address, select CPU or NVIDIA CUDA, then press Start mining explicitly.
+The application opens with Miner CLI selected and never starts mining automatically.
+Mock simulation is in Developer options and never contacts a pool or mines.
+Choose POOL or SOLO; the PEPEPOW LAB preset selects its matching endpoint, or choose
+Custom endpoint for another Stratum pool. Enter a public payout address, select CPU
+or NVIDIA CUDA, then press Start mining explicitly.
 
 The payout address is not saved by default. Enable “Remember public payout address
 on this device” only if you want it in local user settings. It is excluded from the
@@ -373,7 +380,7 @@ $manifestLines = Get-ChildItem -LiteralPath $outputPath -File -Recurse |
 Set-Content -LiteralPath $manifestPath -Value $manifestLines -Encoding ASCII
 
 Write-Output "Owner Desktop Alpha bundle created: $outputPath"
-Write-Output "Source main: $sourceSha"
+Write-Output "Source commit: $sourceSha"
 Write-Output "Files: $((Get-ChildItem -LiteralPath $outputPath -File -Recurse).Count)"
 & (Join-Path $PSScriptRoot "Test-OwnerDesktopAlphaBundle.ps1") `
   -BundleDirectory $outputPath -Objdump $objdump

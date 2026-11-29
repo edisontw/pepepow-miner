@@ -83,7 +83,8 @@ if ($unresolved.Count -gt 0) {
 
 $required = @(
   "pepepow-desktop-alpha.exe", "libpng16-16.dll", "Qt6Core.dll", "Qt6Gui.dll",
-  "Qt6Widgets.dll", "platforms\qwindows.dll", "imageformats\qjpeg.dll",
+  "Qt6Widgets.dll", "platforms\qwindows.dll", "platforms\qoffscreen.dll",
+  "imageformats\qjpeg.dll",
   "bin\pepepow-live-cpu-miner.exe", "bin\pepepow-live-miner.exe",
   "cuda\pepepow-cuda-hoohash-search.exe", "cuda\pepepow-hoohash-digest-core-oracle.exe",
   "cuda\msvcp140.dll", "cuda\vcruntime140.dll", "cuda\vcruntime140_1.dll",
@@ -172,7 +173,7 @@ function ConvertTo-WindowsCommandLineArgument([string]$Value) {
 }
 
 function Invoke-CleanPathSmoke([string]$Executable, [string[]]$Arguments, [int]$ExpectedExitCode,
-                               [string]$ExpectedText) {
+                               [string]$ExpectedText, [switch]$Offscreen) {
   $start = [System.Diagnostics.ProcessStartInfo]::new()
   $start.FileName = Join-Path $bundle $Executable
   $start.WorkingDirectory = $bundle
@@ -181,6 +182,7 @@ function Invoke-CleanPathSmoke([string]$Executable, [string[]]$Arguments, [int]$
   $start.RedirectStandardOutput = $true
   $start.RedirectStandardError = $true
   $start.EnvironmentVariables["PATH"] = $cleanPath
+  if ($Offscreen) { $start.EnvironmentVariables["QT_QPA_PLATFORM"] = "offscreen" }
   $start.EnvironmentVariables.Remove("PEPEPOW_TEST_LOGIN") | Out-Null
   $start.Arguments = (@($Arguments | ForEach-Object {
     ConvertTo-WindowsCommandLineArgument $_
@@ -204,8 +206,9 @@ function Invoke-CleanPathSmoke([string]$Executable, [string[]]$Arguments, [int]$
   Write-Output "PASS clean PATH process load: $Executable (exit $($process.ExitCode))"
 }
 
-# These commands only request CLI help or reject intentionally incomplete
-# arguments. They do not contact a pool or initialize the CUDA device.
+# These commands only run local settings/UI checks, request CLI help, or reject
+# intentionally incomplete CUDA-engine arguments. They never contact a pool.
+Invoke-CleanPathSmoke "pepepow-desktop-alpha.exe" @("--self-test-settings") 0 "" -Offscreen
 Invoke-CleanPathSmoke "bin\pepepow-live-cpu-miner.exe" @("--help") 0 "Usage:"
 Invoke-CleanPathSmoke "bin\pepepow-live-miner.exe" @("--help") 0 "Usage:"
 Invoke-CleanPathSmoke "cuda\pepepow-cuda-hoohash-search.exe" @() 64 "invalid_arguments"
@@ -230,4 +233,4 @@ if ($CudaDeviceSmoke) {
 
 Write-Output "PASS recursive x64 PE import closure: $($modules.Count) EXE/DLL files"
 Write-Output "PASS manifest SHA-256: $((Get-Content -LiteralPath $manifest).Count) files"
-Write-Output "GUI EXE and Qt plugins were statically checked; the GUI was not launched."
+Write-Output "PASS packaged GUI settings/defaults/chart/privacy smoke under clean PATH; no mining or network operation"
