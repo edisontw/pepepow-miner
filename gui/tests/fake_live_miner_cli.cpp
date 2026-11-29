@@ -35,9 +35,12 @@ int main(int argc, char** argv) {
   const bool retry_failure_fixture = option_value(
       arguments, QStringLiteral("--endpoint"),
       QStringLiteral("stratum+tcp://127.0.0.1:39334"));
+  const bool search_failure_fixture = option_value(
+      arguments, QStringLiteral("--endpoint"),
+      QStringLiteral("stratum+tcp://127.0.0.1:39335"));
   const bool invocation_valid =
       arguments.size() >= 2 && arguments.at(1) == QStringLiteral("--mine") &&
-      (retry_failure_fixture || option_value(arguments, QStringLiteral("--endpoint"),
+      (retry_failure_fixture || search_failure_fixture || option_value(arguments, QStringLiteral("--endpoint"),
                    QStringLiteral("stratum+tcp://127.0.0.1:39333"))) &&
       option_value(arguments, QStringLiteral("--login-env"),
                    QStringLiteral("PEPEPOW_GUI_LOGIN")) &&
@@ -66,9 +69,27 @@ int main(int argc, char** argv) {
                                {QStringLiteral("attempt"), 2}});
     event("retry_wait", {{QStringLiteral("backoff_ms"), 100}});
     QThread::msleep(50);
+    event("connected", {{QStringLiteral("transport"), QStringLiteral("tcp")}});
+    event("authorized");
     event("connect_failed", {{QStringLiteral("stage"), QStringLiteral("connect")},
                                {QStringLiteral("reason"), QStringLiteral("refused")},
                                {QStringLiteral("attempt"), 3}});
+    event("retry_wait", {{QStringLiteral("backoff_ms"), 200}});
+    QThread::msleep(50);
+    event("connect_failed", {{QStringLiteral("stage"), QStringLiteral("connect")},
+                               {QStringLiteral("reason"), QStringLiteral("refused")},
+                               {QStringLiteral("attempt"), 4}});
+    event("summary", {{QStringLiteral("stop_reason"), QStringLiteral("transport_or_protocol")}});
+    return 1;
+  }
+
+  if (search_failure_fixture) {
+    event("run_started", {{QStringLiteral("mode"), QStringLiteral("POOL")}});
+    event("connected", {{QStringLiteral("transport"), QStringLiteral("tcp")}});
+    event("authorized");
+    event("work_received");
+    event("diagnostic", {{QStringLiteral("message"),
+                          QStringLiteral("invalid job header in test fixture")}});
     event("summary", {{QStringLiteral("stop_reason"), QStringLiteral("transport_or_protocol")}});
     return 1;
   }

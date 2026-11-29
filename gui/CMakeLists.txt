@@ -65,6 +65,18 @@ if(BUILD_TESTING)
   set_tests_properties(desktop_alpha_cli_reconnect_traditional_chinese_smoke PROPERTIES
     TIMEOUT 8
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+  add_test(NAME desktop_alpha_cli_search_failure_status_smoke
+    COMMAND pepepow-desktop-alpha --self-test-cli-reconnect
+            "$<TARGET_FILE:desktop-alpha-fake-cli>" --self-test-search-failure)
+  set_tests_properties(desktop_alpha_cli_search_failure_status_smoke PROPERTIES
+    TIMEOUT 8
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+  add_test(NAME desktop_alpha_cli_search_failure_status_traditional_chinese_smoke
+    COMMAND pepepow-desktop-alpha --self-test-cli-reconnect
+            "$<TARGET_FILE:desktop-alpha-fake-cli>" --self-test-search-failure --self-test-zh)
+  set_tests_properties(desktop_alpha_cli_search_failure_status_traditional_chinese_smoke PROPERTIES
+    TIMEOUT 8
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
   if(PEPEPOW_ENABLE_LIVE_POOL_MINER)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
