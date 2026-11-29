@@ -29,9 +29,9 @@ The following features describe the intended product, not functionality already 
 | --- | --- |
 | HooHash V110 validation | G0 Technical Validation is signed off on existing 10,000-case and native-platform evidence. Distribution License Compliance remains a separate pre-release gate. |
 | CPU mining engine | Bounded offline nonce search implemented |
-| Pool connectivity | PR #40 integrates an opt-in bounded CPU CLI. Its historical Windows 11 CPU/POOL run recorded 1,000 answered replies: 992 accepted and 8 generic rejects. G1 remains unaccepted. |
-| Windows 10/11 and Linux desktop miner | Planned; full platform acceptance pending |
-| NVIDIA GPU (CUDA) | CUDA stages #35–#38 and the Stratum bridge have experimental full-digest bounded-search coverage. A native Windows RTX 3060 Stratum loopback is recorded; no real GPU pool shares are recorded, and G4 remains unaccepted. |
+| Pool connectivity | PR #40's historical Windows 11 CPU/POOL run recorded 1,000 answered replies: 992 accepted and 8 generic rejects. The Owner has now also reported an initial real-POOL Desktop Alpha run: CPU 7/7 and CUDA 10/10 accepted through the GUI Miner CLI backend. G1 remains unaccepted; see the [sanitized Owner evidence](docs/VALIDATION_EVIDENCE/G1/desktop-alpha-real-pool-owner-2026-11-29.md). |
+| Windows and Linux desktop miner | Windows Owner Alpha has an initial manually operated real-POOL flow; G2 remains unaccepted while clean-install, sleep/recovery, long-duration, and Linux GUI/tray criteria remain open. |
+| NVIDIA GPU (CUDA) | CUDA stages #35–#38, RTX 3060 loopback, and the first reported real-POOL accepted shares (10/10, all 11 candidates CPU-rechecked) are recorded. Linux parity, broader samples, stability, and G4 acceptance remain pending. |
 | AMD GPU (HIP or OpenCL) | Planned |
 
 CPU support comes first. GPU acceleration and desktop packaging will follow separate validation stages. See the [roadmap](docs/ROADMAP.md) for the full plan.
