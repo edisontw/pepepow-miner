@@ -38,6 +38,8 @@ int main(int argc, char** argv) {
                    QStringLiteral("stratum+tcp://127.0.0.1:39333")) &&
       option_value(arguments, QStringLiteral("--login-env"),
                    QStringLiteral("PEPEPOW_GUI_LOGIN")) &&
+      option_value(arguments, QStringLiteral("--extranonce2"),
+                   QStringLiteral("a1b2c3d4")) &&
       option_value(arguments, QStringLiteral("--mode"), QStringLiteral("POOL")) &&
       option_value(arguments, QStringLiteral("--threads"), QStringLiteral("2")) &&
       option_value(arguments, QStringLiteral("--responses"), QStringLiteral("10")) &&

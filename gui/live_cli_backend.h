@@ -10,6 +10,7 @@
 struct LiveCliSettings {
   QString endpoint;
   QString login;
+  QString extranonce2 = QStringLiteral("00000000");
   QString mode;
   QString device;
   QString cpu_executable;

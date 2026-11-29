@@ -57,6 +57,8 @@ class DesktopTranslator final : public QTranslator {
         {QStringLiteral("Mode"), QStringLiteral("模式")},
         {QStringLiteral("Endpoint"), QStringLiteral("礦池端點")},
         {QStringLiteral("Payout address"), QStringLiteral("收款地址")},
+        {QStringLiteral("Initial extranonce2 (hex)"), QStringLiteral("初始 extranonce2（十六進位）")},
+        {QStringLiteral("Must match the byte width advertised by the pool."), QStringLiteral("長度須符合礦池公布的位元組數。")},
         {QStringLiteral("Public payout address"), QStringLiteral("公開收款地址")},
         {QStringLiteral("Device"), QStringLiteral("裝置")},
         {QStringLiteral("NVIDIA CUDA (simulation)"), QStringLiteral("NVIDIA CUDA（模擬）")},
@@ -123,6 +125,7 @@ class DesktopTranslator final : public QTranslator {
         {QStringLiteral("CUDA mode requires an engine and CPU recheck executable."), QStringLiteral("CUDA 模式需要搜尋引擎及 CPU 複核執行檔。")},
         {QStringLiteral("Select CPU or NVIDIA CUDA."), QStringLiteral("請選擇 CPU 或 NVIDIA CUDA。")},
         {QStringLiteral("One or more resource limits are outside CLI bounds."), QStringLiteral("一項以上的資源限制超出 CLI 範圍。")},
+        {QStringLiteral("Initial extranonce2 must contain 1 to 32 bytes of hexadecimal data."), QStringLiteral("初始 extranonce2 必須是 1 至 32 位元組的十六進位資料。")},
         {QStringLiteral("Cannot clear a stale stop request."), QStringLiteral("無法清除舊的停止請求。")},
         {QStringLiteral("Could not request cooperative stop; miner is still running."), QStringLiteral("無法送出合作式停止請求；礦工仍在執行。")},
         {QStringLiteral("Cooperative stop requested."), QStringLiteral("已送出合作式停止請求。")},
@@ -305,24 +308,43 @@ class MainWindow final : public QMainWindow {
     auto* stop = findChild<QPushButton*>(QStringLiteral("stopButton"));
     auto* log = findChild<QPlainTextEdit*>(QStringLiteral("eventLog"));
     auto* payout = findChild<QLineEdit*>(QStringLiteral("payoutAddressInput"));
-    if (!start || !stop || !log || !payout || !QFileInfo(fake_executable).isFile()) {
+    auto* extranonce2 = findChild<QLineEdit*>(QStringLiteral("extranonce2Input"));
+    if (!start || !stop || !log || !payout || !extranonce2 ||
+        !QFileInfo(fake_executable).isFile()) {
       std::fprintf(stderr, "CLI self-test: required UI object or fixture missing\n");
       return false;
     }
     backend_selector_->setCurrentIndex(backend_selector_->findData(QStringLiteral("cli")));
     endpoint_->setText(QStringLiteral("stratum+tcp://127.0.0.1:39333"));
     payout->setText(QStringLiteral("synthetic-public-address"));
+    extranonce2->setText(QStringLiteral("a1b2c3d4"));
     cpu_executable_->setText(fake_executable);
     device_->setCurrentIndex(device_->findData(QStringLiteral("cpu")));
     threads_->setValue(2);
+    extranonce2->setText(QStringLiteral("xyz"));
+    start->click();
+    const bool invalid_extranonce_rejected = start->isEnabled() && !stop->isEnabled() &&
+        !log->toPlainText().contains(QStringLiteral("\"event\":\"run_started\""));
+    extranonce2->setText(QStringLiteral("a1b2c3d4"));
 
     QEventLoop loop;
     bool stop_scheduled = false;
+    bool saw_hashrate = false;
     QTimer poll;
     poll.setInterval(5);
     QObject::connect(&poll, &QTimer::timeout, &loop, [&] {
       const auto events = log->toPlainText();
+      const auto* current_hashrate = findChild<QLabel*>(QStringLiteral("hashrateValue"));
+      if (current_hashrate && current_hashrate->text().contains(QStringLiteral("12.50")))
+        saw_hashrate = true;
       if (!stop_scheduled && events.contains(QStringLiteral("\"event\":\"share_rejected\""))) {
+        if (backend_selector_->isEnabled()) {
+          loop.quit();
+          return;
+        }
+        // Simulate a stale selector value: Stop must still target the running CLI.
+        backend_selector_->setCurrentIndex(
+            backend_selector_->findData(QStringLiteral("mock")));
         stop_scheduled = true;
         QTimer::singleShot(0, stop, &QPushButton::click);
       }
@@ -341,7 +363,8 @@ class MainWindow final : public QMainWindow {
     const auto* accepted = findChild<QLabel*>(QStringLiteral("acceptedValue"));
     const auto* rejected = findChild<QLabel*>(QStringLiteral("rejectedValue"));
     const auto* hashrate = findChild<QLabel*>(QStringLiteral("hashrateValue"));
-    const bool passed = stop_scheduled && start->isEnabled() &&
+    const bool passed = invalid_extranonce_rejected && stop_scheduled && start->isEnabled() &&
+           backend_selector_->isEnabled() &&
            events.contains(QStringLiteral("\"event\":\"connected\"")) &&
            events.contains(QStringLiteral("\"event\":\"authorized\"")) &&
            events.contains(QStringLiteral("\"event\":\"search_started\"")) &&
@@ -354,9 +377,13 @@ class MainWindow final : public QMainWindow {
            status && status->text().contains(QStringLiteral("130")) &&
            accepted && accepted->text() == QStringLiteral("2") &&
            rejected && rejected->text() == QStringLiteral("1") &&
-           hashrate && hashrate->text().contains(QStringLiteral("12.50"));
+           saw_hashrate;
     if (!passed)
-      std::fprintf(stderr, "CLI self-test status: %s\nCLI self-test events: %s\n",
+      std::fprintf(stderr, "CLI self-test state: stop=%d start=%d selector=%d accepted=%s rejected=%s hashrate=%s\nCLI self-test status: %s\nCLI self-test events: %s\n",
+                   stop_scheduled, start->isEnabled(), backend_selector_->isEnabled(),
+                   accepted ? accepted->text().toUtf8().constData() : "missing",
+                   rejected ? rejected->text().toUtf8().constData() : "missing",
+                   hashrate ? hashrate->text().toUtf8().constData() : "missing",
                    status ? status->text().toUtf8().constData() : "missing",
                    events.toUtf8().constData());
     return passed;
@@ -527,6 +554,9 @@ class MainWindow final : public QMainWindow {
     payout_->setObjectName(QStringLiteral("payoutAddressInput"));
     payout_->setPlaceholderText(tr("Public payout address"));
     payout_->setEchoMode(QLineEdit::Normal);
+    extranonce2_ = new QLineEdit(QStringLiteral("00000000"), settings_box);
+    extranonce2_->setObjectName(QStringLiteral("extranonce2Input"));
+    extranonce2_->setPlaceholderText(QStringLiteral("00000000"));
     device_ = new QComboBox(settings_box);
     device_->addItem(QStringLiteral("CPU"), QStringLiteral("cpu"));
     device_->addItem(QStringLiteral("NVIDIA CUDA"), QStringLiteral("cuda"));
@@ -559,6 +589,10 @@ class MainWindow final : public QMainWindow {
     form->addRow(tr("Mode"), mode_);
     form->addRow(tr("Endpoint"), endpoint_);
     form->addRow(tr("Payout address"), payout_);
+    auto* extranonce_note = new QLabel(
+        tr("Must match the byte width advertised by the pool."), settings_box);
+    form->addRow(tr("Initial extranonce2 (hex)"), extranonce2_);
+    form->addRow(QString(), extranonce_note);
     form->addRow(tr("Device"), device_);
     form->addRow(tr("CPU threads"), threads_);
     form->addRow(tr("Minimum submit interval"), submit_interval_);
@@ -631,10 +665,10 @@ class MainWindow final : public QMainWindow {
     setCentralWidget(root);
     connect(start_, &QPushButton::clicked, this, [this] { start_session(); });
     connect(stop_, &QPushButton::clicked, this, [this] {
-      if (backend_selector_->currentData().toString() == QStringLiteral("mock"))
-        backend_.stop(QStringLiteral("user_stop"));
-      else
+      if (cli_backend_.is_running())
         cli_backend_.request_stop();
+      else
+        backend_.stop(QStringLiteral("user_stop"));
     });
     connect(backend_selector_, &QComboBox::currentIndexChanged, this,
             [this](int) { update_backend_ui(); });
@@ -688,6 +722,7 @@ class MainWindow final : public QMainWindow {
       }
       start_->setEnabled(false);
       stop_->setEnabled(true);
+      backend_selector_->setEnabled(false);
       backend_.start(mode_->currentData().toString(), device_->currentData().toString(),
                      threads_->value(), submit_interval_->value());
       return;
@@ -696,6 +731,7 @@ class MainWindow final : public QMainWindow {
     LiveCliSettings settings;
     settings.endpoint = endpoint_->text().trimmed();
     settings.login = payout_->text().trimmed();
+    settings.extranonce2 = extranonce2_->text().trimmed();
     settings.mode = mode_->currentData().toString();
     settings.device = device_->currentData().toString();
     settings.cpu_executable = cpu_executable_->text().trimmed();
@@ -710,6 +746,7 @@ class MainWindow final : public QMainWindow {
     if (!cli_backend_.start(settings)) return;
     start_->setEnabled(false);
     stop_->setEnabled(true);
+    backend_selector_->setEnabled(false);
     status_->setText(tr("Starting configured miner process…"));
   }
 
@@ -752,10 +789,11 @@ class MainWindow final : public QMainWindow {
       rejected_->setText(QString::number(
           rejected_->text().toInt() + event.value(QStringLiteral("count")).toInt(1)));
     } else if (name == QStringLiteral("summary")) {
-      if (backend_selector_->currentData().toString() == QStringLiteral("mock")) {
+      if (!cli_backend_.is_running()) {
         status_->setText(tr("Stopped (mock simulation)"));
         start_->setEnabled(true);
         stop_->setEnabled(false);
+        backend_selector_->setEnabled(true);
       }
     }
   }
@@ -776,6 +814,7 @@ class MainWindow final : public QMainWindow {
   void on_cli_finished(int exit_code, QProcess::ExitStatus exit_status) {
     start_->setEnabled(true);
     stop_->setEnabled(false);
+    backend_selector_->setEnabled(true);
     status_->setText(exit_status == QProcess::NormalExit
                          ? tr("Stopped (exit %1)").arg(exit_code)
                          : tr("Miner process stopped after an error (exit %1)")
@@ -801,6 +840,8 @@ class MainWindow final : public QMainWindow {
     endpoint_->setText(settings.value(QStringLiteral("endpoint"),
                                       QStringLiteral("mock://pool")).toString());
     payout_->setText(settings.value(QStringLiteral("payoutAddress")).toString());
+    extranonce2_->setText(settings.value(QStringLiteral("extranonce2"),
+                                         QStringLiteral("00000000")).toString());
     const auto device = settings.value(QStringLiteral("device"), QStringLiteral("cpu")).toString();
     device_->setCurrentIndex(device_->findData(device));
     threads_->setValue(settings.value(QStringLiteral("threads"), 1).toInt());
@@ -822,6 +863,7 @@ class MainWindow final : public QMainWindow {
     settings.setValue(QStringLiteral("mode"), mode_->currentData());
     settings.setValue(QStringLiteral("endpoint"), endpoint_->text());
     settings.setValue(QStringLiteral("payoutAddress"), payout_->text());
+    settings.setValue(QStringLiteral("extranonce2"), extranonce2_->text());
     settings.setValue(QStringLiteral("device"), device_->currentData());
     settings.setValue(QStringLiteral("threads"), threads_->value());
     settings.setValue(QStringLiteral("submitIntervalMs"), submit_interval_->value());
@@ -850,6 +892,7 @@ class MainWindow final : public QMainWindow {
   QComboBox* mode_ = nullptr;
   QLineEdit* endpoint_ = nullptr;
   QLineEdit* payout_ = nullptr;
+  QLineEdit* extranonce2_ = nullptr;
   QComboBox* device_ = nullptr;
   QSpinBox* threads_ = nullptr;
   QSpinBox* submit_interval_ = nullptr;

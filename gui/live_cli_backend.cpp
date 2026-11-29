@@ -7,6 +7,7 @@
 #include <QJsonDocument>
 #include <QJsonParseError>
 #include <QProcessEnvironment>
+#include <QRegularExpression>
 
 #include <array>
 
@@ -94,6 +95,13 @@ bool LiveCliBackend::start(const LiveCliSettings& settings) {
     emit_diagnostic(QCoreApplication::translate("LiveCliBackend", "Endpoint and public payout address are required."));
     return false;
   }
+  static const QRegularExpression extranonce2_pattern(
+      QStringLiteral("^(?:[0-9A-Fa-f]{2}){1,32}$"));
+  if (!extranonce2_pattern.match(settings.extranonce2.trimmed()).hasMatch()) {
+    emit_diagnostic(QCoreApplication::translate(
+        "LiveCliBackend", "Initial extranonce2 must contain 1 to 32 bytes of hexadecimal data."));
+    return false;
+  }
   if (settings.mode != QStringLiteral("POOL") && settings.mode != QStringLiteral("SOLO")) {
     emit_diagnostic(QCoreApplication::translate("LiveCliBackend", "Select POOL or SOLO mode."));
     return false;
@@ -156,7 +164,7 @@ QStringList LiveCliBackend::build_arguments(const LiveCliSettings& settings) con
       QStringLiteral("--mine"),
       QStringLiteral("--endpoint"), settings.endpoint.trimmed(),
       QStringLiteral("--login-env"), QString::fromLatin1(login_environment_name),
-      QStringLiteral("--extranonce2"), QStringLiteral("00000000"),
+      QStringLiteral("--extranonce2"), settings.extranonce2.trimmed(),
       QStringLiteral("--mode"), settings.mode,
       QStringLiteral("--threads"), QString::number(settings.threads),
       QStringLiteral("--responses"), QString::number(settings.response_goal),
