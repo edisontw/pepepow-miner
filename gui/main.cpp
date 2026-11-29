@@ -581,13 +581,14 @@ class MainWindow final : public QMainWindow {
     return passed;
   }
 
-  bool run_cli_handshake_self_test(const QString& miner_executable,
-                                   const QString& endpoint) {
+  bool run_cli_share_loopback_self_test(const QString& miner_executable,
+                                        const QString& endpoint) {
     auto* start = findChild<QPushButton*>(QStringLiteral("startButton"));
     auto* stop = findChild<QPushButton*>(QStringLiteral("stopButton"));
     auto* log = findChild<QPlainTextEdit*>(QStringLiteral("eventLog"));
     auto* payout = findChild<QLineEdit*>(QStringLiteral("payoutAddressInput"));
-    if (!start || !stop || !log || !payout ||
+    auto* accepted = findChild<QLabel*>(QStringLiteral("acceptedValue"));
+    if (!start || !stop || !log || !payout || !accepted ||
         !QFileInfo(miner_executable).isFile() || endpoint.isEmpty()) {
       std::fprintf(stderr, "CLI handshake self-test: required input missing\n");
       return false;
@@ -596,7 +597,12 @@ class MainWindow final : public QMainWindow {
     endpoint_->setText(endpoint);
     payout->setText(QStringLiteral("synthetic-public-address"));
     cpu_executable_->setText(miner_executable);
+    mode_->setCurrentIndex(mode_->findData(QStringLiteral("POOL")));
     device_->setCurrentIndex(device_->findData(QStringLiteral("cpu")));
+    threads_->setValue(1);
+    response_goal_->setValue(10);
+    max_runtime_->setValue(30);
+    submit_interval_->setValue(1000);
 
     QEventLoop loop;
     bool stop_scheduled = false;
@@ -604,7 +610,7 @@ class MainWindow final : public QMainWindow {
     poll.setInterval(5);
     QObject::connect(&poll, &QTimer::timeout, &loop, [&] {
       const auto events = log->toPlainText();
-      if (!stop_scheduled && events.contains(QStringLiteral("\"event\":\"authorized\""))) {
+      if (!stop_scheduled && events.contains(QStringLiteral("\"event\":\"share_accepted\""))) {
         stop_scheduled = true;
         QTimer::singleShot(0, stop, &QPushButton::click);
       }
@@ -623,13 +629,19 @@ class MainWindow final : public QMainWindow {
     const bool passed = stop_scheduled && start->isEnabled() &&
            events.contains(QStringLiteral("\"event\":\"connected\"")) &&
            events.contains(QStringLiteral("\"event\":\"authorized\"")) &&
+           events.contains(QStringLiteral("\"event\":\"candidate\"")) &&
+           events.contains(QStringLiteral("\"device\":\"cpu\"")) &&
+           events.contains(QStringLiteral("\"event\":\"submit_sent\"")) &&
+           events.contains(QStringLiteral("\"event\":\"share_accepted\"")) &&
            events.contains(QStringLiteral("\"event\":\"summary\"")) &&
            events.contains(QStringLiteral("\"stop_reason\":\"stop_file\"")) &&
            !events.contains(QStringLiteral("synthetic-public-address")) &&
+           accepted->text() == QStringLiteral("1") &&
            status && status->text().contains(QStringLiteral("130"));
     if (!passed)
-      std::fprintf(stderr, "CLI handshake self-test status: %s\nCLI handshake events: %s\n",
+      std::fprintf(stderr, "CPU CLI share loopback status: %s accepted=%s stop=%d\nCPU CLI events: %s\n",
                    status ? status->text().toUtf8().constData() : "missing",
+                   accepted->text().toUtf8().constData(), stop_scheduled,
                    events.toUtf8().constData());
     return passed;
   }
@@ -1390,15 +1402,17 @@ int main(int argc, char** argv) {
                                        cli_reconnect_test_index + 1 < arguments.size();
   const bool cli_search_failure_self_test =
       arguments.contains(QStringLiteral("--self-test-search-failure"));
-  const auto handshake_test_index = arguments.indexOf(QStringLiteral("--self-test-cli-handshake"));
-  const bool handshake_self_test = handshake_test_index >= 0 &&
-                                   handshake_test_index + 2 < arguments.size();
+  const auto cpu_cli_loopback_test_index =
+      arguments.indexOf(QStringLiteral("--self-test-cli-share-loopback"));
+  const bool cpu_cli_loopback_self_test = cpu_cli_loopback_test_index >= 0 &&
+                                          cpu_cli_loopback_test_index + 2 < arguments.size();
   const auto cuda_handshake_test_index =
       arguments.indexOf(QStringLiteral("--self-test-cuda-cli-handshake"));
   const bool cuda_handshake_self_test = cuda_handshake_test_index >= 0 &&
                                         cuda_handshake_test_index + 4 < arguments.size();
   MainWindow window(settings_self_test || (!mock_self_test && !tray_self_test && !cli_self_test &&
-                    !cli_exit_self_test && !cli_reconnect_self_test && !handshake_self_test &&
+                    !cli_exit_self_test && !cli_reconnect_self_test &&
+                    !cpu_cli_loopback_self_test &&
                     !cuda_handshake_self_test));
   if (settings_self_test) {
     const bool passed = run_settings_persistence_self_test(window);
@@ -1439,10 +1453,11 @@ int main(int argc, char** argv) {
     window.close();
     return passed ? 0 : 1;
   }
-  if (handshake_self_test) {
+  if (cpu_cli_loopback_self_test) {
     window.show();
-    const bool passed = window.run_cli_handshake_self_test(
-        arguments.at(handshake_test_index + 1), arguments.at(handshake_test_index + 2));
+    const bool passed = window.run_cli_share_loopback_self_test(
+        arguments.at(cpu_cli_loopback_test_index + 1),
+        arguments.at(cpu_cli_loopback_test_index + 2));
     window.close();
     return passed ? 0 : 1;
   }
