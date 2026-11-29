@@ -1968,6 +1968,14 @@ bool run_settings_persistence_self_test(MainWindow& first_window) {
   auto* cuda_executable = first_window.findChild<QLineEdit*>(QStringLiteral("cudaExecutableInput"));
   auto* cuda_engine = first_window.findChild<QLineEdit*>(QStringLiteral("cudaEngineInput"));
   auto* cpu_oracle = first_window.findChild<QLineEdit*>(QStringLiteral("cpuOracleInput"));
+  const auto expected_cpu_executable = QFileInfo(
+      QDir(relocated_bundle.path()).filePath(relocated_components[0])).absoluteFilePath();
+  const auto expected_cuda_executable = QFileInfo(
+      QDir(relocated_bundle.path()).filePath(relocated_components[1])).absoluteFilePath();
+  const auto expected_cuda_engine = QFileInfo(
+      QDir(relocated_bundle.path()).filePath(relocated_components[2])).absoluteFilePath();
+  const auto expected_cpu_oracle = QFileInfo(
+      QDir(relocated_bundle.path()).filePath(relocated_components[3])).absoluteFilePath();
   auto* start = first_window.findChild<QPushButton*>(QStringLiteral("startButton"));
   auto* stop = first_window.findChild<QPushButton*>(QStringLiteral("stopButton"));
   auto* diagnostics = first_window.findChild<QToolButton*>(QStringLiteral("diagnosticsToggle"));
@@ -2020,10 +2028,10 @@ bool run_settings_persistence_self_test(MainWindow& first_window) {
   response_goal->setValue(4);
   max_runtime->setValue(75);
   cuda_batch->setValue(5);
-  cpu_executable->setText(QStringLiteral("cpu-miner-test-path"));
-  cuda_executable->setText(QStringLiteral("cuda-miner-test-path"));
-  cuda_engine->setText(QStringLiteral("cuda-engine-test-path"));
-  cpu_oracle->setText(QStringLiteral("cpu-oracle-test-path"));
+  cpu_executable->setText(expected_cpu_executable);
+  cuda_executable->setText(expected_cuda_executable);
+  cuda_engine->setText(expected_cuda_engine);
+  cpu_oracle->setText(expected_cpu_oracle);
   first_window.show();
   first_window.close();
 
@@ -2075,10 +2083,10 @@ bool run_settings_persistence_self_test(MainWindow& first_window) {
       restored_response_goal && restored_response_goal->value() == 4 &&
       restored_max_runtime && restored_max_runtime->value() == 75 &&
       restored_cuda_batch && restored_cuda_batch->value() == 5 &&
-      restored_cpu_executable && restored_cpu_executable->text() == QStringLiteral("cpu-miner-test-path") &&
-      restored_cuda_executable && restored_cuda_executable->text() == QStringLiteral("cuda-miner-test-path") &&
-      restored_cuda_engine && restored_cuda_engine->text() == QStringLiteral("cuda-engine-test-path") &&
-      restored_cpu_oracle && restored_cpu_oracle->text() == QStringLiteral("cpu-oracle-test-path") &&
+      restored_cpu_executable && restored_cpu_executable->text() == expected_cpu_executable &&
+      restored_cuda_executable && restored_cuda_executable->text() == expected_cuda_executable &&
+      restored_cuda_engine && restored_cuda_engine->text() == expected_cuda_engine &&
+      restored_cpu_oracle && restored_cpu_oracle->text() == expected_cpu_oracle &&
       restored_start && restored_start->isEnabled() &&
       restored_stop && !restored_stop->isEnabled();
   if (restored_payout && restored_remember_payout) {
