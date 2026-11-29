@@ -6,6 +6,7 @@
 #include <QComboBox>
 #include <QCloseEvent>
 #include <QDir>
+#include <QDateTime>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QEventLoop>
@@ -29,9 +30,13 @@
 #include <QPainterPath>
 #include <QPlainTextEdit>
 #include <QPen>
+#include <QProcess>
 #include <QPushButton>
+#include <QRegularExpression>
+#include <QSaveFile>
 #include <QResizeEvent>
 #include <QScrollArea>
+#include <QStandardPaths>
 #include <QSettings>
 #include <QSizePolicy>
 #include <QSpinBox>
@@ -40,6 +45,7 @@
 #include <QSystemTrayIcon>
 #include <QTimer>
 #include <QTemporaryDir>
+#include <QTemporaryFile>
 #include <QToolButton>
 #include <QTranslator>
 #include <QVBoxLayout>
@@ -51,7 +57,9 @@
 #include <functional>
 #include <cmath>
 #include <cstdio>
+#include <cstdint>
 #include <limits>
+#include <optional>
 #include <utility>
 
 namespace {
@@ -86,6 +94,51 @@ QString native_executable_name(const QString& stem) {
 #else
   return stem;
 #endif
+}
+
+QString find_nvidia_smi() {
+  auto executable = QStandardPaths::findExecutable(QStringLiteral("nvidia-smi.exe"));
+  if (executable.isEmpty()) executable = QStandardPaths::findExecutable(QStringLiteral("nvidia-smi"));
+#if defined(Q_OS_WIN)
+  if (executable.isEmpty()) {
+    const auto program_files = qEnvironmentVariable("ProgramFiles");
+    if (!program_files.isEmpty()) {
+      const auto candidate = QDir(program_files).filePath(
+          QStringLiteral("NVIDIA Corporation/NVSMI/nvidia-smi.exe"));
+      if (QFileInfo(candidate).isFile()) executable = QFileInfo(candidate).absoluteFilePath();
+    }
+  }
+#endif
+  return executable;
+}
+
+QStringList parse_nvidia_smi_row(const QString& row) {
+  const auto fields = row.trimmed().split(QLatin1Char(','));
+  if (fields.size() != 5) return {};
+  QStringList parsed;
+  for (const auto& field : fields) {
+    const auto value = field.trimmed();
+    if (value.compare(QStringLiteral("N/A"), Qt::CaseInsensitive) == 0 ||
+        value.compare(QStringLiteral("[Not Supported]"), Qt::CaseInsensitive) == 0) {
+      parsed.append(QStringLiteral("N/A"));
+      continue;
+    }
+    bool valid = false;
+    const auto number = value.toDouble(&valid);
+    if (!valid || !std::isfinite(number) || number < 0) return {};
+    parsed.append(QString::number(number, 'f', number == std::floor(number) ? 0 : 1));
+  }
+  return parsed;
+}
+
+QString format_hashrate(double hps) {
+  if (!std::isfinite(hps) || hps < 0.0) return QStringLiteral("N/A");
+  double divisor = 1.0;
+  QString unit = QStringLiteral("H/s");
+  if (hps >= 1.0e9) { divisor = 1.0e9; unit = QStringLiteral("GH/s"); }
+  else if (hps >= 1.0e6) { divisor = 1.0e6; unit = QStringLiteral("MH/s"); }
+  else if (hps >= 1.0e3) { divisor = 1.0e3; unit = QStringLiteral("kH/s"); }
+  return QStringLiteral("%1 %2").arg(hps / divisor, 0, 'f', 2).arg(unit);
 }
 
 QString restored_component_path(QSettings& settings, const QString& key,
@@ -127,7 +180,7 @@ class DesktopTranslator final : public QTranslator {
   static const QHash<QString, QString>& translations() {
     static const QHash<QString, QString> table{
         {QStringLiteral("PEPEPOW Miner - Desktop Alpha"), QStringLiteral("PEPEPOW Miner - 桌面 Alpha")},
-        {QStringLiteral("Desktop Alpha v0.1.1"), QStringLiteral("桌面 Alpha v0.1.1")},
+        {QStringLiteral("Desktop Alpha v0.1.2"), QStringLiteral("桌面 Alpha v0.1.2")},
         {QStringLiteral("MOCK BACKEND - simulation only; no mining and no network connection."), QStringLiteral("模擬後端：僅供模擬，不挖礦、不連線。")},
         {QStringLiteral("CLI BACKEND - Start launches the selected miner process; no mining starts automatically."), QStringLiteral("CLI 後端：按下開始才會執行所選礦工；不會自動挖礦。")},
         {QStringLiteral("Mining settings"), QStringLiteral("挖礦設定")},
@@ -190,6 +243,21 @@ class DesktopTranslator final : public QTranslator {
         {QStringLiteral("CPU recheck"), QStringLiteral("CPU 複核程式")},
         {QStringLiteral("Uptime"), QStringLiteral("執行時間")},
         {QStringLiteral("Selected device"), QStringLiteral("所選裝置")},
+        {QStringLiteral("Utilization %1% · Temperature %2 °C · Power %3 W\nCore clock %4 MHz · Memory clock %5 MHz"), QStringLiteral("使用率 %1% · 溫度 %2 °C · 功耗 %3 W\n核心時脈 %4 MHz · 記憶體時脈 %5 MHz")},
+        {QStringLiteral("Select NVIDIA CUDA to view read-only telemetry."), QStringLiteral("選擇 NVIDIA CUDA 以查看唯讀監測資料。")},
+        {QStringLiteral("NVIDIA telemetry unavailable; install a compatible driver or check nvidia-smi."), QStringLiteral("無法取得 NVIDIA 監測資料；請安裝相容驅動或檢查 nvidia-smi。")},
+        {QStringLiteral("NVIDIA GPU telemetry (read-only)"), QStringLiteral("NVIDIA GPU 監測（唯讀）")},
+        {QStringLiteral("Average search rate (active hashing)"), QStringLiteral("平均搜尋速度（實際雜湊時間）")},
+        {QStringLiteral("Whole-session hash rate"), QStringLiteral("整段工作階段平均算力")},
+        {QStringLiteral("Rejected / rate"), QStringLiteral("拒絕數 / 比率")},
+        {QStringLiteral("Stale candidates"), QStringLiteral("過期候選份額")},
+        {QStringLiteral("Export cleaned diagnostics…"), QStringLiteral("匯出清理後診斷…")},
+        {QStringLiteral("Save cleaned diagnostics"), QStringLiteral("儲存清理後診斷")},
+        {QStringLiteral("JSONL files (*.jsonl);;All files (*)"), QStringLiteral("JSONL 檔案 (*.jsonl);;所有檔案 (*)")},
+        {QStringLiteral("No diagnostic session is available to export."), QStringLiteral("目前沒有可匯出的診斷工作階段。")},
+        {QStringLiteral("Could not write the diagnostics file."), QStringLiteral("無法寫入診斷檔案。")},
+        {QStringLiteral("Cleaned diagnostics exported."), QStringLiteral("清理後診斷已匯出。")},
+        {QStringLiteral("Search rate is averaged over active hashing time; whole-session rate includes connection and idle time. Accepted work rate is difficulty-weighted pool work, not a local hash measurement."), QStringLiteral("搜尋速度以實際雜湊時間計算；整段工作階段算力包含連線與閒置時間。有效工作速度依礦池接受難度加權，並非本機雜湊測量值。")},
         {QStringLiteral("Connection"), QStringLiteral("連線")},
         {QStringLiteral("Job"), QStringLiteral("工作")},
         {QStringLiteral("Average search rate (H/s)"), QStringLiteral("平均搜尋速度（H/s）")},
@@ -210,7 +278,7 @@ class DesktopTranslator final : public QTranslator {
         {QStringLiteral("Elapsed time"), QStringLiteral("經過時間")},
         {QStringLiteral("Waiting for samples"), QStringLiteral("等待速度樣本")},
         {QStringLiteral("Running — history updates once per second."), QStringLiteral("執行中 — 每秒更新歷史資料。")},
-        {QStringLiteral("Stopped — history is retained."), QStringLiteral("已停止 — 保留本次歷史資料。")},
+        {QStringLiteral("Stopped — final history is retained."), QStringLiteral("已停止 — 保留最後一段歷史資料。")},
         {QStringLiteral("Mock simulation — no mining history."), QStringLiteral("模擬模式 — 不會產生挖礦歷史資料。")},
         {QStringLiteral("Continuous mining is active; press Stop to finish."), QStringLiteral("持續挖礦中；按「停止」結束。")},
         {QStringLiteral("Bounded test is running."), QStringLiteral("限時測試執行中。")},
@@ -403,8 +471,14 @@ class HashrateHistoryChart final : public QWidget {
   };
 
   explicit HashrateHistoryChart(QWidget* parent = nullptr) : QWidget(parent) {
-    setMinimumHeight(330);
-    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::MinimumExpanding);
+    const QFontMetricsF metrics(font());
+    const qreal font_height = metrics.height();
+    const qreal panel_height = metrics.height() + 5.0 +
+        2.0 * (font_height / 2.0 + 2.0) + 2.0 * font_height;
+    const qreal required_height = 4.0 + 2.0 * panel_height +
+        qMax(8.0, font_height * 0.6) + 2.0 * font_height + 10.0;
+    setMinimumHeight(qMax(300, static_cast<int>(std::ceil(required_height))));
+    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     setObjectName(QStringLiteral("hashrateHistoryChart"));
   }
 
@@ -656,8 +730,10 @@ class HashrateHistoryChart final : public QWidget {
 
 class MainWindow final : public QMainWindow {
  public:
-  explicit MainWindow(bool persist_settings = true, QWidget* parent = nullptr)
+  explicit MainWindow(bool persist_settings = true, bool enable_gpu_telemetry = true,
+                      QWidget* parent = nullptr)
       : QMainWindow(parent), persist_settings_(persist_settings),
+        enable_gpu_telemetry_(enable_gpu_telemetry),
         backend_([this](const QJsonObject& event) {
           handle_event(event);
         }),
@@ -671,6 +747,16 @@ class MainWindow final : public QMainWindow {
     build_ui();
     build_tray();
     if (persist_settings_) restore_settings();
+  }
+
+  ~MainWindow() override {
+    gpu_telemetry_timer_.stop();
+    if (!gpu_telemetry_process_) return;
+    QObject::disconnect(gpu_telemetry_process_, nullptr, this, nullptr);
+    if (gpu_telemetry_process_->state() != QProcess::NotRunning) {
+      gpu_telemetry_process_->kill();
+      gpu_telemetry_process_->waitForFinished(1000);
+    }
   }
 
   void set_mock_tick_interval_for_test(int milliseconds) {
@@ -791,8 +877,10 @@ class MainWindow final : public QMainWindow {
     auto* paths_toggle = findChild<QToolButton*>(QStringLiteral("advancedCliPathsToggle"));
     auto* paths_box = findChild<QGroupBox*>(QStringLiteral("cliPathsBox"));
     auto* tray_stop = findChild<QAction*>(QStringLiteral("trayStopAction"));
+    auto* diagnostics_toggle = findChild<QToolButton*>(QStringLiteral("diagnosticsToggle"));
+    auto* diagnostics_export = findChild<QPushButton*>(QStringLiteral("diagnosticsExportButton"));
     if (!start || !stop || !log || !payout || !extranonce2 || !paths_toggle ||
-        !paths_box || !tray_stop ||
+        !paths_box || !tray_stop || !diagnostics_toggle || !diagnostics_export ||
         !QFileInfo(fake_executable).isFile()) {
       std::fprintf(stderr, "CLI self-test: required UI object or fixture missing\n");
       return false;
@@ -805,6 +893,9 @@ class MainWindow final : public QMainWindow {
     const bool paths_expand_on_demand = paths_toggle->isChecked() && !paths_box->isHidden();
     paths_toggle->click();
     const bool paths_collapse_on_demand = !paths_toggle->isChecked() && paths_box->isHidden();
+    diagnostics_toggle->click();
+    const bool diagnostics_export_available = diagnostics_export->isVisible();
+    diagnostics_toggle->click();
     endpoint_->setText(QStringLiteral("stratum+tcp://127.0.0.1:39333"));
     payout->setText(QStringLiteral("synthetic-public-address"));
     extranonce2->setText(QStringLiteral("a1b2c3d4"));
@@ -853,11 +944,15 @@ class MainWindow final : public QMainWindow {
     const auto* accepted = findChild<QLabel*>(QStringLiteral("acceptedValue"));
     const auto* rejected = findChild<QLabel*>(QStringLiteral("rejectedValue"));
     const auto* hashrate = findChild<QLabel*>(QStringLiteral("hashrateValue"));
+    const auto* whole_session_hashrate = findChild<QLabel*>(QStringLiteral("wholeSessionHashrateValue"));
     const auto* accepted_rate = findChild<QLabel*>(QStringLiteral("effectiveHashrateValue"));
+    const auto* stale_candidates = findChild<QLabel*>(QStringLiteral("staleCandidatesValue"));
     const auto* connection = findChild<QLabel*>(QStringLiteral("connectionStatusValue"));
     const auto* job = findChild<QLabel*>(QStringLiteral("jobStatusValue"));
+    const auto diagnostics = diagnostic_spool_contents_for_test();
     const bool passed = paths_start_collapsed && paths_expand_on_demand &&
            paths_collapse_on_demand && invalid_extranonce_rejected && stop_scheduled &&
+           diagnostics_export_available &&
            start->isEnabled() &&
            backend_selector_->isEnabled() &&
            events.contains(QStringLiteral("\"event\":\"connected\"")) &&
@@ -869,12 +964,20 @@ class MainWindow final : public QMainWindow {
            events.contains(QStringLiteral("\"stop_reason\":\"stop_file\"")) &&
            events.contains(QStringLiteral("[redacted]")) &&
            !events.contains(QStringLiteral("synthetic-public-address")) &&
+           !events.contains(QStringLiteral("P11111111111111111111111111")) &&
            status && status->text().contains(tr("Mining stopped by the user.")) &&
            connection && connection->text() == tr("Stopped") &&
            job && job->text() == QStringLiteral("—") &&
            accepted && accepted->text() == QStringLiteral("2") &&
-           rejected && rejected->text() == QStringLiteral("1") &&
+           rejected && rejected->text().startsWith(QStringLiteral("1 (33.33%")) &&
            accepted_rate && accepted_rate->text().contains(QStringLiteral("4.00")) &&
+           whole_session_hashrate && whole_session_hashrate->text().contains(QStringLiteral("2.50")) &&
+           stale_candidates && stale_candidates->text() == QStringLiteral("1") &&
+           diagnostics.contains("\"source\":\"Desktop Alpha sanitized GUI event stream\"") &&
+           diagnostics.contains("\"event\":\"share_rejected\"") &&
+           !diagnostics.contains("synthetic-public-address") &&
+           !diagnostics.contains("P11111111111111111111111111") &&
+           diagnostics.contains("[redacted]") &&
            history_chart_->sample_count() > 0 && saw_hashrate;
     if (!passed)
       std::fprintf(stderr, "CLI self-test state: stop=%d start=%d selector=%d accepted=%s rejected=%s hashrate=%s\nCLI self-test status: %s\nCLI self-test events: %s\n",
@@ -1169,15 +1272,21 @@ class MainWindow final : public QMainWindow {
     auto* chart = dynamic_cast<HashrateHistoryChart*>(chart_widget);
     auto* chart_box = findChild<QGroupBox*>(QStringLiteral("hashrateHistoryBox"));
     const QStringList metric_names{QStringLiteral("hashrateValue"),
+                                   QStringLiteral("wholeSessionHashrateValue"),
                                    QStringLiteral("effectiveHashrateValue"),
                                    QStringLiteral("acceptedValue"),
                                    QStringLiteral("rejectedValue"),
-                                   QStringLiteral("uptimeValue")};
+                                   QStringLiteral("staleCandidatesValue")};
     if (!chart || !chart_box || !settings_scroll_ || !dashboard_scroll_ || !body_layout_)
       return false;
     const QString expected_chart_title = expect_traditional_chinese
         ? QStringLiteral("算力歷史") : QStringLiteral("Hashrate history");
-    bool passed = chart_box->title() == expected_chart_title && chart->units_scale_for_test();
+    const auto* telemetry_box = findChild<QGroupBox*>(QStringLiteral("gpuTelemetryBox"));
+    const QString expected_telemetry_title = expect_traditional_chinese
+        ? QStringLiteral("NVIDIA GPU 監測（唯讀）")
+        : QStringLiteral("NVIDIA GPU telemetry (read-only)");
+    bool passed = chart_box->title() == expected_chart_title && chart->units_scale_for_test() &&
+        telemetry_box && telemetry_box->title() == expected_telemetry_title;
     for (const auto& size : sizes) {
       resize(size);
       QCoreApplication::processEvents();
@@ -1201,6 +1310,27 @@ class MainWindow final : public QMainWindow {
       }
     }
     return passed;
+  }
+
+  bool run_gpu_telemetry_self_test() const {
+    const auto parsed = parse_nvidia_smi_row(QStringLiteral("25, 57, 68.5, 1845, 810"));
+    const auto partial = parse_nvidia_smi_row(QStringLiteral("N/A, 57, N/A, 1845, 810"));
+    const auto malformed = parse_nvidia_smi_row(QStringLiteral("25, 57, error, 1845, 810"));
+    return parsed == QStringList{QStringLiteral("25"), QStringLiteral("57"),
+                                 QStringLiteral("68.5"), QStringLiteral("1845"),
+                                 QStringLiteral("810")} &&
+        partial.size() == 5 && partial.at(0) == QStringLiteral("N/A") &&
+        partial.at(2) == QStringLiteral("N/A") && malformed.isEmpty();
+  }
+
+  QByteArray diagnostic_spool_contents_for_test() {
+    if (!diagnostic_spool_.isOpen()) return {};
+    diagnostic_spool_.flush();
+    const auto position = diagnostic_spool_.pos();
+    diagnostic_spool_.seek(0);
+    const auto data = diagnostic_spool_.readAll();
+    diagnostic_spool_.seek(position);
+    return data;
   }
 
  protected:
@@ -1241,7 +1371,7 @@ class MainWindow final : public QMainWindow {
 
     auto* header = new QHBoxLayout();
     auto* title_block = new QVBoxLayout();
-    auto* title = new QLabel(tr("Desktop Alpha v0.1.1"), root);
+    auto* title = new QLabel(tr("Desktop Alpha v0.1.2"), root);
     title->setStyleSheet(QStringLiteral("font-size: 20px; font-weight: 700;"));
     title_block->addWidget(title);
     auto* subtitle = new QLabel(tr("Local miner with clear start and stop controls."), root);
@@ -1463,7 +1593,10 @@ class MainWindow final : public QMainWindow {
     status_layout->addWidget(job_status_, 1, 1);
     status_layout->addWidget(new QLabel(tr("Device"), status_box_), 2, 0);
     status_layout->addWidget(device_status_, 2, 1);
-    status_layout->addWidget(status_, 3, 0, 1, 2);
+    status_layout->addWidget(new QLabel(tr("Uptime"), status_box_), 3, 0);
+    status_layout->addWidget(uptime_ = new QLabel(QStringLiteral("00:00:00"), status_box_), 3, 1);
+    uptime_->setObjectName(QStringLiteral("uptimeValue"));
+    status_layout->addWidget(status_, 4, 0, 1, 2);
     dashboard_layout->addWidget(status_box_);
 
     auto* metrics = new QGridLayout();
@@ -1497,33 +1630,48 @@ class MainWindow final : public QMainWindow {
       card->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
       return std::pair<QFrame*, QLabel*>{card, value};
     };
-    auto search_metric = make_metric(tr("Average search rate (H/s)"),
+    auto search_metric = make_metric(tr("Average search rate (active hashing)"),
         QStringLiteral("hashrateValue"), tr("Not available"));
     hashrate_ = search_metric.second;
+    auto session_rate_metric = make_metric(tr("Whole-session hash rate"),
+        QStringLiteral("wholeSessionHashrateValue"), tr("Not available"));
+    whole_session_hashrate_ = session_rate_metric.second;
     auto accepted_rate_metric = make_metric(tr("Accepted work rate (H/s)"),
         QStringLiteral("effectiveHashrateValue"), tr("No accepted shares yet"));
     effective_hashrate_ = accepted_rate_metric.second;
     auto accepted_metric = make_metric(tr("Accepted"), QStringLiteral("acceptedValue"),
                                        QStringLiteral("0"));
     accepted_ = accepted_metric.second;
-    auto rejected_metric = make_metric(tr("Rejected"), QStringLiteral("rejectedValue"),
-                                       QStringLiteral("0"));
+    auto rejected_metric = make_metric(tr("Rejected / rate"), QStringLiteral("rejectedValue"),
+                                       QStringLiteral("0 (0.00%)"));
     rejected_ = rejected_metric.second;
-    auto uptime_metric = make_metric(tr("Uptime"), QStringLiteral("uptimeValue"),
-                                     QStringLiteral("00:00:00"));
-    uptime_ = uptime_metric.second;
+    auto stale_metric = make_metric(tr("Stale candidates"), QStringLiteral("staleCandidatesValue"),
+                                    QStringLiteral("0"));
+    stale_candidates_ = stale_metric.second;
     metrics->addWidget(search_metric.first, 0, 0);
-    metrics->addWidget(accepted_rate_metric.first, 0, 1);
+    metrics->addWidget(session_rate_metric.first, 0, 1);
+    metrics->addWidget(accepted_rate_metric.first, 0, 2);
     metrics->addWidget(accepted_metric.first, 1, 0);
     metrics->addWidget(rejected_metric.first, 1, 1);
-    metrics->addWidget(uptime_metric.first, 2, 0, 1, 2);
+    metrics->addWidget(stale_metric.first, 1, 2);
     dashboard_layout->addLayout(metrics);
+
+    auto* telemetry_box = new QGroupBox(tr("NVIDIA GPU telemetry (read-only)"), dashboard);
+    telemetry_box->setObjectName(QStringLiteral("gpuTelemetryBox"));
+    auto* telemetry_layout = new QVBoxLayout(telemetry_box);
+    gpu_telemetry_value_ = new QLabel(tr("Select NVIDIA CUDA to view read-only telemetry."),
+                                      telemetry_box);
+    gpu_telemetry_value_->setObjectName(QStringLiteral("gpuTelemetryValue"));
+    gpu_telemetry_value_->setWordWrap(true);
+    gpu_telemetry_value_->setMinimumHeight(QFontMetrics(gpu_telemetry_value_->font()).height() * 2 + 4);
+    telemetry_layout->addWidget(gpu_telemetry_value_);
+    dashboard_layout->addWidget(telemetry_box);
 
     auto* chart_box = new QGroupBox(tr("Hashrate history"), dashboard);
     chart_box->setObjectName(QStringLiteral("hashrateHistoryBox"));
     auto* chart_layout = new QVBoxLayout(chart_box);
     auto* chart_note = new QLabel(
-        tr("Search speed is measured while hashing; accepted work rate uses pool-accepted difficulty."),
+        tr("Search rate is averaged over active hashing time; whole-session rate includes connection and idle time. Accepted work rate is difficulty-weighted pool work, not a local hash measurement."),
         chart_box);
     chart_note->setWordWrap(true);
     chart_layout->addWidget(chart_note);
@@ -1543,13 +1691,13 @@ class MainWindow final : public QMainWindow {
     history_window_->addItem(tr("60 minutes"), 60);
     chart_legend->addWidget(history_window_);
     chart_layout->addLayout(chart_legend);
-    history_state_ = new QLabel(tr("Stopped — history is retained."), chart_box);
+    history_state_ = new QLabel(tr("Stopped — final history is retained."), chart_box);
     history_state_->setObjectName(QStringLiteral("hashrateHistoryState"));
     history_state_->setStyleSheet(QStringLiteral("color: #667085;"));
     chart_layout->addWidget(history_state_);
     history_chart_ = new HashrateHistoryChart(chart_box);
-    chart_layout->addWidget(history_chart_, 0);
-    dashboard_layout->addWidget(chart_box, 0);
+    chart_layout->addWidget(history_chart_, 1);
+    dashboard_layout->addWidget(chart_box, 1);
 
     diagnostics_toggle_ = new QToolButton(dashboard);
     diagnostics_toggle_->setObjectName(QStringLiteral("diagnosticsToggle"));
@@ -1559,6 +1707,10 @@ class MainWindow final : public QMainWindow {
     diagnostics_toggle_->setCheckable(true);
     diagnostics_toggle_->setChecked(false);
     dashboard_layout->addWidget(diagnostics_toggle_);
+    diagnostics_export_ = new QPushButton(tr("Export cleaned diagnostics…"), dashboard);
+    diagnostics_export_->setObjectName(QStringLiteral("diagnosticsExportButton"));
+    diagnostics_export_->setVisible(false);
+    dashboard_layout->addWidget(diagnostics_export_);
     log_ = new QPlainTextEdit(dashboard);
     log_->setObjectName(QStringLiteral("eventLog"));
     log_->setReadOnly(true);
@@ -1566,7 +1718,7 @@ class MainWindow final : public QMainWindow {
     log_->setPlaceholderText(tr("Sanitized CLI event JSONL appears here. Payout addresses and login values are excluded."));
     log_->setMinimumHeight(150);
     log_->setVisible(false);
-    dashboard_layout->addWidget(log_);
+    dashboard_layout->addWidget(log_, 1);
     dashboard_scroll_ = new QScrollArea(root);
     dashboard_scroll_->setWidgetResizable(true);
     dashboard_scroll_->setMinimumWidth(0);
@@ -1590,7 +1742,7 @@ class MainWindow final : public QMainWindow {
 
     setCentralWidget(root);
     setWindowTitle(tr("PEPEPOW Miner - Desktop Alpha"));
-    resize(1280, 860);
+    resize(1360, 980);
     setMinimumSize(520, 360);
     connect(start_, &QPushButton::clicked, this, [this] { start_session(); });
     connect(stop_, &QPushButton::clicked, this, [this] { request_active_stop(); });
@@ -1626,9 +1778,12 @@ class MainWindow final : public QMainWindow {
     connect(diagnostics_toggle_, &QToolButton::toggled, this, [this](bool expanded) {
       diagnostics_toggle_->setArrowType(expanded ? Qt::DownArrow : Qt::RightArrow);
       log_->setVisible(expanded);
+      diagnostics_export_->setVisible(expanded);
       diagnostics_toggle_->setText(tr(expanded ? "Hide sanitized event stream" :
                                                "Show sanitized event stream"));
     });
+    connect(diagnostics_export_, &QPushButton::clicked, this,
+            [this] { export_diagnostics(); });
     connect(language_selector_, &QComboBox::currentIndexChanged, this,
             [this](int) { save_language_preference(); });
     connect(remember_payout_, &QCheckBox::toggled, this, [this](bool checked) {
@@ -1639,18 +1794,44 @@ class MainWindow final : public QMainWindow {
       settings.sync();
     });
     connect(device_, &QComboBox::currentIndexChanged, this,
-            [this](int) { update_selected_device_status(); });
+            [this](int) { update_selected_device_status(); update_gpu_telemetry(); });
     uptime_timer_.setInterval(1000);
     connect(&uptime_timer_, &QTimer::timeout, this, [this] { update_uptime_display(); });
     uptime_timer_.start();
     history_timer_.setInterval(1000);
     connect(&history_timer_, &QTimer::timeout, this, [this] { append_history_sample(); });
     history_timer_.start();
+    gpu_telemetry_process_ = new QProcess(this);
+    gpu_telemetry_timer_.setParent(this);
+    gpu_telemetry_timer_.setInterval(5000);
+    connect(&gpu_telemetry_timer_, &QTimer::timeout, this, [this] { poll_gpu_telemetry(); });
+    connect(gpu_telemetry_process_, qOverload<int, QProcess::ExitStatus>(&QProcess::finished),
+            this, [this](int exit_code, QProcess::ExitStatus) {
+      if (device_->currentData().toString() != QStringLiteral("cuda")) return;
+      if (exit_code != 0) {
+        gpu_telemetry_value_->setText(tr("NVIDIA telemetry unavailable; install a compatible driver or check nvidia-smi."));
+        return;
+      }
+      const auto values = parse_nvidia_smi_row(QString::fromLocal8Bit(
+          gpu_telemetry_process_->readAllStandardOutput()));
+      if (values.size() != 5) {
+        gpu_telemetry_value_->setText(tr("NVIDIA telemetry unavailable; install a compatible driver or check nvidia-smi."));
+        return;
+      }
+      gpu_telemetry_value_->setText(tr("Utilization %1% · Temperature %2 °C · Power %3 W\nCore clock %4 MHz · Memory clock %5 MHz")
+          .arg(values[0], values[1], values[2], values[3], values[4]));
+    });
+    connect(gpu_telemetry_process_, &QProcess::errorOccurred, this,
+            [this](QProcess::ProcessError) {
+      if (device_->currentData().toString() == QStringLiteral("cuda"))
+        gpu_telemetry_value_->setText(tr("NVIDIA telemetry unavailable; install a compatible driver or check nvidia-smi."));
+    });
     current_endpoint_preset_ = QStringLiteral("lab");
     update_lab_endpoint();
     update_run_mode_ui();
     update_responsive_layout();
     update_selected_device_status();
+    update_gpu_telemetry();
     update_backend_ui();
   }
 
@@ -1713,7 +1894,7 @@ class MainWindow final : public QMainWindow {
         ? backend_selector_->currentData().toString() == QStringLiteral("mock")
             ? tr("Mock simulation — no mining history.")
             : tr("Running — history updates once per second.")
-        : tr("Stopped — history is retained."));
+        : tr("Stopped — final history is retained."));
     update_uptime_display();
     start_->setEnabled(!active);
     stop_->setEnabled(active);
@@ -1756,6 +1937,118 @@ class MainWindow final : public QMainWindow {
           ? tr("CPU recheck threads") : tr("CPU threads"));
   }
 
+  void update_gpu_telemetry() {
+    if (!gpu_telemetry_value_) return;
+    if (!enable_gpu_telemetry_) return;
+    if (device_->currentData().toString() != QStringLiteral("cuda")) {
+      gpu_telemetry_timer_.stop();
+      gpu_telemetry_value_->setText(tr("Select NVIDIA CUDA to view read-only telemetry."));
+      return;
+    }
+    poll_gpu_telemetry();
+    gpu_telemetry_timer_.start();
+  }
+
+  void poll_gpu_telemetry() {
+    if (!gpu_telemetry_process_ ||
+        device_->currentData().toString() != QStringLiteral("cuda") ||
+        gpu_telemetry_process_->state() != QProcess::NotRunning)
+      return;
+    const auto executable = find_nvidia_smi();
+    if (executable.isEmpty()) {
+      gpu_telemetry_value_->setText(tr("NVIDIA telemetry unavailable; install a compatible driver or check nvidia-smi."));
+      return;
+    }
+    gpu_telemetry_process_->setProgram(executable);
+    gpu_telemetry_process_->setArguments({
+        QStringLiteral("--query-gpu=utilization.gpu,temperature.gpu,power.draw,clocks.current.graphics,clocks.current.memory"),
+        QStringLiteral("--format=csv,noheader,nounits"), QStringLiteral("-i"), QStringLiteral("0")});
+    gpu_telemetry_process_->start();
+  }
+
+  QString redact_diagnostic_text(QString value) const {
+    for (const auto& secret : diagnostic_sensitive_values_) {
+      if (!secret.isEmpty()) value.replace(secret, QStringLiteral("[redacted]"), Qt::CaseInsensitive);
+    }
+    const auto login_environment_value = qEnvironmentVariable("PEPEPOW_GUI_LOGIN");
+    if (!login_environment_value.isEmpty())
+      value.replace(login_environment_value, QStringLiteral("[redacted]"), Qt::CaseSensitive);
+    static const QRegularExpression public_address_pattern(
+        QStringLiteral("\\bP[1-9A-HJ-NP-Za-km-z]{25,40}(?:\\.[A-Za-z0-9_-]{1,32})?\\b"));
+    value.replace(public_address_pattern, QStringLiteral("[redacted]"));
+    return value;
+  }
+
+  QJsonObject redact_diagnostic_object(const QJsonObject& input) const {
+    QJsonObject cleaned;
+    for (auto it = input.constBegin(); it != input.constEnd(); ++it) {
+      const auto value = it.value();
+      cleaned.insert(it.key(), value.isString()
+          ? QJsonValue(redact_diagnostic_text(value.toString())) : value);
+    }
+    return cleaned;
+  }
+
+  void begin_diagnostic_session() {
+    if (diagnostic_spool_.isOpen()) {
+      const auto previous_path = diagnostic_spool_.fileName();
+      diagnostic_spool_.close();
+      QFile::remove(previous_path);
+    }
+    diagnostic_sensitive_values_.clear();
+    for (const auto& value : {payout_->text().trimmed(), cpu_executable_->text().trimmed(),
+                              cuda_executable_->text().trimmed(), cuda_engine_->text().trimmed(),
+                              cpu_oracle_->text().trimmed(), endpoint_->text().trimmed()}) {
+      if (!value.isEmpty()) diagnostic_sensitive_values_.append(value);
+    }
+    diagnostic_spool_.setFileTemplate(QDir(QDir::tempPath()).filePath(
+        QStringLiteral("pepepow-owner-alpha-diagnostics-XXXXXX.jsonl")));
+    if (!diagnostic_spool_.open()) return;
+    diagnostic_spool_.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+    QJsonObject metadata{
+        {QStringLiteral("event"), QStringLiteral("diagnostic_export_metadata")},
+        {QStringLiteral("source"), QStringLiteral("Desktop Alpha sanitized GUI event stream")},
+        {QStringLiteral("format"), QStringLiteral("JSONL; safe-field allowlist; not raw Miner output")},
+        {QStringLiteral("privacy"), QStringLiteral("payout address, login and local executable paths redacted")}};
+    append_diagnostic_record(metadata);
+  }
+
+  void append_diagnostic_record(const QJsonObject& event) {
+    if (!diagnostic_spool_.isOpen()) return;
+    const auto serialized = QJsonDocument(redact_diagnostic_object(event))
+        .toJson(QJsonDocument::Compact);
+    diagnostic_spool_.write(serialized);
+    diagnostic_spool_.write("\n", 1);
+    diagnostic_spool_.flush();
+  }
+
+  void export_diagnostics() {
+    if (!diagnostic_spool_.isOpen()) {
+      status_->setText(tr("No diagnostic session is available to export."));
+      return;
+    }
+    diagnostic_spool_.flush();
+    const auto suggested = QDir(QStandardPaths::writableLocation(
+        QStandardPaths::DocumentsLocation)).filePath(
+            QStringLiteral("pepepow-diagnostics-%1.jsonl")
+                .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss"))));
+    const auto destination = QFileDialog::getSaveFileName(
+        this, tr("Save cleaned diagnostics"), suggested,
+        tr("JSONL files (*.jsonl);;All files (*)"));
+    if (destination.isEmpty()) return;
+    const auto old_position = diagnostic_spool_.pos();
+    diagnostic_spool_.seek(0);
+    const auto contents = diagnostic_spool_.readAll();
+    diagnostic_spool_.seek(old_position);
+    QSaveFile output(destination);
+    if (!output.open(QIODevice::WriteOnly) || output.write(contents) != contents.size() ||
+        !output.commit()) {
+      status_->setText(tr("Could not write the diagnostics file."));
+      return;
+    }
+    status_->setText(tr("Cleaned diagnostics exported."));
+  }
+
   void update_uptime_display() {
     const qint64 elapsed_ms = session_active_ && session_clock_.isValid()
         ? session_clock_.elapsed() : last_session_elapsed_ms_;
@@ -1767,6 +2060,15 @@ class MainWindow final : public QMainWindow {
         .arg(hours, 2, 10, QLatin1Char('0'))
         .arg(minutes, 2, 10, QLatin1Char('0'))
         .arg(seconds, 2, 10, QLatin1Char('0')));
+  }
+
+  void update_rejected_rate_display() {
+    const int rejected_count = rejected_share_count_;
+    const int answered_shares = accepted_share_count_ + rejected_share_count_;
+    const double rate = answered_shares > 0
+        ? 100.0 * static_cast<double>(rejected_share_count_) / answered_shares : 0.0;
+    rejected_->setText(QStringLiteral("%1 (%2%)")
+        .arg(rejected_count).arg(rate, 0, 'f', 2));
   }
 
   void request_active_stop() {
@@ -1852,14 +2154,21 @@ class MainWindow final : public QMainWindow {
 
   void start_session() {
     accepted_->setText(QStringLiteral("0"));
-    rejected_->setText(QStringLiteral("0"));
+    accepted_share_count_ = 0;
+    rejected_share_count_ = 0;
+    stale_candidate_count_ = 0;
+    total_hashes_ = 0;
+    update_rejected_rate_display();
+    stale_candidates_->setText(QStringLiteral("0"));
     accepted_wire_difficulty_sum_ = 0.0;
     latest_search_rate_ = 0.0;
+    whole_session_hashrate_->setText(tr("Not available"));
     effective_hashrate_->setText(tr("No accepted shares yet"));
     hashrate_->setText(tr("Not available"));
     history_chart_->clear_samples();
     connection_status_->setText(tr("Starting"));
     job_status_->setText(QStringLiteral("—"));
+    begin_diagnostic_session();
     if (backend_selector_->currentData().toString() == QStringLiteral("mock")) {
       if (endpoint_->text().trimmed().isEmpty()) {
         status_->setText(tr("Enter a mock endpoint."));
@@ -1907,9 +2216,11 @@ class MainWindow final : public QMainWindow {
   }
 
   void handle_event(const QJsonObject& event) {
+    const auto cleaned = redact_diagnostic_object(event);
+    append_diagnostic_record(cleaned);
     log_->appendPlainText(QString::fromUtf8(
-        QJsonDocument(event).toJson(QJsonDocument::Compact)));
-    const auto name = event[QStringLiteral("event")].toString();
+        QJsonDocument(cleaned).toJson(QJsonDocument::Compact)));
+    const auto name = cleaned[QStringLiteral("event")].toString();
     const auto simulated = event[QStringLiteral("simulated")].toBool();
     const auto suffix = simulated ? tr(" (simulated)") : tr(" (CLI)");
     if (name == QStringLiteral("run_started")) {
@@ -1957,34 +2268,63 @@ class MainWindow final : public QMainWindow {
       const auto job_id = event.value(QStringLiteral("job_id")).toString();
       if (!job_id.isEmpty()) job_status_->setText(job_id);
     } else if (name == QStringLiteral("search_metrics")) {
-      const auto average = event.value(QStringLiteral("average_local_hashrate"));
-      const auto latest = event.value(QStringLiteral("local_hashrate"));
+      const auto average = cleaned.value(QStringLiteral("average_local_hashrate"));
+      const auto latest = cleaned.value(QStringLiteral("local_hashrate"));
       latest_search_rate_ = average.isDouble() ? average.toDouble() : latest.toDouble();
-      hashrate_->setText(QStringLiteral("%1 H/s%2")
-          .arg(latest_search_rate_, 0, 'f', 2).arg(suffix));
+      hashrate_->setText(format_hashrate(latest_search_rate_) + suffix);
+      const auto cumulative_hashes = cleaned.value(QStringLiteral("total_hashes"));
+      if (cumulative_hashes.isDouble()) total_hashes_ = cumulative_hashes.toVariant().toLongLong();
+      if (session_clock_.isValid() && session_clock_.elapsed() > 0 && total_hashes_ > 0) {
+        const double rate = static_cast<double>(total_hashes_) /
+            (static_cast<double>(session_clock_.elapsed()) / 1000.0);
+        whole_session_hashrate_->setText(format_hashrate(rate));
+      }
     } else if (name == QStringLiteral("share_accepted")) {
-      const auto count = event.value(QStringLiteral("count")).toInt(1);
-      accepted_->setText(QString::number(accepted_->text().toInt() + count));
+      const auto count = cleaned.value(QStringLiteral("count")).toInt(1);
+      accepted_share_count_ += count;
+      accepted_->setText(QString::number(accepted_share_count_));
       accepted_wire_difficulty_sum_ +=
-          event.value(QStringLiteral("wire_difficulty")).toDouble() * count;
+          cleaned.value(QStringLiteral("wire_difficulty")).toDouble() * count;
+      update_rejected_rate_display();
     } else if (name == QStringLiteral("share_rejected")) {
-      rejected_->setText(QString::number(
-          rejected_->text().toInt() + event.value(QStringLiteral("count")).toInt(1)));
+      rejected_share_count_ += cleaned.value(QStringLiteral("count")).toInt(1);
+      update_rejected_rate_display();
+    } else if (name == QStringLiteral("stale_candidate")) {
+      const auto cumulative = cleaned.value(QStringLiteral("stale_candidates"));
+      stale_candidate_count_ = cumulative.isDouble() ? cumulative.toInt()
+                                                      : stale_candidate_count_ + 1;
+      stale_candidates_->setText(QString::number(stale_candidate_count_));
     } else if (name == QStringLiteral("summary")) {
-      const auto accepted_count = event.value(QStringLiteral("accepted"));
-      const auto rejected_count = event.value(QStringLiteral("rejected"));
-      if (accepted_count.isDouble()) accepted_->setText(QString::number(accepted_count.toInt()));
-      if (rejected_count.isDouble()) rejected_->setText(QString::number(rejected_count.toInt()));
-      const auto accepted_sum = event.value(QStringLiteral("accepted_wire_difficulty_sum"));
+      const auto accepted_count = cleaned.value(QStringLiteral("accepted"));
+      const auto rejected_count = cleaned.value(QStringLiteral("rejected"));
+      if (accepted_count.isDouble()) accepted_share_count_ = accepted_count.toInt();
+      if (rejected_count.isDouble()) rejected_share_count_ = rejected_count.toInt();
+      accepted_->setText(QString::number(accepted_share_count_));
+      update_rejected_rate_display();
+      const auto stale_count = cleaned.value(QStringLiteral("stale_candidates"));
+      if (stale_count.isDouble()) stale_candidate_count_ = stale_count.toInt();
+      stale_candidates_->setText(QString::number(stale_candidate_count_));
+      const auto accepted_sum = cleaned.value(QStringLiteral("accepted_wire_difficulty_sum"));
       if (accepted_sum.isDouble()) accepted_wire_difficulty_sum_ = accepted_sum.toDouble();
-      const auto accepted_rate = event.value(QStringLiteral("difficulty_weighted_accepted_hashrate_hps"));
+      const auto accepted_rate = cleaned.value(QStringLiteral("difficulty_weighted_accepted_hashrate_hps"));
       if (accepted_->text().toInt() > 0 && accepted_rate.isDouble() &&
           accepted_rate.toDouble() >= 0.0) {
-        effective_hashrate_->setText(QStringLiteral("%1 H/s")
-            .arg(accepted_rate.toDouble(), 0, 'f', 2));
+        effective_hashrate_->setText(format_hashrate(accepted_rate.toDouble()));
+      }
+      const auto total_hashes = cleaned.value(QStringLiteral("hashes"));
+      const auto elapsed_seconds = cleaned.value(QStringLiteral("elapsed_seconds"));
+      if (total_hashes.isDouble()) total_hashes_ = total_hashes.toVariant().toLongLong();
+      if (total_hashes.isDouble() && elapsed_seconds.isDouble() &&
+          elapsed_seconds.toDouble() > 0.0)
+        whole_session_hashrate_->setText(format_hashrate(
+            total_hashes.toDouble() / elapsed_seconds.toDouble()));
+      const auto search_rate = cleaned.value(QStringLiteral("local_hashrate_hps"));
+      if (search_rate.isDouble()) {
+        latest_search_rate_ = search_rate.toDouble();
+        hashrate_->setText(format_hashrate(latest_search_rate_));
       }
       if (active_cli_session_) {
-        const auto stop_reason = event.value(QStringLiteral("stop_reason")).toString();
+        const auto stop_reason = cleaned.value(QStringLiteral("stop_reason")).toString();
         if (stop_reason == QStringLiteral("stop_file")) {
           cli_terminal_status_ = tr("Mining stopped by the user.");
         } else if (stop_reason == QStringLiteral("signal")) {
@@ -2028,6 +2368,8 @@ class MainWindow final : public QMainWindow {
       return;
     const qint64 elapsed_seconds = qMax<qint64>(0, session_clock_.elapsed() / 1000);
     const double elapsed = qMax<qint64>(1, session_clock_.elapsed()) / 1000.0;
+    if (total_hashes_ > 0)
+      whole_session_hashrate_->setText(format_hashrate(static_cast<double>(total_hashes_) / elapsed));
     const bool has_accepted = accepted_wire_difficulty_sum_ > 0.0;
     const double accepted_rate = has_accepted
         ? accepted_wire_difficulty_sum_ / elapsed
@@ -2041,9 +2383,10 @@ class MainWindow final : public QMainWindow {
     QJsonObject event{{QStringLiteral("event"), QStringLiteral("diagnostic")},
                       {QStringLiteral("backend"), QStringLiteral("gui")},
                       {QStringLiteral("message"), message}};
-    log_->appendPlainText(QString::fromUtf8(
-        QJsonDocument(event).toJson(QJsonDocument::Compact)));
-    status_->setText(message);
+    event = redact_diagnostic_object(event);
+    append_diagnostic_record(event);
+    log_->appendPlainText(QString::fromUtf8(QJsonDocument(event).toJson(QJsonDocument::Compact)));
+    status_->setText(event.value(QStringLiteral("message")).toString());
   }
 
   void on_cli_started() {
@@ -2238,9 +2581,13 @@ class MainWindow final : public QMainWindow {
   QGroupBox* status_box_ = nullptr;
   QPushButton* start_ = nullptr;
   QPushButton* stop_ = nullptr;
+  QPushButton* diagnostics_export_ = nullptr;
   QLabel* status_ = nullptr;
   QLabel* hashrate_ = nullptr;
+  QLabel* whole_session_hashrate_ = nullptr;
   QLabel* effective_hashrate_ = nullptr;
+  QLabel* stale_candidates_ = nullptr;
+  QLabel* gpu_telemetry_value_ = nullptr;
   QLabel* connection_status_ = nullptr;
   QLabel* job_status_ = nullptr;
   QLabel* device_status_ = nullptr;
@@ -2261,10 +2608,15 @@ class MainWindow final : public QMainWindow {
   QString current_endpoint_preset_ = QStringLiteral("lab");
   QTimer uptime_timer_;
   QTimer history_timer_;
+  QTimer gpu_telemetry_timer_;
+  QProcess* gpu_telemetry_process_ = nullptr;
+  QTemporaryFile diagnostic_spool_;
+  QStringList diagnostic_sensitive_values_;
   QElapsedTimer session_clock_;
   qint64 last_session_elapsed_ms_ = 0;
   bool session_active_ = false;
   bool persist_settings_ = true;
+  bool enable_gpu_telemetry_ = true;
   MockMinerBackend backend_;
   LiveCliBackend cli_backend_;
   bool active_cli_session_ = false;
@@ -2274,6 +2626,10 @@ class MainWindow final : public QMainWindow {
   int cli_retry_count_ = 0;
   double accepted_wire_difficulty_sum_ = 0.0;
   double latest_search_rate_ = 0.0;
+  std::uint64_t total_hashes_ = 0;
+  int accepted_share_count_ = 0;
+  int rejected_share_count_ = 0;
+  int stale_candidate_count_ = 0;
 };
 
 bool run_settings_persistence_self_test(MainWindow& first_window) {
@@ -2422,7 +2778,7 @@ bool run_settings_persistence_self_test(MainWindow& first_window) {
       stored.status() == QSettings::NoError && !login_value_persisted &&
       !stored.contains(QStringLiteral("payoutAddress"));
 
-  MainWindow restored_window(true);
+  MainWindow restored_window(true, false);
   auto* restored_backend = restored_window.findChild<QComboBox*>(QStringLiteral("backendInput"));
   auto* restored_mode = restored_window.findChild<QComboBox*>(QStringLiteral("modeInput"));
   auto* restored_run_mode = restored_window.findChild<QComboBox*>(QStringLiteral("runModeInput"));
@@ -2476,7 +2832,7 @@ bool run_settings_persistence_self_test(MainWindow& first_window) {
       stored.value(QStringLiteral("rememberPayoutAddress")).toBool() &&
       stored.value(QStringLiteral("payoutAddress")).toString() ==
           QStringLiteral("opt-in-public-address");
-  MainWindow opted_in_window(true);
+  MainWindow opted_in_window(true, false);
   auto* opted_in_payout = opted_in_window.findChild<QLineEdit*>(QStringLiteral("payoutAddressInput"));
   auto* opted_in_remember = opted_in_window.findChild<QCheckBox*>(QStringLiteral("rememberPayoutAddressInput"));
   const bool opt_in_restored = opted_in_payout && opted_in_remember &&
@@ -2566,6 +2922,7 @@ int main(int argc, char** argv) {
   const bool mock_self_test = app.arguments().contains(QStringLiteral("--self-test-mock"));
   const bool tray_self_test = app.arguments().contains(QStringLiteral("--self-test-tray"));
   const bool layout_self_test = arguments.contains(QStringLiteral("--self-test-layout"));
+  const bool telemetry_self_test = arguments.contains(QStringLiteral("--self-test-telemetry"));
   const auto cli_test_index = arguments.indexOf(QStringLiteral("--self-test-cli"));
   const bool cli_self_test = cli_test_index >= 0 && cli_test_index + 1 < arguments.size();
   const auto cli_exit_test_index = arguments.indexOf(QStringLiteral("--self-test-cli-exit"));
@@ -2585,10 +2942,10 @@ int main(int argc, char** argv) {
       arguments.indexOf(QStringLiteral("--self-test-cuda-cli-handshake"));
   const bool cuda_handshake_self_test = cuda_handshake_test_index >= 0 &&
                                         cuda_handshake_test_index + 4 < arguments.size();
-  MainWindow window(settings_self_test || (!mock_self_test && !tray_self_test && !layout_self_test && !cli_self_test &&
-                    !cli_exit_self_test && !cli_reconnect_self_test &&
-                    !cpu_cli_loopback_self_test &&
-                    !cuda_handshake_self_test));
+  const bool any_self_test = settings_self_test || mock_self_test || tray_self_test ||
+      layout_self_test || telemetry_self_test || cli_self_test || cli_exit_self_test ||
+      cli_reconnect_self_test || cpu_cli_loopback_self_test || cuda_handshake_self_test;
+  MainWindow window(settings_self_test || (!any_self_test), !any_self_test);
   if (settings_self_test) {
     const bool passed = run_settings_persistence_self_test(window);
     if (!passed) std::fprintf(stderr, "settings persistence self-test failed\n");
@@ -2613,6 +2970,11 @@ int main(int argc, char** argv) {
     const bool passed = window.run_layout_self_test(force_traditional_chinese);
     if (!passed) std::fprintf(stderr, "responsive layout self-test failed\n");
     window.close();
+    return passed ? 0 : 1;
+  }
+  if (telemetry_self_test) {
+    const bool passed = window.run_gpu_telemetry_self_test();
+    if (!passed) std::fprintf(stderr, "NVIDIA telemetry parser self-test failed\n");
     return passed ? 0 : 1;
   }
   if (cli_exit_self_test) {

@@ -26,6 +26,7 @@ QStringList safe_event_fields() {
       QStringLiteral("workers"), QStringLiteral("hashes"),
       QStringLiteral("total_hashes"), QStringLiteral("elapsed_ms"),
       QStringLiteral("local_hashrate"), QStringLiteral("average_local_hashrate"),
+      QStringLiteral("local_hashrate_hps"),
       QStringLiteral("difficulty_weighted_accepted_hashrate_hps"),
       QStringLiteral("accepted_wire_difficulty_sum"),
       QStringLiteral("accepted"), QStringLiteral("rejected"),
