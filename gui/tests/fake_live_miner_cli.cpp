@@ -99,8 +99,10 @@ int main(int argc, char** argv) {
   event("authorized");
   event("search_started", {{QStringLiteral("job_id"), QStringLiteral("fixture-job")}});
   event("search_metrics", {{QStringLiteral("local_hashrate"), 12.5},
+                            {QStringLiteral("average_local_hashrate"), 15.0},
                             {QStringLiteral("hashes"), 25}});
-  event("share_accepted", {{QStringLiteral("count"), 2}});
+  event("share_accepted", {{QStringLiteral("count"), 2},
+                             {QStringLiteral("wire_difficulty"), 20.0}});
   event("share_rejected");
   std::fputs("fixture diagnostic contains synthetic-public-address\n", stderr);
   std::fflush(stderr);
@@ -113,6 +115,9 @@ int main(int argc, char** argv) {
   }
   event("summary", {{QStringLiteral("accepted"), 2},
                      {QStringLiteral("rejected"), 1},
+                     {QStringLiteral("accepted_wire_difficulty_sum"), 40.0},
+                     {QStringLiteral("difficulty_weighted_accepted_hashrate_hps"), 4.0},
+                     {QStringLiteral("elapsed_seconds"), 10.0},
                      {QStringLiteral("stop_reason"), QStringLiteral("stop_file")} });
   return 130;
 }
