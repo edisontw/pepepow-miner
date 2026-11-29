@@ -501,6 +501,9 @@ bool set_nonblocking(Socket socket) {
 }
 
 struct Totals {
+  static constexpr std::size_t max_ambiguous_submissions = 64;
+  static constexpr std::size_t max_ambiguous_submission_bytes = 4u * 1024u * 1024u;
+
   std::uint64_t accepted = 0;
   std::uint64_t rejected = 0;
   std::uint64_t pool_errors = 0;
@@ -514,7 +517,12 @@ struct Totals {
   double accepted_wire_difficulty = 0;
   std::string terminal_stop_reason;
   Clock::duration search_elapsed{};
+  // The offline harness keeps its historical whole-run duplicate semantics.
   std::unordered_set<std::string> submitted;
+  // Live sessions retain only unresolved sends across reconnects. Once a pool
+  // response arrives, the key is no longer ambiguous and can be discarded.
+  std::unordered_set<std::string> ambiguous_submissions;
+  std::size_t ambiguous_submission_bytes = 0;
   std::uint64_t responses() const { return accepted + rejected + pool_errors; }
 };
 
@@ -813,7 +821,10 @@ int mine_session(Socket socket, OfflineStratumController& controller,
 
     // A failed/ambiguous write must never be replayed after reconnect.
     const auto key = job->id + ':' + hex(candidate->header);
-    if (!totals.submitted.insert(key).second) {
+    const bool duplicate = options.live_pool
+        ? totals.ambiguous_submissions.contains(key)
+        : !totals.submitted.insert(key).second;
+    if (duplicate) {
       if (!options.live_pool) attempted_job_generation = job->generation;
       event("duplicate_candidate");
       continue;
@@ -873,6 +884,23 @@ int mine_session(Socket socket, OfflineStratumController& controller,
       std::cerr << "Cannot register a submit for the current job\n";
       failed = true;
       break;
+    }
+    if (options.live_pool) {
+      if (totals.ambiguous_submissions.size() >= Totals::max_ambiguous_submissions ||
+          key.size() > Totals::max_ambiguous_submission_bytes -
+                           totals.ambiguous_submission_bytes) {
+        event("ambiguous_submission_limit",
+              "\"count_limit\":" + std::to_string(Totals::max_ambiguous_submissions) +
+              ",\"byte_limit\":" +
+                  std::to_string(Totals::max_ambiguous_submission_bytes));
+        totals.terminal_stop_reason = "ambiguous_submission_limit";
+        std::cerr << "Too many unresolved share submissions; stopping to prevent replay\n";
+        exit_code = 3;
+        failed = true;
+        break;
+      }
+      totals.ambiguous_submission_bytes += key.size();
+      totals.ambiguous_submissions.insert(key);
     }
     const auto submit_deadline = (std::min)(Clock::now() + request_budget, runtime_deadline);
     if (!send_before(socket, *submit, submit_deadline, stop_requested)) {
@@ -938,6 +966,13 @@ int mine_session(Socket socket, OfflineStratumController& controller,
       }
     }
     if (failed) break;
+    if (options.live_pool) {
+      const auto unresolved = totals.ambiguous_submissions.find(key);
+      if (unresolved != totals.ambiguous_submissions.end()) {
+        totals.ambiguous_submission_bytes -= unresolved->size();
+        totals.ambiguous_submissions.erase(unresolved);
+      }
+    }
     const auto counters = controller.session().share_counters();
     if (counters.accepted == counters_before.accepted &&
         counters.rejected == counters_before.rejected &&

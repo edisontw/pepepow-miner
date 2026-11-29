@@ -145,6 +145,86 @@ def run_handshake_failure(binary: str, failure_stage: str) -> None:
         raise AssertionError(f"{failure_stage} handshake failure leaked the login value")
 
 
+def serve_ambiguous_submission_reconnect(
+    listener: socket.socket, errors: list[BaseException], submissions: list[dict]
+) -> None:
+    try:
+        listener.settimeout(10)
+        for session in range(2):
+            peer, _ = listener.accept()
+            with peer:
+                peer.settimeout(10)
+                subscribe = read_line(peer)
+                assert subscribe["method"] == "mining.subscribe"
+                send_line(peer, {"id": subscribe["id"], "result": [[
+                    ["mining.set_difficulty", "mock"], ["mining.notify", "mock"]
+                ], "aabbccdd", 4], "error": None})
+                authorize = read_line(peer)
+                assert authorize["method"] == "mining.authorize"
+                send_line(peer, {"id": authorize["id"], "result": True, "error": None})
+                peer.sendall(
+                    b'{"id":null,"method":"mining.set_difficulty","params":[0.0000015]}\n'
+                    b'{"id":null,"method":"mining.notify","params":["ambiguous-job",'
+                    b'"0000000000000000000000000000000000000000000000000000000000000000",'
+                    b'"01000000","ffffffff",[],"20000000","1d00ffff","65a0bc00",true]}\n'
+                )
+                submit = read_line(peer)
+                assert submit["method"] == "mining.submit"
+                submissions.append(submit)
+                if session == 1:
+                    send_line(peer, {"id": submit["id"], "result": True, "error": None})
+    except BaseException as exc:  # Preserve server-thread assertions for the caller.
+        errors.append(exc)
+    finally:
+        listener.close()
+
+
+def run_ambiguous_submission_replay_guard(binary: str) -> None:
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(2)
+    port = listener.getsockname()[1]
+    submissions: list[dict] = []
+    errors: list[BaseException] = []
+    server = threading.Thread(
+        target=serve_ambiguous_submission_reconnect,
+        args=(listener, errors, submissions), daemon=True,
+    )
+    server.start()
+    command = [
+        binary, "--mine", "--endpoint", f"stratum+tcp://127.0.0.1:{port}",
+        "--login", "mock-wallet.worker", "--extranonce2", "00000000",
+        "--mode", "POOL", "--threads", "1", "--responses", "1",
+        "--max-runtime-seconds", "10", "--batch-size", "10001",
+        "--submit-interval-ms", "100", "--retries", "1",
+    ]
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=15)
+    finally:
+        server.join(timeout=2)
+    if server.is_alive():
+        raise AssertionError("ambiguous-submit reconnect server did not stop")
+    if errors:
+        raise errors[0]
+    if result.returncode != 0:
+        raise AssertionError(
+            f"ambiguous-submit reconnect did not recover: stdout={result.stdout}; stderr={result.stderr}"
+        )
+    events = [json.loads(line) for line in result.stdout.splitlines()
+              if line.startswith("{")]
+    nonces = [item["params"][4] for item in submissions]
+    if nonces != ["00000000", "00000001"]:
+        raise AssertionError(
+            f"an unresolved share must not be replayed after reconnect: {submissions}"
+        )
+    if sum(item.get("event") == "duplicate_candidate" for item in events) != 1:
+        raise AssertionError(f"the reconnect did not suppress exactly one ambiguous replay: {events}")
+    summary = next((item for item in events if item.get("event") == "summary"), None)
+    if summary is None or summary.get("accepted") != 1:
+        raise AssertionError(f"reconnect acceptance was not accounted once: {summary}")
+
+
 def serve_cuda_error(listener: socket.socket, errors: list[BaseException]) -> None:
     try:
         listener.settimeout(10)
@@ -1017,6 +1097,7 @@ def main() -> int:
             raise AssertionError("the CPU-only executable must not accept CUDA mode")
         run_stop_file(binary)
         run_connect_failure(binary)
+    run_ambiguous_submission_replay_guard(binary)
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     listener.bind(("127.0.0.1", 0))

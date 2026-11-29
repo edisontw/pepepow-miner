@@ -225,6 +225,7 @@ class DesktopTranslator final : public QTranslator {
         {QStringLiteral("Mining stopped because the nonce cursor failed."), QStringLiteral("Nonce 游標錯誤，挖礦已停止。")},
         {QStringLiteral("Mining stopped because the CUDA search engine failed."), QStringLiteral("CUDA 搜尋引擎錯誤，挖礦已停止。")},
         {QStringLiteral("Mining stopped because the pool job was invalid."), QStringLiteral("礦池工作資料無效，挖礦已停止。")},
+        {QStringLiteral("Mining stopped to prevent replay after too many unresolved submissions."), QStringLiteral("未確認的提交數過多，為避免重複提交，挖礦已安全停止。")},
         {QStringLiteral("Miner process exited without a stop reason (exit %1)."), QStringLiteral("礦工程序未提供停止原因即結束（代碼 %1）。")},
         {QStringLiteral("Mining stopped: %1."), QStringLiteral("挖礦停止原因：%1。")},
         {QStringLiteral("Starting"), QStringLiteral("啟動中")},
@@ -2002,6 +2003,8 @@ class MainWindow final : public QMainWindow {
           cli_terminal_status_ = tr("Mining stopped because the CUDA search engine failed.");
         } else if (stop_reason == QStringLiteral("invalid_work")) {
           cli_terminal_status_ = tr("Mining stopped because the pool job was invalid.");
+        } else if (stop_reason == QStringLiteral("ambiguous_submission_limit")) {
+          cli_terminal_status_ = tr("Mining stopped to prevent replay after too many unresolved submissions.");
         } else if (stop_reason == QStringLiteral("connect_failed") ||
                    stop_reason == QStringLiteral("transport_or_protocol")) {
           connection_status_->setText(tr("Connection failed"));
