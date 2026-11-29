@@ -128,6 +128,8 @@ class DesktopTranslator final : public QTranslator {
         {QStringLiteral("Stratum handshake failed at %1%2"), QStringLiteral("Stratum 交握於 %1 階段失敗%2")},
         {QStringLiteral("Could not connect to the configured Stratum endpoint; check the endpoint and network.%1"), QStringLiteral("無法連線至設定的 Stratum 端點；請檢查端點及網路。%1")},
         {QStringLiteral("Connection failed (%1: %2)%3"), QStringLiteral("連線失敗（%1：%2）%3")},
+        {QStringLiteral("Reconnecting in %1 ms (retry %2)%3"), QStringLiteral("將於 %1 毫秒後重試連線（第 %2 次）%3")},
+        {QStringLiteral("Connection retry limit reached. %1"), QStringLiteral("已達連線重試上限。%1")},
         {QStringLiteral("Searching job %1%2"), QStringLiteral("正在搜尋工作 %1%2")},
         {QStringLiteral("New job received%1"), QStringLiteral("已收到新工作%1")},
         {QStringLiteral("%1 H/s%2"), QStringLiteral("%1 H/s%2")},
@@ -436,6 +438,64 @@ class MainWindow final : public QMainWindow {
                    hashrate ? hashrate->text().toUtf8().constData() : "missing",
                    status ? status->text().toUtf8().constData() : "missing",
                    events.toUtf8().constData());
+    return passed;
+  }
+
+  bool run_cli_reconnect_self_test(const QString& fake_executable,
+                                   bool expect_traditional_chinese = false) {
+    auto* start = findChild<QPushButton*>(QStringLiteral("startButton"));
+    auto* stop = findChild<QPushButton*>(QStringLiteral("stopButton"));
+    auto* log = findChild<QPlainTextEdit*>(QStringLiteral("eventLog"));
+    auto* payout = findChild<QLineEdit*>(QStringLiteral("payoutAddressInput"));
+    auto* status = findChild<QLabel*>(QStringLiteral("statusValue"));
+    if (!start || !stop || !log || !payout || !status ||
+        !QFileInfo(fake_executable).isFile()) {
+      std::fprintf(stderr, "CLI reconnect self-test: required UI object or fixture missing\n");
+      return false;
+    }
+    backend_selector_->setCurrentIndex(backend_selector_->findData(QStringLiteral("cli")));
+    endpoint_->setText(QStringLiteral("stratum+tcp://127.0.0.1:39334"));
+    payout->setText(QStringLiteral("synthetic-public-address"));
+    extranonce2_->setText(QStringLiteral("a1b2c3d4"));
+    cpu_executable_->setText(fake_executable);
+    device_->setCurrentIndex(device_->findData(QStringLiteral("cpu")));
+    threads_->setValue(2);
+
+    QEventLoop loop;
+    QTimer poll;
+    bool saw_retry_status = false;
+    poll.setInterval(5);
+    QObject::connect(&poll, &QTimer::timeout, &loop, [&] {
+      const auto retry_status = expect_traditional_chinese
+          ? QStringLiteral("將於 100 毫秒後重試連線")
+          : QStringLiteral("Reconnecting in 100 ms (retry 1)");
+      saw_retry_status = saw_retry_status || status->text().contains(retry_status);
+      if (start->isEnabled() && log->toPlainText().contains(
+              QStringLiteral("\"stop_reason\":\"transport_or_protocol\"")))
+        loop.quit();
+    });
+    QTimer::singleShot(0, start, &QPushButton::click);
+    QTimer::singleShot(5000, &loop, &QEventLoop::quit);
+    poll.start();
+    loop.exec();
+    poll.stop();
+
+    const auto events = log->toPlainText();
+    const auto expected_status = expect_traditional_chinese
+        ? QStringLiteral("已達連線重試上限。")
+        : QStringLiteral("Connection retry limit reached.");
+    const bool passed = start->isEnabled() && !stop->isEnabled() &&
+        events.contains(QStringLiteral("\"event\":\"connected\"")) &&
+        events.contains(QStringLiteral("\"event\":\"authorized\"")) &&
+        events.contains(QStringLiteral("\"event\":\"connect_failed\"")) &&
+        events.contains(QStringLiteral("\"event\":\"retry_wait\"")) &&
+        events.contains(QStringLiteral("\"stop_reason\":\"transport_or_protocol\"")) &&
+        saw_retry_status && status->text().contains(expected_status) &&
+        status->text().contains(QStringLiteral("refused")) &&
+        !events.contains(QStringLiteral("synthetic-public-address"));
+    if (!passed)
+      std::fprintf(stderr, "CLI reconnect self-test status: %s\nCLI reconnect events: %s\n",
+                   status->text().toUtf8().constData(), events.toUtf8().constData());
     return passed;
   }
 
@@ -899,6 +959,9 @@ class MainWindow final : public QMainWindow {
       return;
     }
 
+    cli_terminal_status_.clear();
+    last_cli_failure_status_.clear();
+    cli_retry_count_ = 0;
     LiveCliSettings settings;
     settings.endpoint = endpoint_->text().trimmed();
     settings.login = payout_->text().trimmed();
@@ -929,6 +992,9 @@ class MainWindow final : public QMainWindow {
     if (name == QStringLiteral("run_started")) {
       status_->setText(tr("Starting") + suffix);
     } else if (name == QStringLiteral("connected")) {
+      cli_terminal_status_.clear();
+      last_cli_failure_status_.clear();
+      cli_retry_count_ = 0;
       status_->setText(tr("Connected") + suffix);
     } else if (name == QStringLiteral("authorized")) {
       status_->setText(tr("Authorized") + suffix);
@@ -937,6 +1003,7 @@ class MainWindow final : public QMainWindow {
       status_->setText(stage.isEmpty()
           ? tr("Stratum subscribe/authorize handshake failed%1").arg(suffix)
           : tr("Stratum handshake failed at %1%2").arg(stage, suffix));
+      last_cli_failure_status_ = status_->text();
     } else if (name == QStringLiteral("connect_failed")) {
       const auto stage = event.value(QStringLiteral("stage")).toString();
       const auto reason = event.value(QStringLiteral("reason")).toString();
@@ -944,6 +1011,12 @@ class MainWindow final : public QMainWindow {
           ? tr("Could not connect to the configured Stratum endpoint; check the endpoint and network.%1")
                 .arg(suffix)
           : tr("Connection failed (%1: %2)%3").arg(stage, reason, suffix));
+      last_cli_failure_status_ = status_->text();
+    } else if (name == QStringLiteral("retry_wait")) {
+      ++cli_retry_count_;
+      status_->setText(tr("Reconnecting in %1 ms (retry %2)%3")
+          .arg(event.value(QStringLiteral("backoff_ms")).toInt())
+          .arg(cli_retry_count_).arg(suffix));
     } else if (name == QStringLiteral("search_started")) {
       status_->setText(tr("Searching job %1%2")
                            .arg(event.value(QStringLiteral("job_id")).toString(), suffix));
@@ -959,7 +1032,14 @@ class MainWindow final : public QMainWindow {
       rejected_->setText(QString::number(
           rejected_->text().toInt() + event.value(QStringLiteral("count")).toInt(1)));
     } else if (name == QStringLiteral("summary")) {
-      if (!active_cli_session_) {
+      if (active_cli_session_) {
+        const auto stop_reason = event.value(QStringLiteral("stop_reason")).toString();
+        if (stop_reason == QStringLiteral("connect_failed") ||
+            stop_reason == QStringLiteral("transport_or_protocol")) {
+          cli_terminal_status_ = tr("Connection retry limit reached. %1")
+              .arg(last_cli_failure_status_);
+        }
+      } else {
         status_->setText(tr("Stopped (mock simulation)"));
         set_session_active(false);
       }
@@ -982,10 +1062,16 @@ class MainWindow final : public QMainWindow {
   void on_cli_finished(int exit_code, QProcess::ExitStatus exit_status) {
     active_cli_session_ = false;
     set_session_active(false);
-    status_->setText(exit_status == QProcess::NormalExit
-                         ? tr("Stopped (exit %1)").arg(exit_code)
-                         : tr("Miner process stopped after an error (exit %1)")
-                               .arg(exit_code));
+    if (!cli_terminal_status_.isEmpty()) {
+      status_->setText(cli_terminal_status_);
+    } else {
+      status_->setText(exit_status == QProcess::NormalExit
+                           ? tr("Stopped (exit %1)").arg(exit_code)
+                           : tr("Miner process stopped after an error (exit %1)")
+                                 .arg(exit_code));
+    }
+    cli_terminal_status_.clear();
+    last_cli_failure_status_.clear();
     if (close_after_cli_) {
       close_after_cli_ = false;
       QTimer::singleShot(0, this, &QWidget::close);
@@ -1096,6 +1182,9 @@ class MainWindow final : public QMainWindow {
   LiveCliBackend cli_backend_;
   bool active_cli_session_ = false;
   bool close_after_cli_ = false;
+  QString last_cli_failure_status_;
+  QString cli_terminal_status_;
+  int cli_retry_count_ = 0;
 };
 
 bool run_settings_persistence_self_test(MainWindow& first_window) {
@@ -1264,6 +1353,10 @@ int main(int argc, char** argv) {
   const auto cli_exit_test_index = arguments.indexOf(QStringLiteral("--self-test-cli-exit"));
   const bool cli_exit_self_test = cli_exit_test_index >= 0 &&
                                   cli_exit_test_index + 1 < arguments.size();
+  const auto cli_reconnect_test_index =
+      arguments.indexOf(QStringLiteral("--self-test-cli-reconnect"));
+  const bool cli_reconnect_self_test = cli_reconnect_test_index >= 0 &&
+                                       cli_reconnect_test_index + 1 < arguments.size();
   const auto handshake_test_index = arguments.indexOf(QStringLiteral("--self-test-cli-handshake"));
   const bool handshake_self_test = handshake_test_index >= 0 &&
                                    handshake_test_index + 2 < arguments.size();
@@ -1272,7 +1365,7 @@ int main(int argc, char** argv) {
   const bool cuda_handshake_self_test = cuda_handshake_test_index >= 0 &&
                                         cuda_handshake_test_index + 4 < arguments.size();
   MainWindow window(settings_self_test || (!mock_self_test && !tray_self_test && !cli_self_test &&
-                    !cli_exit_self_test && !handshake_self_test &&
+                    !cli_exit_self_test && !cli_reconnect_self_test && !handshake_self_test &&
                     !cuda_handshake_self_test));
   if (settings_self_test) {
     const bool passed = run_settings_persistence_self_test(window);
@@ -1297,6 +1390,13 @@ int main(int argc, char** argv) {
     window.show();
     const bool passed = window.run_cli_exit_self_test(arguments.at(cli_exit_test_index + 1));
     if (!passed) std::fprintf(stderr, "CLI exit self-test failed\n");
+    return passed ? 0 : 1;
+  }
+  if (cli_reconnect_self_test) {
+    window.show();
+    const bool passed = window.run_cli_reconnect_self_test(
+        arguments.at(cli_reconnect_test_index + 1), force_traditional_chinese);
+    if (!passed) std::fprintf(stderr, "CLI reconnect self-test failed\n");
     return passed ? 0 : 1;
   }
   if (cli_self_test) {
