@@ -184,7 +184,8 @@ job and connection generation, and completion reason. A reported accepted/reject
 local mock server's reply and is not pool interoperability evidence. Exit 0
 means the requested number of mock share replies arrived; 1 is transport,
 protocol, or exhausted-work failure; 2 is invalid input or work; 4 is the
-search deadline; 5 is local socket initialization failure; and 130 is signal-driven shutdown.
+search deadline; 5 is local socket or stop-control initialization failure; and
+130 is a requested shutdown by signal or, in live mode, stop file.
 
 ## Explicitly opt-in live Stratum CPU miner
 
@@ -240,6 +241,11 @@ request may remain outstanding at a time.
 Use `--fallback-endpoint` only for a second endpoint of the same explicitly
 selected mode, and pair it with `--retries`.
 
+Endpoint connection failures report whether DNS resolution, socket creation, or
+TCP connection failed. The `connect_failed` JSONL event includes a stable reason
+and, when available, a numeric error code from the resolver or socket API. The
+diagnostic does not include the login value.
+
 `--threads` is required and accepts 1–256. `--responses` is required and counts
 answered submit requests, including pool errors or rejections; it is not an
 accepted-share goal. `--max-runtime-seconds` is required and capped at 1,800.
@@ -247,10 +253,19 @@ Search checks bounded batches, advances through the complete 32-bit nonce
 space, then increments the supplied extranonce2 value without wrapping it.
 `--batch-size` accepts 1–10,000,000 (default 10,000). `--submit-interval-ms`
 limits submit frequency (default 250 ms; minimum 100 ms). Ctrl+C, SIGTERM, the
-response goal, and the overall runtime limit stop the session. The CPU hash
+response goal, the overall runtime limit, and optional `--stop-file PATH` stop
+the session. The miner polls the stop-file path every 25 ms and requests a
+cooperative shutdown when it appears. Completion waits for the current bounded
+connection or search operation. The miner never deletes the file; leave it in
+place until the process exits and remove it before the next run. If the path
+cannot be inspected, the miner stops and exits with code 5. The CPU hash
 path remains the pinned Core reference; every candidate is computed from the
 complete active 80-byte header. Candidate details and session totals are
 reported as JSONL, but the login/address is not emitted.
+
+Subscribe and authorization failures report the failed handshake stage in the
+JSONL `handshake_failed` event and stderr. The diagnostic omits the login and
+the raw pool response.
 
 This is an experimental single-session feature, not a G1 pass or released
 miner. It does not support TLS, GUI configuration, or unattended operation.
