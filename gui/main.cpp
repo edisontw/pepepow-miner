@@ -128,14 +128,35 @@ class MainWindow final : public QMainWindow {
 
     payout->setText(QStringLiteral("synthetic-public-address"));
     QEventLoop loop;
+    bool second_start_scheduled = false;
+    bool user_stop_scheduled = false;
+    QTimer poll;
+    poll.setInterval(5);
+    QObject::connect(&poll, &QTimer::timeout, &loop, [&] {
+      const auto current_events = log->toPlainText();
+      const auto summaries = current_events.count(QStringLiteral("\"event\":\"summary\""));
+      if (summaries >= 2) {
+        loop.quit();
+        return;
+      }
+      if (summaries == 1 && !second_start_scheduled) {
+        second_start_scheduled = true;
+        QTimer::singleShot(0, start, &QPushButton::click);
+      }
+      if (current_events.count(QStringLiteral("\"event\":\"run_started\"")) >= 2 &&
+          !user_stop_scheduled) {
+        user_stop_scheduled = true;
+        QTimer::singleShot(50, stop, &QPushButton::click);
+      }
+    });
     QTimer::singleShot(0, start, &QPushButton::click);
-    QTimer::singleShot(600, start, &QPushButton::click);
-    QTimer::singleShot(700, stop, &QPushButton::click);
-    QTimer::singleShot(900, &loop, &QEventLoop::quit);
+    QTimer::singleShot(4000, &loop, &QEventLoop::quit);
+    poll.start();
     loop.exec();
+    poll.stop();
 
     const QString events = log->toPlainText();
-    const bool passed = events.contains(QStringLiteral("\"event\":\"run_started\"")) &&
+    const bool passed = events.count(QStringLiteral("\"event\":\"run_started\"")) == 2 &&
            events.contains(QStringLiteral("\"event\":\"connected\"")) &&
            events.contains(QStringLiteral("\"event\":\"authorized\"")) &&
            events.contains(QStringLiteral("\"event\":\"search_started\"")) &&
