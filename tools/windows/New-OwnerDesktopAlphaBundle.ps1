@@ -337,7 +337,7 @@ Source commit at packaging: $sourceSha
 "@
 Set-Content -LiteralPath (Join-Path $outputPath "OWNER-TESTING.txt") -Value $bundleGuide -Encoding UTF8
 $bundleReadme = @"
-PEPEPOW Miner Desktop Alpha v$BundleVersion — private Owner testing package
+PEPEPOW Miner Desktop Alpha v$BundleVersion - private Owner testing package
 
 This is a local acceptance package, not an official release. Do not publish or
 redistribute it. Distribution License Compliance remains a separate gate.
