@@ -264,15 +264,21 @@ foreach ($record in $dllRecords | Sort-Object Path) {
 }
 $inventoryLines.Add("")
 $inventoryLines.Add("CUDA engine was built with the CUDA Toolkit recorded in the CMake cache.")
-$inventoryLines.Add("  CUDA Toolkit source: local NVIDIA CUDA Toolkit installation; no Toolkit DLL is bundled, and public package redistribution review remains pending.")
-$inventoryLines.Add("  Windows Universal C Runtime is supplied by Windows 10/11 and is not bundled separately.")
 $cachePath = Join-Path $cudaBuildDirectoryPath "CMakeCache.txt"
+$toolkitVersionFile = Join-Path $CudaToolkitRoot "version.json"
+if (-not (Test-Path -LiteralPath $toolkitVersionFile -PathType Leaf)) {
+  throw "CUDA Toolkit version.json is missing from the selected toolkit source."
+}
+$toolkitRelease = (Get-Content -LiteralPath $toolkitVersionFile -Raw | ConvertFrom-Json).cuda.version
+$nvccVersion = "not recorded"
 if (Test-Path -LiteralPath $cachePath) {
   $cache = Get-Content -LiteralPath $cachePath -Raw
-  $toolkitVersion = if ($cache -match 'FIND_PACKAGE_MESSAGE_DETAILS_CUDAToolkit:INTERNAL=.*?v([^\]]+)') { $Matches[1] } else { "not recorded" }
-  $inventoryLines.Add("  CUDA Toolkit version from CMake cache: $toolkitVersion")
-  $inventoryLines.Add("  Build source: NVIDIA CUDA Toolkit installed under $CudaToolkitRoot")
+  if ($cache -match 'FIND_PACKAGE_MESSAGE_DETAILS_CUDAToolkit:INTERNAL=.*\[(v[0-9.]+\([^)]+\))\]\s*(?:\r?\n|$)') {
+    $nvccVersion = $Matches[1]
+  }
 }
+$inventoryLines.Add("  Source: local NVIDIA CUDA Toolkit $toolkitRelease ($nvccVersion); no Toolkit DLL is bundled, and public package redistribution review remains pending.")
+$inventoryLines.Add("  Windows Universal C Runtime is supplied by Windows 10/11 and is not bundled separately.")
 $cudaImports = & $objdump -p $cudaEngineSource
 $cudaRuntimeImports = @($cudaImports | Where-Object { $_ -match 'DLL Name:\s*cudart64_' })
 if ($cudaRuntimeImports.Count -eq 0) {
