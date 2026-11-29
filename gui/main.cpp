@@ -1,4 +1,5 @@
 #include <QApplication>
+#include <QAction>
 #include <QComboBox>
 #include <QCloseEvent>
 #include <QEventLoop>
@@ -7,17 +8,22 @@
 #include <QFileInfo>
 #include <QHash>
 #include <QGroupBox>
+#include <QHideEvent>
 #include <QHBoxLayout>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QMainWindow>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSettings>
 #include <QSpinBox>
+#include <QShowEvent>
+#include <QStyle>
+#include <QSystemTrayIcon>
 #include <QTimer>
 #include <QTranslator>
 #include <QVBoxLayout>
@@ -57,6 +63,13 @@ class DesktopTranslator final : public QTranslator {
         {QStringLiteral("Mode"), QStringLiteral("模式")},
         {QStringLiteral("Endpoint"), QStringLiteral("礦池端點")},
         {QStringLiteral("Payout address"), QStringLiteral("收款地址")},
+        {QStringLiteral("Show window"), QStringLiteral("顯示視窗")},
+        {QStringLiteral("Hide window"), QStringLiteral("隱藏視窗")},
+        {QStringLiteral("Stop mining"), QStringLiteral("停止挖礦")},
+        {QStringLiteral("Exit"), QStringLiteral("結束")},
+        {QStringLiteral("PEPEPOW Miner Desktop Alpha"), QStringLiteral("PEPEPOW Miner 桌面 Alpha")},
+        {QStringLiteral("Mining remains active while hidden. Use Stop mining to end it."), QStringLiteral("隱藏視窗時挖礦仍會繼續；請使用「停止挖礦」結束。")},
+        {QStringLiteral("Mock simulation continues while hidden."), QStringLiteral("隱藏視窗時模擬仍會繼續。")},
         {QStringLiteral("Initial extranonce2 (hex)"), QStringLiteral("初始 extranonce2（十六進位）")},
         {QStringLiteral("Must match the byte width advertised by the pool."), QStringLiteral("長度須符合礦池公布的位元組數。")},
         {QStringLiteral("Public payout address"), QStringLiteral("公開收款地址")},
@@ -239,6 +252,7 @@ class MainWindow final : public QMainWindow {
     setWindowTitle(tr("PEPEPOW Miner - Desktop Alpha"));
     resize(820, 720);
     build_ui();
+    build_tray();
     if (persist_settings_) restore_settings();
   }
 
@@ -303,13 +317,41 @@ class MainWindow final : public QMainWindow {
     return passed;
   }
 
+  bool run_tray_self_test(bool expect_traditional_chinese = false) {
+    auto* show_action = findChild<QAction*>(QStringLiteral("trayShowAction"));
+    auto* hide_action = findChild<QAction*>(QStringLiteral("trayHideAction"));
+    auto* stop_action = findChild<QAction*>(QStringLiteral("trayStopAction"));
+    auto* exit_action = findChild<QAction*>(QStringLiteral("trayExitAction"));
+    if (!tray_icon_ || !show_action || !hide_action || !stop_action || !exit_action ||
+        tray_icon_->contextMenu() == nullptr || stop_action->isEnabled())
+      return false;
+    if (expect_traditional_chinese &&
+        (show_action->text() != QStringLiteral("顯示視窗") ||
+         hide_action->text() != QStringLiteral("隱藏視窗") ||
+         stop_action->text() != QStringLiteral("停止挖礦") ||
+         exit_action->text() != QStringLiteral("結束")))
+      return false;
+
+    hide_action->trigger();
+    const bool hidden = isHidden() && show_action->isEnabled() && !hide_action->isEnabled();
+    show_action->trigger();
+    const bool shown = isVisible() && !show_action->isEnabled() && hide_action->isEnabled();
+    const bool tray_host_available = QSystemTrayIcon::isSystemTrayAvailable();
+    const bool tray_registered = tray_icon_->isVisible();
+    std::fprintf(stderr, "tray actions passed; native host available=%d icon registered=%d\n",
+                 tray_host_available, tray_registered);
+    return hidden && shown && !stop_action->isEnabled() && exit_action->isEnabled() &&
+           tray_host_available == tray_registered;
+  }
+
   bool run_cli_self_test(const QString& fake_executable) {
     auto* start = findChild<QPushButton*>(QStringLiteral("startButton"));
     auto* stop = findChild<QPushButton*>(QStringLiteral("stopButton"));
     auto* log = findChild<QPlainTextEdit*>(QStringLiteral("eventLog"));
     auto* payout = findChild<QLineEdit*>(QStringLiteral("payoutAddressInput"));
     auto* extranonce2 = findChild<QLineEdit*>(QStringLiteral("extranonce2Input"));
-    if (!start || !stop || !log || !payout || !extranonce2 ||
+    auto* tray_stop = findChild<QAction*>(QStringLiteral("trayStopAction"));
+    if (!start || !stop || !log || !payout || !extranonce2 || !tray_stop ||
         !QFileInfo(fake_executable).isFile()) {
       std::fprintf(stderr, "CLI self-test: required UI object or fixture missing\n");
       return false;
@@ -346,7 +388,7 @@ class MainWindow final : public QMainWindow {
         backend_selector_->setCurrentIndex(
             backend_selector_->findData(QStringLiteral("mock")));
         stop_scheduled = true;
-        QTimer::singleShot(0, stop, &QPushButton::click);
+        QTimer::singleShot(0, tray_stop, &QAction::trigger);
       }
       if (events.contains(QStringLiteral("\"stop_reason\":\"stop_file\"")) &&
           start->isEnabled())
@@ -520,6 +562,16 @@ class MainWindow final : public QMainWindow {
     QMainWindow::closeEvent(event);
   }
 
+  void showEvent(QShowEvent* event) override {
+    QMainWindow::showEvent(event);
+    update_tray_visibility_actions();
+  }
+
+  void hideEvent(QHideEvent* event) override {
+    QMainWindow::hideEvent(event);
+    update_tray_visibility_actions();
+  }
+
  private:
   void build_ui() {
     auto* root = new QWidget(this);
@@ -664,17 +716,77 @@ class MainWindow final : public QMainWindow {
 
     setCentralWidget(root);
     connect(start_, &QPushButton::clicked, this, [this] { start_session(); });
-    connect(stop_, &QPushButton::clicked, this, [this] {
-      if (cli_backend_.is_running())
-        cli_backend_.request_stop();
-      else
-        backend_.stop(QStringLiteral("user_stop"));
-    });
+    connect(stop_, &QPushButton::clicked, this, [this] { request_active_stop(); });
     connect(backend_selector_, &QComboBox::currentIndexChanged, this,
             [this](int) { update_backend_ui(); });
     connect(language_selector_, &QComboBox::currentIndexChanged, this,
             [this](int) { save_language_preference(); });
     update_backend_ui();
+  }
+
+  void build_tray() {
+    tray_icon_ = new QSystemTrayIcon(style()->standardIcon(QStyle::SP_ComputerIcon), this);
+    tray_icon_->setToolTip(tr("PEPEPOW Miner Desktop Alpha"));
+    auto* menu = new QMenu(this);
+    tray_show_action_ = menu->addAction(tr("Show window"));
+    tray_show_action_->setObjectName(QStringLiteral("trayShowAction"));
+    tray_hide_action_ = menu->addAction(tr("Hide window"));
+    tray_hide_action_->setObjectName(QStringLiteral("trayHideAction"));
+    menu->addSeparator();
+    tray_stop_action_ = menu->addAction(tr("Stop mining"));
+    tray_stop_action_->setObjectName(QStringLiteral("trayStopAction"));
+    tray_stop_action_->setEnabled(false);
+    menu->addSeparator();
+    tray_exit_action_ = menu->addAction(tr("Exit"));
+    tray_exit_action_->setObjectName(QStringLiteral("trayExitAction"));
+    tray_icon_->setContextMenu(menu);
+
+    connect(tray_show_action_, &QAction::triggered, this, [this] { show_from_tray(); });
+    connect(tray_hide_action_, &QAction::triggered, this, [this] { hide(); });
+    connect(tray_stop_action_, &QAction::triggered, this,
+            [this] { request_active_stop(); });
+    connect(tray_exit_action_, &QAction::triggered, this, [this] { close(); });
+    connect(tray_icon_, &QSystemTrayIcon::activated, this,
+            [this](QSystemTrayIcon::ActivationReason reason) {
+      if (reason == QSystemTrayIcon::Trigger ||
+          reason == QSystemTrayIcon::DoubleClick) {
+        if (isVisible()) hide();
+        else show_from_tray();
+      }
+    });
+    update_tray_visibility_actions();
+    if (QSystemTrayIcon::isSystemTrayAvailable()) tray_icon_->show();
+  }
+
+  void show_from_tray() {
+    showNormal();
+    raise();
+    activateWindow();
+  }
+
+  void update_tray_visibility_actions() {
+    if (!tray_show_action_ || !tray_hide_action_) return;
+    tray_show_action_->setEnabled(!isVisible());
+    tray_hide_action_->setEnabled(isVisible());
+  }
+
+  void set_session_active(bool active) {
+    start_->setEnabled(!active);
+    stop_->setEnabled(active);
+    backend_selector_->setEnabled(!active);
+    if (tray_stop_action_) tray_stop_action_->setEnabled(active);
+    if (tray_icon_)
+      tray_icon_->setToolTip(!active ? tr("PEPEPOW Miner Desktop Alpha")
+          : backend_selector_->currentData().toString() == QStringLiteral("mock")
+              ? tr("Mock simulation continues while hidden.")
+              : tr("Mining remains active while hidden. Use Stop mining to end it."));
+  }
+
+  void request_active_stop() {
+    if (active_cli_session_ || cli_backend_.is_running())
+      cli_backend_.request_stop();
+    else
+      backend_.stop(QStringLiteral("user_stop"));
   }
 
   QWidget* make_path_row(QLineEdit*& field, const QString& object_name,
@@ -720,9 +832,7 @@ class MainWindow final : public QMainWindow {
         status_->setText(tr("Enter a mock endpoint."));
         return;
       }
-      start_->setEnabled(false);
-      stop_->setEnabled(true);
-      backend_selector_->setEnabled(false);
+      set_session_active(true);
       backend_.start(mode_->currentData().toString(), device_->currentData().toString(),
                      threads_->value(), submit_interval_->value());
       return;
@@ -744,9 +854,8 @@ class MainWindow final : public QMainWindow {
     settings.submit_interval_ms = submit_interval_->value();
     settings.cuda_batch_size = cuda_batch_size_->value();
     if (!cli_backend_.start(settings)) return;
-    start_->setEnabled(false);
-    stop_->setEnabled(true);
-    backend_selector_->setEnabled(false);
+    active_cli_session_ = true;
+    set_session_active(true);
     status_->setText(tr("Starting configured miner process…"));
   }
 
@@ -789,11 +898,9 @@ class MainWindow final : public QMainWindow {
       rejected_->setText(QString::number(
           rejected_->text().toInt() + event.value(QStringLiteral("count")).toInt(1)));
     } else if (name == QStringLiteral("summary")) {
-      if (!cli_backend_.is_running()) {
+      if (!active_cli_session_) {
         status_->setText(tr("Stopped (mock simulation)"));
-        start_->setEnabled(true);
-        stop_->setEnabled(false);
-        backend_selector_->setEnabled(true);
+        set_session_active(false);
       }
     }
   }
@@ -812,9 +919,8 @@ class MainWindow final : public QMainWindow {
   }
 
   void on_cli_finished(int exit_code, QProcess::ExitStatus exit_status) {
-    start_->setEnabled(true);
-    stop_->setEnabled(false);
-    backend_selector_->setEnabled(true);
+    active_cli_session_ = false;
+    set_session_active(false);
     status_->setText(exit_status == QProcess::NormalExit
                          ? tr("Stopped (exit %1)").arg(exit_code)
                          : tr("Miner process stopped after an error (exit %1)")
@@ -903,6 +1009,11 @@ class MainWindow final : public QMainWindow {
   QLineEdit* cuda_executable_ = nullptr;
   QLineEdit* cuda_engine_ = nullptr;
   QLineEdit* cpu_oracle_ = nullptr;
+  QSystemTrayIcon* tray_icon_ = nullptr;
+  QAction* tray_show_action_ = nullptr;
+  QAction* tray_hide_action_ = nullptr;
+  QAction* tray_stop_action_ = nullptr;
+  QAction* tray_exit_action_ = nullptr;
   QGroupBox* cli_paths_box_ = nullptr;
   QGroupBox* status_box_ = nullptr;
   QPushButton* start_ = nullptr;
@@ -915,6 +1026,7 @@ class MainWindow final : public QMainWindow {
   bool persist_settings_ = true;
   MockMinerBackend backend_;
   LiveCliBackend cli_backend_;
+  bool active_cli_session_ = false;
   bool close_after_cli_ = false;
 };
 }  // namespace
@@ -935,6 +1047,7 @@ int main(int argc, char** argv) {
   const InstalledTranslatorGuard translator_guard(app, translator);
 
   const bool mock_self_test = app.arguments().contains(QStringLiteral("--self-test-mock"));
+  const bool tray_self_test = app.arguments().contains(QStringLiteral("--self-test-tray"));
   const auto cli_test_index = arguments.indexOf(QStringLiteral("--self-test-cli"));
   const bool cli_self_test = cli_test_index >= 0 && cli_test_index + 1 < arguments.size();
   const auto handshake_test_index = arguments.indexOf(QStringLiteral("--self-test-cli-handshake"));
@@ -944,13 +1057,20 @@ int main(int argc, char** argv) {
       arguments.indexOf(QStringLiteral("--self-test-cuda-cli-handshake"));
   const bool cuda_handshake_self_test = cuda_handshake_test_index >= 0 &&
                                         cuda_handshake_test_index + 4 < arguments.size();
-  MainWindow window(!mock_self_test && !cli_self_test && !handshake_self_test &&
+  MainWindow window(!mock_self_test && !tray_self_test && !cli_self_test && !handshake_self_test &&
                     !cuda_handshake_self_test);
   if (mock_self_test) {
     window.set_mock_tick_interval_for_test(80);
     window.show();
     const bool passed = window.run_mock_self_test(force_traditional_chinese);
     window.close();
+    return passed ? 0 : 1;
+  }
+  if (tray_self_test) {
+    window.show();
+    const bool passed = window.run_tray_self_test(force_traditional_chinese);
+    window.close();
+    if (!passed) std::fprintf(stderr, "tray self-test failed\n");
     return passed ? 0 : 1;
   }
   if (cli_self_test) {

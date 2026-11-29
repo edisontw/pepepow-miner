@@ -1,13 +1,13 @@
 # Desktop Alpha architecture decision
 
 Date: 2026-11-29 (Asia/Taipei)
-Status: **Qt 6 is selected; the Desktop Alpha now has both the default mock backend and an explicit CLI-process adapter. Packaging and distribution clearance remain open.** This decision does not mark G2 accepted or authorize a binary release.
+Status: **Qt 6 is selected; the Desktop Alpha has a default mock backend, explicit CLI-process adapter, and a native system-tray menu. Packaging and distribution clearance remain open.** This decision does not mark G2 accepted or authorize a binary release.
 
 ## Decision
 
 Build the Desktop Alpha as a Qt Widgets application in C++, with the GUI as a separate optional CMake target. Keep the mining implementation in the existing CLI. `LiveCliBackend` owns a `QProcess`, consumes the CLI's JSONL event stream through an allowlist, passes the public payout login only in the child process environment, and requests cooperative shutdown through a private temporary stop-file path. The UI defaults to a clearly labeled mock simulation; the user must select the CLI backend and explicitly press Start before any miner process is launched.
 
-Qt is the better first fit for this repository because the host and CLI are C++/CMake, and Qt's `QProcess` directly exposes child-process lifecycle and standard input/output/error. Qt 6.12 documents Windows 10 version 1809 and Windows 11 support, as well as Ubuntu 22.04 and 24.04 configurations; 6.12 is also the last Qt release line supporting Windows 10. The Windows Alpha build was tested with the MSYS2 UCRT64 Qt 6.12 package. No native Linux Qt build has yet been run in this worktree.
+Qt is the better first fit for this repository because the host and CLI are C++/CMake, and Qt's `QProcess` directly exposes child-process lifecycle and standard input/output/error. Qt 6.12 documents Windows 10 version 1809 and Windows 11 support, as well as Ubuntu 22.04 and 24.04 configurations; 6.12 is also the last Qt release line supporting Windows 10. The Windows Alpha build was tested with the MSYS2 UCRT64 Qt 6.12 package. A Qt 6.4.2 GUI/CLI build also passed under WSL Ubuntu 24.04, but that is not bare-metal Linux or Linux tray-host acceptance.
 
 Tauri 2 remains the fallback if Qt's exact package licensing or clean-install requirements fail the G2-00 spike. Tauri's Windows and Linux prerequisites add WebView2 and WebKitGTK platform dependencies and introduce a Rust plus web-frontend stack. Its sidecar support can manage the existing CLI as a child process, so it does not require an in-process C++ ABI. Tauri's core is MIT or Apache-2.0; frontend and bundled component licenses still need review. It is viable, but it adds another application stack beside the current C++/CMake CLI.
 
@@ -21,9 +21,10 @@ This is a development-framework choice, not a redistribution clearance. Qt modul
 - The mock backend labels every event as simulated and makes no network connection. Mock accepted/rejected events are not mining evidence.
 - The CLI backend selects the CPU miner or CUDA product and accepts explicit mode, endpoint, public payout address, worker limits, response/runtime limits, submit interval, and CUDA engine/CPU oracle paths. It does not request private keys or seed phrases. CUDA full-digest CPU recheck remains in the CLI.
 - English and Traditional Chinese UI text is available from a local language selector. A language change is saved locally and applied after restarting the application.
-- Stop will use the CLI cooperative stop-file control. A GUI crash must not silently restart mining, and startup must never start a miner automatically.
+- The system tray offers Show, Hide, Stop, and Exit actions when the desktop provides a tray host. Hiding keeps the selected session running and the tooltip explains that behavior. Stop and Exit use the active session and cooperative CLI stop-file path; Exit waits for the child to stop before closing.
+- A GUI crash must not silently restart mining, and startup must never start a miner automatically.
 - JSONL diagnostics are sanitized before display or export. Credentials must never enter settings, logs, or support bundles.
-- Sleep/resume, tray behavior, disconnect recovery, clean installation, and 24-hour platform observation remain unimplemented acceptance work.
+- Sleep/resume, bare-metal Linux tray-host behavior, disconnect recovery, clean installation, and 24-hour platform observation remain unimplemented acceptance work.
 
 ## Reproducible prototype check
 
@@ -47,6 +48,12 @@ Run the GUI from a shell whose `PATH` includes the selected Qt kit's `bin` direc
 The English and Traditional Chinese mock smoke tests exercise simulated completion and stop. The CLI process smoke test launches a local fake executable, checks argument/environment handoff and JSONL redaction, and verifies stop-file cooperation; it is process-adapter coverage, not mining evidence. When configured with the actual live CPU target, `desktop_alpha_live_cli_loopback` launches that CLI against a local loopback Stratum fixture, verifies Subscribe/Authorize status, and stops through the same stop-file path. Neither test contacts a public pool or establishes physical-GPU acceptance.
 
 The synthetic harness option only avoids requiring the pinned hash reference for the two GUI-only smoke tests. It is not a substitute for the repository's actual HooHash or miner tests.
+
+## Integrated CLI and tray checks (2026-11-29)
+
+The current Windows native build passed five Desktop Alpha tests, including English and Traditional Chinese tray menus and a fake-process tray Stop that verifies cooperative shutdown. A non-offscreen Windows self-test found a native tray host and registered the tray icon. Separate CPU and RTX 3060 GUI-to-CLI loopbacks passed against `127.0.0.1`; the CUDA candidate's full 32-byte digest matched both the CLI CPU recheck and an independent pinned-Core oracle. This verifies the Windows GUI-to-CUDA process path, not a public-pool share or CUDA vendor-toolchain qualification.
+
+The WSL Ubuntu 24.04.4 Qt 6.4.2 GUI/CLI build and five offscreen tests passed. Those tests verify menu actions and localization only; WSL/offscreen does not establish that a Linux desktop exposes or displays a native tray host. Real POOL/SOLO acceptance, bare-metal Linux GUI, sleep/resume, Distribution License Compliance, and clean-install packaging remain open.
 
 ## Primary references
 
