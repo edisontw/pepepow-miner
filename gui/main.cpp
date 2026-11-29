@@ -1,8 +1,11 @@
 #include <QApplication>
 #include <QAction>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QCloseEvent>
 #include <QDir>
+#include <QElapsedTimer>
+#include <QFile>
 #include <QEventLoop>
 #include <QFormLayout>
 #include <QFileDialog>
@@ -45,6 +48,54 @@ QSettings::Format application_settings_format() {
   return isolated_settings_test ? QSettings::IniFormat : QSettings::defaultFormat();
 }
 
+QString find_component_in_directory(const QString& directory,
+                                   const QString& executable_name) {
+  const QDir application_directory(directory);
+  const QStringList relative_paths{
+      executable_name,
+      QStringLiteral("bin/") + executable_name,
+      QStringLiteral("cuda/") + executable_name};
+  for (const auto& relative_path : relative_paths) {
+    const auto candidate = application_directory.filePath(relative_path);
+    if (QFileInfo(candidate).isFile()) return QFileInfo(candidate).absoluteFilePath();
+  }
+  return {};
+}
+
+QString find_bundled_component(const QString& executable_name) {
+  return find_component_in_directory(QCoreApplication::applicationDirPath(),
+                                     executable_name);
+}
+
+QString native_executable_name(const QString& stem) {
+#if defined(Q_OS_WIN)
+  return stem + QStringLiteral(".exe");
+#else
+  return stem;
+#endif
+}
+
+QString restored_component_path(QSettings& settings, const QString& key,
+                                const QString& executable_name,
+                                bool prefer_bundled_component) {
+  const auto saved = settings.value(key).toString();
+  if (!prefer_bundled_component && !saved.isEmpty() && QFileInfo(saved).isFile())
+    return QFileInfo(saved).absoluteFilePath();
+  const auto bundled = find_bundled_component(executable_name);
+  if (!bundled.isEmpty()) return bundled;
+  return saved;
+}
+
+bool same_directory_path(const QString& first, const QString& second) {
+  const auto normalized_first = QDir::cleanPath(QFileInfo(first).absoluteFilePath());
+  const auto normalized_second = QDir::cleanPath(QFileInfo(second).absoluteFilePath());
+#if defined(Q_OS_WIN)
+  return normalized_first.compare(normalized_second, Qt::CaseInsensitive) == 0;
+#else
+  return normalized_first == normalized_second;
+#endif
+}
+
 constexpr char simulation_banner[] =
     "MOCK BACKEND - simulation only; no mining and no network connection.";
 constexpr char live_cli_banner[] =
@@ -71,6 +122,8 @@ class DesktopTranslator final : public QTranslator {
         {QStringLiteral("Mode"), QStringLiteral("模式")},
         {QStringLiteral("Endpoint"), QStringLiteral("礦池端點")},
         {QStringLiteral("Payout address"), QStringLiteral("收款地址")},
+        {QStringLiteral("Remember public payout address on this device"), QStringLiteral("在此裝置記住公開收款地址")},
+        {QStringLiteral("Saved only in local user settings; excluded from logs and diagnostics."), QStringLiteral("僅儲存於本機使用者設定，不會寫入記錄或診斷資訊。")},
         {QStringLiteral("Show window"), QStringLiteral("顯示視窗")},
         {QStringLiteral("Hide window"), QStringLiteral("隱藏視窗")},
         {QStringLiteral("Stop mining"), QStringLiteral("停止挖礦")},
@@ -96,6 +149,8 @@ class DesktopTranslator final : public QTranslator {
         {QStringLiteral("CUDA miner"), QStringLiteral("CUDA 礦工")},
         {QStringLiteral("CUDA engine"), QStringLiteral("CUDA 搜尋引擎")},
         {QStringLiteral("CPU recheck"), QStringLiteral("CPU 複核程式")},
+        {QStringLiteral("Uptime"), QStringLiteral("執行時間")},
+        {QStringLiteral("Selected device"), QStringLiteral("所選裝置")},
         {QStringLiteral("Select pepepow-live-cpu-miner"), QStringLiteral("選擇 pepepow-live-cpu-miner")},
         {QStringLiteral("Select pepepow-live-miner"), QStringLiteral("選擇 pepepow-live-miner")},
         {QStringLiteral("Select the CUDA search engine"), QStringLiteral("選擇 CUDA 搜尋引擎")},
@@ -143,8 +198,12 @@ class DesktopTranslator final : public QTranslator {
         {QStringLiteral("Stopped (exit %1)"), QStringLiteral("已停止（結束碼 %1）")},
         {QStringLiteral("Miner process stopped after an error (exit %1)"), QStringLiteral("礦工程序發生錯誤後停止（結束碼 %1）")},
         {QStringLiteral("Miner process failed to start: %1"), QStringLiteral("礦工程序無法啟動：%1")},
+        {QStringLiteral("Miner process failed to start: %1. Check that bundled runtime DLLs are present and the Microsoft Visual C++ runtime is installed."), QStringLiteral("礦工程序無法啟動：%1。請確認封裝的執行階段 DLL 存在，且已安裝 Microsoft Visual C++ Runtime。")},
         {QStringLiteral("Cannot create a private stop-file directory."), QStringLiteral("無法建立私有停止檔目錄。")},
         {QStringLiteral("Select an existing miner executable for this device."), QStringLiteral("請為此裝置選擇現有的礦工執行檔。")},
+        {QStringLiteral("Select an existing miner executable for this device or keep it in the Alpha bundle's bin folder."), QStringLiteral("請為此裝置選擇現有的礦工執行檔，或將它放在 Alpha 封裝的 bin 資料夾。")},
+        {QStringLiteral("CUDA engine executable was not found. Keep it beside the Desktop Alpha app or choose it with Browse."), QStringLiteral("找不到 CUDA 搜尋引擎。請將它放在 Desktop Alpha 程式旁，或使用「瀏覽」選取。")},
+        {QStringLiteral("CPU recheck executable was not found. Keep it beside the Desktop Alpha app or choose it with Browse."), QStringLiteral("找不到 CPU 複核程式。請將它放在 Desktop Alpha 程式旁，或使用「瀏覽」選取。")},
         {QStringLiteral("Endpoint and public payout address are required."), QStringLiteral("端點與公開收款地址為必填。")},
         {QStringLiteral("Select POOL or SOLO mode."), QStringLiteral("請選擇 POOL 或 SOLO 模式。")},
         {QStringLiteral("CUDA mode requires an engine and CPU recheck executable."), QStringLiteral("CUDA 模式需要搜尋引擎及 CPU 複核執行檔。")},
@@ -768,6 +827,11 @@ class MainWindow final : public QMainWindow {
     payout_->setObjectName(QStringLiteral("payoutAddressInput"));
     payout_->setPlaceholderText(tr("Public payout address"));
     payout_->setEchoMode(QLineEdit::Normal);
+    remember_payout_ = new QCheckBox(
+        tr("Remember public payout address on this device"), settings_box);
+    remember_payout_->setObjectName(QStringLiteral("rememberPayoutAddressInput"));
+    remember_payout_->setToolTip(
+        tr("Saved only in local user settings; excluded from logs and diagnostics."));
     extranonce2_ = new QLineEdit(QStringLiteral("00000000"), settings_box);
     extranonce2_->setObjectName(QStringLiteral("extranonce2Input"));
     extranonce2_->setPlaceholderText(QStringLiteral("00000000"));
@@ -803,6 +867,7 @@ class MainWindow final : public QMainWindow {
     form->addRow(tr("Mode"), mode_);
     form->addRow(tr("Endpoint"), endpoint_);
     form->addRow(tr("Payout address"), payout_);
+    form->addRow(QString(), remember_payout_);
     auto* extranonce_note = new QLabel(
         tr("Must match the byte width advertised by the pool."), settings_box);
     form->addRow(tr("Initial extranonce2 (hex)"), extranonce2_);
@@ -859,12 +924,18 @@ class MainWindow final : public QMainWindow {
     status_->setObjectName(QStringLiteral("statusValue"));
     hashrate_ = new QLabel(tr("N/A (mock backend)"), status_box_);
     hashrate_->setObjectName(QStringLiteral("hashrateValue"));
+    device_status_ = new QLabel(QStringLiteral("CPU"), status_box_);
+    device_status_->setObjectName(QStringLiteral("selectedDeviceValue"));
+    uptime_ = new QLabel(QStringLiteral("00:00:00"), status_box_);
+    uptime_->setObjectName(QStringLiteral("uptimeValue"));
     accepted_ = new QLabel(QStringLiteral("0"), status_box_);
     accepted_->setObjectName(QStringLiteral("acceptedValue"));
     rejected_ = new QLabel(QStringLiteral("0"), status_box_);
     rejected_->setObjectName(QStringLiteral("rejectedValue"));
     status_form->addRow(tr("Connection / job"), status_);
+    status_form->addRow(tr("Selected device"), device_status_);
     status_form->addRow(tr("Hashrate"), hashrate_);
+    status_form->addRow(tr("Uptime"), uptime_);
     status_form->addRow(tr("Accepted"), accepted_);
     status_form->addRow(tr("Rejected"), rejected_);
     layout->addWidget(status_box_);
@@ -883,6 +954,19 @@ class MainWindow final : public QMainWindow {
             [this](int) { update_backend_ui(); });
     connect(language_selector_, &QComboBox::currentIndexChanged, this,
             [this](int) { save_language_preference(); });
+    connect(remember_payout_, &QCheckBox::toggled, this, [this](bool checked) {
+      if (checked) return;
+      QSettings settings(application_settings_format(), QSettings::UserScope,
+                         QStringLiteral("PEPEPOW"), QStringLiteral("DesktopAlphaMock"));
+      settings.remove(QStringLiteral("payoutAddress"));
+      settings.sync();
+    });
+    connect(device_, &QComboBox::currentIndexChanged, this,
+            [this](int) { update_selected_device_status(); });
+    uptime_timer_.setInterval(1000);
+    connect(&uptime_timer_, &QTimer::timeout, this, [this] { update_uptime_display(); });
+    uptime_timer_.start();
+    update_selected_device_status();
     update_backend_ui();
   }
 
@@ -933,6 +1017,15 @@ class MainWindow final : public QMainWindow {
   }
 
   void set_session_active(bool active) {
+    if (active && !session_active_) {
+      session_clock_.start();
+      last_session_elapsed_ms_ = 0;
+    } else if (!active && session_active_) {
+      last_session_elapsed_ms_ = session_clock_.elapsed();
+      session_clock_.invalidate();
+    }
+    session_active_ = active;
+    update_uptime_display();
     start_->setEnabled(!active);
     stop_->setEnabled(active);
     backend_selector_->setEnabled(!active);
@@ -942,6 +1035,25 @@ class MainWindow final : public QMainWindow {
           : backend_selector_->currentData().toString() == QStringLiteral("mock")
               ? tr("Mock simulation continues while hidden.")
               : tr("Mining remains active while hidden. Use Stop mining to end it."));
+  }
+
+  void update_selected_device_status() {
+    if (!device_status_) return;
+    device_status_->setText(device_->currentData().toString() == QStringLiteral("cuda")
+        ? tr("NVIDIA CUDA") : tr("CPU"));
+  }
+
+  void update_uptime_display() {
+    const qint64 elapsed_ms = session_active_ && session_clock_.isValid()
+        ? session_clock_.elapsed() : last_session_elapsed_ms_;
+    const qint64 elapsed_seconds = qMax<qint64>(0, elapsed_ms / 1000);
+    const auto hours = elapsed_seconds / 3600;
+    const auto minutes = (elapsed_seconds / 60) % 60;
+    const auto seconds = elapsed_seconds % 60;
+    uptime_->setText(QStringLiteral("%1:%2:%3")
+        .arg(hours, 2, 10, QLatin1Char('0'))
+        .arg(minutes, 2, 10, QLatin1Char('0'))
+        .arg(seconds, 2, 10, QLatin1Char('0')));
   }
 
   void request_active_stop() {
@@ -961,7 +1073,10 @@ class MainWindow final : public QMainWindow {
     field->setPlaceholderText(placeholder);
     auto* browse = new QPushButton(tr("Browse…"), row);
     connect(browse, &QPushButton::clicked, this, [this, field, caption] {
-      const auto path = QFileDialog::getOpenFileName(this, caption, field->text());
+      auto initial_path = field->text().trimmed();
+      if (initial_path.isEmpty())
+        initial_path = QCoreApplication::applicationDirPath();
+      const auto path = QFileDialog::getOpenFileName(this, caption, initial_path);
       if (!path.isEmpty()) field->setText(path);
     });
     row_layout->addWidget(field, 1);
@@ -984,6 +1099,7 @@ class MainWindow final : public QMainWindow {
     if (!mock && endpoint_->text().startsWith(QStringLiteral("mock://")))
       endpoint_->clear();
     if (mock) hashrate_->setText(tr("N/A (mock backend)"));
+    update_selected_device_status();
   }
 
   void start_session() {
@@ -1124,10 +1240,6 @@ class MainWindow final : public QMainWindow {
   void restore_settings() {
     QSettings settings(application_settings_format(), QSettings::UserScope,
                        QStringLiteral("PEPEPOW"), QStringLiteral("DesktopAlphaMock"));
-    // Older builds persisted the CLI login with the rest of the UI settings.
-    // Remove it immediately and require the user to enter it for each session.
-    settings.remove(QStringLiteral("payoutAddress"));
-    settings.sync();
     {
       const QSignalBlocker blocker(language_selector_);
       const auto language = settings.value(QStringLiteral("language"), QStringLiteral("en")).toString();
@@ -1140,7 +1252,16 @@ class MainWindow final : public QMainWindow {
     mode_->setCurrentIndex(mode_->findData(mode));
     endpoint_->setText(settings.value(QStringLiteral("endpoint"),
                                       QStringLiteral("mock://pool")).toString());
-    payout_->clear();
+    const bool remember_payout = settings.value(
+        QStringLiteral("rememberPayoutAddress"), false).toBool();
+    remember_payout_->setChecked(remember_payout);
+    if (remember_payout) {
+      payout_->setText(settings.value(QStringLiteral("payoutAddress")).toString());
+    } else {
+      payout_->clear();
+      settings.remove(QStringLiteral("payoutAddress"));
+      settings.sync();
+    }
     extranonce2_->setText(settings.value(QStringLiteral("extranonce2"),
                                          QStringLiteral("00000000")).toString());
     const auto device = settings.value(QStringLiteral("device"), QStringLiteral("cpu")).toString();
@@ -1150,10 +1271,26 @@ class MainWindow final : public QMainWindow {
     response_goal_->setValue(settings.value(QStringLiteral("responseGoal"), 10).toInt());
     max_runtime_->setValue(settings.value(QStringLiteral("maxRuntime"), 600).toInt());
     cuda_batch_size_->setValue(settings.value(QStringLiteral("cudaBatchSize"), 128).toInt());
-    cpu_executable_->setText(settings.value(QStringLiteral("cpuExecutable")).toString());
-    cuda_executable_->setText(settings.value(QStringLiteral("cudaExecutable")).toString());
-    cuda_engine_->setText(settings.value(QStringLiteral("cudaEngine")).toString());
-    cpu_oracle_->setText(settings.value(QStringLiteral("cpuOracle")).toString());
+    const auto current_bundle_directory = QCoreApplication::applicationDirPath();
+    const auto last_bundle_directory = settings.value(QStringLiteral("bundleLocation")).toString();
+    const bool prefer_bundled_components = last_bundle_directory.isEmpty() ||
+        !same_directory_path(last_bundle_directory, current_bundle_directory);
+    cpu_executable_->setText(restored_component_path(
+        settings, QStringLiteral("cpuExecutable"),
+        native_executable_name(QStringLiteral("pepepow-live-cpu-miner")),
+        prefer_bundled_components));
+    cuda_executable_->setText(restored_component_path(
+        settings, QStringLiteral("cudaExecutable"),
+        native_executable_name(QStringLiteral("pepepow-live-miner")),
+        prefer_bundled_components));
+    cuda_engine_->setText(restored_component_path(
+        settings, QStringLiteral("cudaEngine"),
+        native_executable_name(QStringLiteral("pepepow-cuda-hoohash-search")),
+        prefer_bundled_components));
+    cpu_oracle_->setText(restored_component_path(
+        settings, QStringLiteral("cpuOracle"),
+        native_executable_name(QStringLiteral("pepepow-hoohash-digest-core-oracle")),
+        prefer_bundled_components));
     update_backend_ui();
   }
 
@@ -1164,7 +1301,11 @@ class MainWindow final : public QMainWindow {
     settings.setValue(QStringLiteral("language"), language_selector_->currentData());
     settings.setValue(QStringLiteral("mode"), mode_->currentData());
     settings.setValue(QStringLiteral("endpoint"), endpoint_->text());
-    settings.remove(QStringLiteral("payoutAddress"));
+    settings.setValue(QStringLiteral("rememberPayoutAddress"), remember_payout_->isChecked());
+    if (remember_payout_->isChecked())
+      settings.setValue(QStringLiteral("payoutAddress"), payout_->text());
+    else
+      settings.remove(QStringLiteral("payoutAddress"));
     settings.setValue(QStringLiteral("extranonce2"), extranonce2_->text());
     settings.setValue(QStringLiteral("device"), device_->currentData());
     settings.setValue(QStringLiteral("threads"), threads_->value());
@@ -1176,6 +1317,8 @@ class MainWindow final : public QMainWindow {
     settings.setValue(QStringLiteral("cudaExecutable"), cuda_executable_->text());
     settings.setValue(QStringLiteral("cudaEngine"), cuda_engine_->text());
     settings.setValue(QStringLiteral("cpuOracle"), cpu_oracle_->text());
+    settings.setValue(QStringLiteral("bundleLocation"),
+                      QCoreApplication::applicationDirPath());
   }
 
   void save_language_preference() {
@@ -1217,9 +1360,16 @@ class MainWindow final : public QMainWindow {
   QPushButton* stop_ = nullptr;
   QLabel* status_ = nullptr;
   QLabel* hashrate_ = nullptr;
+  QLabel* device_status_ = nullptr;
+  QLabel* uptime_ = nullptr;
   QLabel* accepted_ = nullptr;
   QLabel* rejected_ = nullptr;
   QPlainTextEdit* log_ = nullptr;
+  QCheckBox* remember_payout_ = nullptr;
+  QTimer uptime_timer_;
+  QElapsedTimer session_clock_;
+  qint64 last_session_elapsed_ms_ = 0;
+  bool session_active_ = false;
   bool persist_settings_ = true;
   MockMinerBackend backend_;
   LiveCliBackend cli_backend_;
@@ -1231,10 +1381,44 @@ class MainWindow final : public QMainWindow {
 };
 
 bool run_settings_persistence_self_test(MainWindow& first_window) {
+  QTemporaryDir relocated_bundle;
+  if (!relocated_bundle.isValid()) {
+    std::fprintf(stderr, "settings self-test: cannot create a relocated bundle fixture\n");
+    return false;
+  }
+  const QStringList relocated_components{
+      QStringLiteral("bin/") + native_executable_name(QStringLiteral("pepepow-live-cpu-miner")),
+      QStringLiteral("bin/") + native_executable_name(QStringLiteral("pepepow-live-miner")),
+      QStringLiteral("cuda/") + native_executable_name(QStringLiteral("pepepow-cuda-hoohash-search")),
+      QStringLiteral("cuda/") + native_executable_name(QStringLiteral("pepepow-hoohash-digest-core-oracle"))};
+  bool relocated_components_created = true;
+  for (const auto& relative_path : relocated_components) {
+    const auto absolute_path = QDir(relocated_bundle.path()).filePath(relative_path);
+    if (!QDir().mkpath(QFileInfo(absolute_path).absolutePath())) {
+      relocated_components_created = false;
+      break;
+    }
+    QFile component(absolute_path);
+    if (!component.open(QIODevice::WriteOnly)) {
+      relocated_components_created = false;
+      break;
+    }
+    component.close();
+  }
+  bool relocated_components_resolve = relocated_components_created;
+  for (const auto& relative_path : relocated_components) {
+    const auto expected_path = QFileInfo(
+        QDir(relocated_bundle.path()).filePath(relative_path)).absoluteFilePath();
+    const auto component_name = QFileInfo(relative_path).fileName();
+    relocated_components_resolve = relocated_components_resolve &&
+        find_component_in_directory(relocated_bundle.path(), component_name) == expected_path;
+  }
+
   auto* backend = first_window.findChild<QComboBox*>(QStringLiteral("backendInput"));
   auto* mode = first_window.findChild<QComboBox*>(QStringLiteral("modeInput"));
   auto* endpoint = first_window.findChild<QLineEdit*>(QStringLiteral("endpointInput"));
   auto* payout = first_window.findChild<QLineEdit*>(QStringLiteral("payoutAddressInput"));
+  auto* remember_payout = first_window.findChild<QCheckBox*>(QStringLiteral("rememberPayoutAddressInput"));
   auto* extranonce2 = first_window.findChild<QLineEdit*>(QStringLiteral("extranonce2Input"));
   auto* device = first_window.findChild<QComboBox*>(QStringLiteral("deviceInput"));
   auto* threads = first_window.findChild<QSpinBox*>(QStringLiteral("threadsInput"));
@@ -1251,7 +1435,8 @@ bool run_settings_persistence_self_test(MainWindow& first_window) {
   if (!backend || !mode || !endpoint || !payout || !extranonce2 || !device ||
       !threads || !submit_interval || !response_goal || !max_runtime ||
       !cuda_batch || !cpu_executable || !cuda_executable || !cuda_engine ||
-      !cpu_oracle || !start || !stop || !payout->text().isEmpty()) {
+      !cpu_oracle || !start || !stop || !remember_payout ||
+      !payout->text().isEmpty() || remember_payout->isChecked()) {
     std::fprintf(stderr, "settings self-test: initial controls or legacy login cleanup failed\n");
     return false;
   }
@@ -1293,6 +1478,7 @@ bool run_settings_persistence_self_test(MainWindow& first_window) {
   auto* restored_mode = restored_window.findChild<QComboBox*>(QStringLiteral("modeInput"));
   auto* restored_endpoint = restored_window.findChild<QLineEdit*>(QStringLiteral("endpointInput"));
   auto* restored_payout = restored_window.findChild<QLineEdit*>(QStringLiteral("payoutAddressInput"));
+  auto* restored_remember_payout = restored_window.findChild<QCheckBox*>(QStringLiteral("rememberPayoutAddressInput"));
   auto* restored_extranonce2 = restored_window.findChild<QLineEdit*>(QStringLiteral("extranonce2Input"));
   auto* restored_device = restored_window.findChild<QComboBox*>(QStringLiteral("deviceInput"));
   auto* restored_threads = restored_window.findChild<QSpinBox*>(QStringLiteral("threadsInput"));
@@ -1311,6 +1497,7 @@ bool run_settings_persistence_self_test(MainWindow& first_window) {
       restored_mode && restored_mode->currentData().toString() == QStringLiteral("SOLO") &&
       restored_endpoint && restored_endpoint->text() == QStringLiteral("stratum+tcp://127.0.0.1:39334") &&
       restored_payout && restored_payout->text().isEmpty() &&
+      restored_remember_payout && !restored_remember_payout->isChecked() &&
       restored_extranonce2 && restored_extranonce2->text() == QStringLiteral("a1b2c3d4") &&
       restored_device && restored_device->currentData().toString() == QStringLiteral("cuda") &&
       restored_threads && restored_threads->value() == 3 &&
@@ -1324,16 +1511,38 @@ bool run_settings_persistence_self_test(MainWindow& first_window) {
       restored_cpu_oracle && restored_cpu_oracle->text() == QStringLiteral("cpu-oracle-test-path") &&
       restored_start && restored_start->isEnabled() &&
       restored_stop && !restored_stop->isEnabled();
+  if (restored_payout && restored_remember_payout) {
+    restored_payout->setText(QStringLiteral("opt-in-public-address"));
+    restored_remember_payout->setChecked(true);
+  }
   restored_window.close();
-  if (!sensitive_value_absent || !controls_restored) {
+  stored.sync();
+  const bool opt_in_persisted =
+      stored.value(QStringLiteral("rememberPayoutAddress")).toBool() &&
+      stored.value(QStringLiteral("payoutAddress")).toString() ==
+          QStringLiteral("opt-in-public-address");
+  MainWindow opted_in_window(true);
+  auto* opted_in_payout = opted_in_window.findChild<QLineEdit*>(QStringLiteral("payoutAddressInput"));
+  auto* opted_in_remember = opted_in_window.findChild<QCheckBox*>(QStringLiteral("rememberPayoutAddressInput"));
+  const bool opt_in_restored = opted_in_payout && opted_in_remember &&
+      opted_in_payout->text() == QStringLiteral("opt-in-public-address") &&
+      opted_in_remember->isChecked();
+  if (opted_in_remember) opted_in_remember->setChecked(false);
+  stored.sync();
+  const bool opt_out_removed = !stored.contains(QStringLiteral("payoutAddress"));
+  opted_in_window.close();
+  if (!relocated_components_resolve || !sensitive_value_absent || !controls_restored || !opt_in_persisted ||
+      !opt_in_restored || !opt_out_removed) {
     std::fprintf(stderr,
-                 "settings self-test: qsettings_status=%d login_key=%d login_value=%d controls_restored=%d\n",
+                 "settings self-test: relocation=%d qsettings_status=%d address_key=%d legacy_value=%d controls_restored=%d opt_in_persisted=%d opt_in_restored=%d opt_out_removed=%d\n",
+                 relocated_components_resolve,
                  static_cast<int>(stored.status()),
                  stored.contains(QStringLiteral("payoutAddress")),
                  login_value_persisted,
-                 controls_restored);
+                 controls_restored, opt_in_persisted, opt_in_restored, opt_out_removed);
   }
-  return sensitive_value_absent && controls_restored;
+  return relocated_components_resolve && sensitive_value_absent && controls_restored && opt_in_persisted &&
+         opt_in_restored && opt_out_removed;
 }
 }  // namespace
 

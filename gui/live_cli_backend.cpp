@@ -66,7 +66,9 @@ LiveCliBackend::LiveCliBackend(EventHandler event_handler,
   QObject::connect(&process_, &QProcess::errorOccurred, this,
                    [this](QProcess::ProcessError error) {
     if (error != QProcess::FailedToStart || finished_callback_sent_) return;
-    emit_diagnostic(QCoreApplication::translate("LiveCliBackend", "Miner process failed to start: %1")
+    emit_diagnostic(QCoreApplication::translate(
+                        "LiveCliBackend",
+                        "Miner process failed to start: %1. Check that bundled runtime DLLs are present and the Microsoft Visual C++ runtime is installed.")
                         .arg(process_.errorString()));
     finished_callback_sent_ = true;
     login_for_redaction_.clear();
@@ -88,7 +90,9 @@ bool LiveCliBackend::start(const LiveCliSettings& settings) {
                               ? settings.cuda_executable : settings.cpu_executable;
   const QFileInfo executable(program);
   if (program.trimmed().isEmpty() || !executable.isFile()) {
-    emit_diagnostic(QCoreApplication::translate("LiveCliBackend", "Select an existing miner executable for this device."));
+    emit_diagnostic(QCoreApplication::translate(
+        "LiveCliBackend",
+        "Select an existing miner executable for this device or keep it in the Alpha bundle's bin folder."));
     return false;
   }
   if (settings.endpoint.trimmed().isEmpty() || settings.login.trimmed().isEmpty()) {
@@ -107,9 +111,16 @@ bool LiveCliBackend::start(const LiveCliSettings& settings) {
     return false;
   }
   if (settings.device == QStringLiteral("cuda")) {
-    if (!QFileInfo(settings.cuda_engine).isFile() ||
-        !QFileInfo(settings.cpu_oracle).isFile()) {
-      emit_diagnostic(QCoreApplication::translate("LiveCliBackend", "CUDA mode requires an engine and CPU recheck executable."));
+    if (!QFileInfo(settings.cuda_engine).isFile()) {
+      emit_diagnostic(QCoreApplication::translate(
+          "LiveCliBackend",
+          "CUDA engine executable was not found. Keep it beside the Desktop Alpha app or choose it with Browse."));
+      return false;
+    }
+    if (!QFileInfo(settings.cpu_oracle).isFile()) {
+      emit_diagnostic(QCoreApplication::translate(
+          "LiveCliBackend",
+          "CPU recheck executable was not found. Keep it beside the Desktop Alpha app or choose it with Browse."));
       return false;
     }
   } else if (settings.device != QStringLiteral("cpu")) {
