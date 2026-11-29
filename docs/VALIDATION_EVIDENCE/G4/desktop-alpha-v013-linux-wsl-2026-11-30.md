@@ -41,14 +41,15 @@ The machine-readable record is [desktop-alpha-v013-loopback-cpu-wsl-ubuntu2404-2
 
 ## Reproduction
 
-Configure CMake with `PEPEPOW_NATIVE_STRATUM_SEARCH=ON`, `PEPEPOW_ENABLE_LIVE_POOL_MINER=ON`, `PEPEPOW_ENABLE_DESKTOP_ALPHA=ON`, the pinned Core checkout and SHA above, and the OpenLibm v0.8.7 include directory and static library. Then run:
+Configure CMake with `PEPEPOW_NATIVE_STRATUM_SEARCH=ON`, `PEPEPOW_ENABLE_LIVE_POOL_MINER=ON`, `PEPEPOW_ENABLE_DESKTOP_ALPHA=ON`, the pinned Core checkout and SHA above, and the OpenLibm v0.8.7 include directory and static library. When the shared Windows Core checkout is mounted in WSL, pass Windows Git's line-ending behavior to the CMake-triggered Git cleanliness check for that command only:
 
 ```bash
-cmake --build build/wsl-v013-release --parallel 8
+env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.autocrlf GIT_CONFIG_VALUE_0=true \
+  cmake --build build/wsl-v013-release --parallel 8
 ctest --test-dir build/wsl-v013-release --output-on-failure --parallel 4
 ```
 
-Run the CPU profile for its supported maximum of 120 seconds with:
+The profile runner resolves a Windows linked-worktree `.git` pointer into its WSL `/mnt/<drive>/...` path automatically. The initial profile was 120 seconds; the current runner supports up to 86,400 seconds with bounded event counts, metric samples, and stderr retention. To reproduce the original 120-second profile:
 
 ```bash
 python3 tools/profile_loopback_mining.py \
@@ -57,7 +58,7 @@ python3 tools/profile_loopback_mining.py \
   --output build/wsl-v013-loopback.json
 ```
 
-When running from a Windows linked worktree in WSL, set `GIT_DIR` and `GIT_WORK_TREE` to their WSL paths so the profile can record the source head. A normal Linux clone does not need this workaround.
+On a normal Linux clone, the CMake line-ending override is unnecessary.
 
 ## Acceptance boundary
 

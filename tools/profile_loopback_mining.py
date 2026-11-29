@@ -9,7 +9,7 @@ import hashlib
 import math
 import json
 import platform
-import queue
+import random
 import socket
 import statistics
 import subprocess
@@ -17,11 +17,21 @@ import sys
 import tempfile
 import threading
 import time
+from collections import deque
 from pathlib import Path
+from pathlib import PureWindowsPath
 
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE_DIR = ROOT / "tests" / "vectors" / "stratum"
+MAX_PROFILE_SECONDS = 86400
+MAX_EVENT_TYPES = 64
+MAX_METRIC_SAMPLES = 10000
+RSS_SAMPLE_INTERVAL_SECONDS = 10
+MAX_STDERR_TAIL_LINES = 100
+MAX_DIAGNOSTIC_LINE_CHARS = 4096
+CUMULATIVE_TIMING_FIELDS = ("job_wait_us",)
+TIMING_UNITS = {"socket_poll_interval_samples": "count"}
 TIMING_FIELDS = (
     "active_search_us",
     "backend_wall_us",
@@ -79,6 +89,105 @@ def digest(path: Path) -> str:
     return hasher.hexdigest()
 
 
+def process_rss_bytes(pid: int) -> int | None:
+    """Read Linux resident-set size when /proc is available."""
+    status = Path(f"/proc/{pid}/status")
+    try:
+        for line in status.read_text(encoding="ascii").splitlines():
+            if line.startswith("VmRSS:"):
+                return int(line.split()[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        return None
+    return None
+
+
+def source_head() -> str:
+    git_marker = ROOT / ".git"
+    if platform.system() == "Linux" and git_marker.is_file():
+        marker = git_marker.read_text(encoding="utf-8").strip()
+        if marker.startswith("gitdir:"):
+            raw_git_dir = marker[len("gitdir:"):].strip()
+            if len(raw_git_dir) >= 3 and raw_git_dir[1] == ":":
+                windows_path = PureWindowsPath(raw_git_dir)
+                git_dir = Path("/mnt") / windows_path.drive[0].lower()
+                git_dir = git_dir.joinpath(*windows_path.parts[1:])
+            else:
+                git_dir = Path(raw_git_dir)
+                if not git_dir.is_absolute():
+                    git_dir = (ROOT / git_dir).resolve()
+            return subprocess.run(
+                ["git", f"--git-dir={git_dir}", f"--work-tree={ROOT}", "rev-parse", "HEAD"],
+                check=True, capture_output=True, text=True,
+            ).stdout.strip()
+    return subprocess.run(
+        ["git", "-C", str(ROOT), "rev-parse", "HEAD"],
+        check=True, capture_output=True, text=True,
+    ).stdout.strip()
+
+
+class BoundedProfileCollector:
+    """Keep exact event counts and a deterministic bounded metric reservoir."""
+
+    def __init__(self, metric_capacity: int = MAX_METRIC_SAMPLES,
+                 event_type_capacity: int = MAX_EVENT_TYPES, seed: int = 0) -> None:
+        if metric_capacity < 1 or event_type_capacity < 1:
+            raise ValueError("collector capacities must be positive")
+        self.metric_capacity = metric_capacity
+        self.event_type_capacity = event_type_capacity
+        self._random = random.Random(seed)
+        self.event_counts: dict[str, int] = {}
+        self.metric_samples: list[dict[str, int | float]] = []
+        self.metric_samples_seen = 0
+        self.last_metrics: dict[str, int | float] = {}
+        self.process_startup_us: int | float | None = None
+        self.connection_setup_us: int | float | None = None
+        self.summary: dict | None = None
+        self.search_started = threading.Event()
+        self.stderr_line_count = 0
+        self.stderr_tail: deque[str] = deque(maxlen=MAX_STDERR_TAIL_LINES)
+
+    def record_stderr(self, line: str) -> None:
+        self.stderr_line_count += 1
+        value = line.rstrip("\r\n")
+        if len(value) > MAX_DIAGNOSTIC_LINE_CHARS:
+            value = value[:MAX_DIAGNOSTIC_LINE_CHARS] + f"... [truncated from {len(value)} chars]"
+        self.stderr_tail.append(value)
+
+    def record(self, item: dict) -> None:
+        event_name = item.get("event")
+        if not isinstance(event_name, str) or len(event_name) > 64:
+            event_name = "unknown"
+        if event_name in self.event_counts:
+            self.event_counts[event_name] += 1
+        elif len(self.event_counts) < self.event_type_capacity:
+            self.event_counts[event_name] = 1
+        else:
+            self.event_counts["other"] = self.event_counts.get("other", 0) + 1
+
+        if event_name == "run_started" and self.process_startup_us is None:
+            self.process_startup_us = item.get("process_startup_us")
+        elif event_name == "connected" and self.connection_setup_us is None:
+            self.connection_setup_us = item.get("connection_setup_us")
+        elif event_name == "search_started":
+            self.search_started.set()
+        elif event_name == "summary":
+            self.summary = item
+        elif event_name == "search_metrics":
+            row = {
+                field: value for field in TIMING_FIELDS
+                if isinstance((value := item.get(field)), (int, float)) and
+                not isinstance(value, bool) and math.isfinite(float(value))
+            }
+            self.last_metrics = row
+            self.metric_samples_seen += 1
+            if len(self.metric_samples) < self.metric_capacity:
+                self.metric_samples.append(row)
+            else:
+                replacement = self._random.randrange(self.metric_samples_seen)
+                if replacement < self.metric_capacity:
+                    self.metric_samples[replacement] = row
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--miner", required=True, type=Path)
@@ -98,8 +207,8 @@ def main() -> int:
     oracle = args.cpu_oracle.resolve() if args.cpu_oracle else None
     if not miner.is_file():
         parser.error(f"miner executable does not exist: {miner}")
-    if not 2.0 <= args.seconds <= 120.0:
-        parser.error("--seconds must be in 2..120")
+    if not 2.0 <= args.seconds <= MAX_PROFILE_SECONDS:
+        parser.error(f"--seconds must be in 2..{MAX_PROFILE_SECONDS}")
     if not 1 <= args.nonce_count <= 10000:
         parser.error("--nonce-count must be in 1..10000")
     if not 1 <= args.threads <= 256:
@@ -113,6 +222,7 @@ def main() -> int:
         parser.error("--cuda-engine and --cpu-oracle apply only to --device cuda")
     if output.exists():
         parser.error(f"refusing to overwrite profile output: {output}")
+    profiler_sha256 = digest(Path(__file__).resolve())
 
     transcript = [json.loads(line) for line in
                   (FIXTURE_DIR / "pool-loopback.jsonl").read_text(encoding="ascii").splitlines()]
@@ -121,9 +231,10 @@ def main() -> int:
     notify = transcript[3]
     notify["params"][0] = "loopback-profile-job"
     difficulty = {"id": None, "method": "mining.set_difficulty", "params": [1e15]}
-    event_queue: queue.Queue[dict | BaseException] = queue.Queue()
-    events: list[dict] = []
-    stderr_lines: list[str] = []
+    collector = BoundedProfileCollector()
+    stdout_error: list[str] = []
+    stdout_error_event = threading.Event()
+
     run_args = [
         str(miner), "--mine", "--endpoint", "stratum+tcp://127.0.0.1:PORT",
         "--login", "loopback-profile.worker", "--extranonce2", "00000001",
@@ -161,16 +272,25 @@ def main() -> int:
                 for line in process.stdout:
                     try:
                         item = json.loads(line)
-                        events.append(item)
-                        event_queue.put(item)
+                        if not isinstance(item, dict):
+                            raise RuntimeError("miner JSONL event is not an object")
+                        collector.record(item)
                     except json.JSONDecodeError as error:
-                        event_queue.put(RuntimeError(f"invalid miner JSONL: {error}: {line!r}"))
+                        preview = line[:MAX_DIAGNOSTIC_LINE_CHARS]
+                        if len(line) > MAX_DIAGNOSTIC_LINE_CHARS:
+                            preview += f"... [truncated from {len(line)} chars]"
+                        stdout_error.append(f"invalid miner JSONL: {error}: {preview!r}")
+                        stdout_error_event.set()
                         return
-                event_queue.put(EOFError("miner closed stdout"))
+                    except RuntimeError as error:
+                        stdout_error.append(str(error))
+                        stdout_error_event.set()
+                        return
 
             def drain_stderr() -> None:
                 assert process.stderr is not None
-                stderr_lines.extend(process.stderr)
+                for line in process.stderr:
+                    collector.record_stderr(line)
 
             stdout_thread = threading.Thread(target=drain_stdout, daemon=True)
             stderr_thread = threading.Thread(target=drain_stderr, daemon=True)
@@ -186,7 +306,8 @@ def main() -> int:
                     except socket.timeout:
                         if process.poll() is not None:
                             raise RuntimeError(
-                                f"miner exited before connecting ({process.returncode}): {stderr_lines}")
+                                f"miner exited before connecting ({process.returncode}): "
+                                f"{list(collector.stderr_tail)}")
                         if time.monotonic() >= accept_deadline:
                             raise RuntimeError("miner did not connect to its local loopback listener")
                 if address[0] != "127.0.0.1":
@@ -205,21 +326,32 @@ def main() -> int:
                                   json.dumps(notify, separators=(",", ":")) + "\n").encode("ascii"))
 
                     ready_deadline = time.monotonic() + 5
-                    while time.monotonic() < ready_deadline and not any(
-                            item.get("event") == "search_started" for item in events):
-                        try:
-                            item = event_queue.get(timeout=0.25)
-                        except queue.Empty:
-                            if process.poll() is not None:
-                                raise RuntimeError(f"miner exited before search started: {stderr_lines}")
-                            continue
-                        if isinstance(item, BaseException):
-                            raise RuntimeError(str(item))
-                    if not any(item.get("event") == "search_started" for item in events):
+                    while not collector.search_started.is_set() and time.monotonic() < ready_deadline:
+                        if stdout_error_event.wait(0.25):
+                            raise RuntimeError(stdout_error[0])
+                        if process.poll() is not None:
+                            raise RuntimeError(
+                                f"miner exited before search started: {list(collector.stderr_tail)}")
+                    if not collector.search_started.is_set():
                         raise RuntimeError("miner did not start a search within five seconds")
 
                     profile_started = time.monotonic()
-                    time.sleep(args.seconds)
+                    profile_deadline = profile_started + args.seconds
+                    next_rss_sample = profile_started
+                    rss_samples: list[int] = []
+                    while time.monotonic() < profile_deadline:
+                        remaining = profile_deadline - time.monotonic()
+                        if stdout_error_event.wait(min(0.25, remaining)):
+                            raise RuntimeError(stdout_error[0])
+                        if process.poll() is not None:
+                            raise RuntimeError(
+                                f"miner exited during profile: {list(collector.stderr_tail)}")
+                        now = time.monotonic()
+                        if now >= next_rss_sample:
+                            rss = process_rss_bytes(process.pid)
+                            if rss is not None:
+                                rss_samples.append(rss)
+                            next_rss_sample += RSS_SAMPLE_INTERVAL_SECONDS
                     stop_file.touch()
                     stop_requested_at = time.monotonic()
                     try:
@@ -237,14 +369,22 @@ def main() -> int:
                 stderr_thread.join(timeout=3)
 
     if process.returncode != 130:
-        raise RuntimeError(f"expected cooperative stop exit 130, got {process.returncode}: {stderr_lines}")
-    metrics = [item for item in events if item.get("event") == "search_metrics"]
-    summary = next((item for item in reversed(events) if item.get("event") == "summary"), None)
+        raise RuntimeError(
+            f"expected cooperative stop exit 130, got {process.returncode}: "
+            f"{list(collector.stderr_tail)}")
+    if stdout_error:
+        raise RuntimeError(stdout_error[0])
+    metrics = collector.metric_samples
+    summary = collector.summary
     if not metrics or summary is None:
-        raise RuntimeError(f"profile did not produce search metrics and summary: {stderr_lines}")
+        raise RuntimeError(
+            "profile did not produce search metrics and summary: "
+            f"{list(collector.stderr_tail)}")
 
     distributions = {}
     for field in TIMING_FIELDS:
+        if field in CUMULATIVE_TIMING_FIELDS:
+            continue
         values = [float(item[field]) for item in metrics
                   if isinstance(item.get(field), (int, float))]
         if values:
@@ -254,15 +394,13 @@ def main() -> int:
                 "median": statistics.median(values),
                 "p95_nearest_rank": percentile(values, 0.95),
                 "max": max(values),
-                "unit": "microseconds",
+                "unit": TIMING_UNITS.get(field, "microseconds"),
             }
 
     event_counts: dict[str, int] = {}
-    for item in events:
-        name = item.get("event", "unknown")
-        event_counts[name] = event_counts.get(name, 0) + 1
+    event_counts.update(collector.event_counts)
     record = {
-        "profile_version": 1,
+        "profile_version": 2,
         "scope": "localhost-only deterministic high-difficulty Stratum session; no public pool",
         "run_started_utc": run_started_utc,
         "host_os": platform.platform(),
@@ -272,13 +410,14 @@ def main() -> int:
         "cuda_batch_size": args.cuda_batch_size if args.device == "cuda" else None,
         "requested_profile_seconds": args.seconds,
         "miner_sha256": digest(miner),
+        "profiler_sha256": profiler_sha256,
         "cuda_engine_sha256": digest(engine) if engine else None,
         "cpu_oracle_sha256": digest(oracle) if oracle else None,
-        "source_head": subprocess.run(
-            ["git", "-C", str(ROOT), "rev-parse", "HEAD"],
-            check=True, capture_output=True, text=True,
-        ).stdout.strip(),
+        "source_head": source_head(),
         "process_exit_code": process.returncode,
+        "stderr_line_count": collector.stderr_line_count,
+        "stderr_tail": list(collector.stderr_tail),
+        "stderr_tail_limit_lines": MAX_STDERR_TAIL_LINES,
         "summary": {key: summary.get(key) for key in (
             "accepted", "rejected", "pool_errors", "stale_candidates", "invalid",
             "hashes", "local_hashrate_hps", "average_active_search_rate_hps",
@@ -286,10 +425,8 @@ def main() -> int:
             "elapsed_seconds", "stop_reason",
         )},
         "session_setup_timing": {
-            "process_startup_us": next((item.get("process_startup_us") for item in events
-                                         if item.get("event") == "run_started"), None),
-            "connection_setup_us": next((item.get("connection_setup_us") for item in events
-                                          if item.get("event") == "connected"), None),
+            "process_startup_us": collector.process_startup_us,
+            "connection_setup_us": collector.connection_setup_us,
             "process_lifetime_wall_seconds": time.monotonic() - started,
             "stop_file_to_process_exit_us": (
                 int((process_exited_at - stop_requested_at) * 1_000_000)
@@ -299,13 +436,44 @@ def main() -> int:
         },
         "process_lifetime_wall_seconds": time.monotonic() - started,
         "profile_window_wall_seconds": time.monotonic() - profile_started,
+        "process_rss_observation": {
+            "source": "/proc/<pid>/status VmRSS when available",
+            "sample_interval_seconds": RSS_SAMPLE_INTERVAL_SECONDS,
+            "sample_count": len(rss_samples),
+            "first_bytes": rss_samples[0] if rss_samples else None,
+            "median_bytes": statistics.median(rss_samples) if rss_samples else None,
+            "p95_nearest_rank_bytes": percentile(rss_samples, 0.95) if rss_samples else None,
+            "max_bytes": max(rss_samples) if rss_samples else None,
+            "last_bytes": rss_samples[-1] if rss_samples else None,
+            "last_minus_first_bytes": (rss_samples[-1] - rss_samples[0]) if rss_samples else None,
+        },
         "event_counts": event_counts,
+        "event_count_policy": {
+            "max_named_event_types": collector.event_type_capacity,
+            "overflow_bucket": "other",
+            "event_name_limit_characters": 64,
+        },
         "search_metrics_samples": len(metrics),
+        "search_metrics_samples_observed": collector.metric_samples_seen,
+        "search_metrics_sampling": {
+            "method": "deterministic_reservoir",
+            "capacity": collector.metric_capacity,
+            "seed": 0,
+        },
         "timing_distributions": distributions,
+        "cumulative_timing_snapshots": {
+            field: {
+                "value": collector.last_metrics.get(field),
+                "unit": "microseconds",
+                "meaning": "Cumulative session time waiting for Stratum frames outside search calls.",
+            }
+            for field in CUMULATIVE_TIMING_FIELDS
+            if field in collector.last_metrics
+        },
         "timing_interpretation": {
             "active_search_us": "CPU search time or GPU kernel time; unavailable values are omitted.",
             "backend_wall_us": "One search call wall time, including cancellation/child process work.",
-            "job_wait_us": "Cumulative wait for Stratum frames outside search calls.",
+            "job_wait_us": "Cumulative session timing; emitted separately from per-search distributions.",
             "worker_socket_poll_wait_us": "Wait intervals overlapping worker execution.",
             "unclassified_search_window_us": "Search wall time outside the interval union of worker and socket waits.",
             "measured_overlap_us": "Overlap between worker execution and socket polling; do not add timing categories as if exclusive.",
@@ -318,6 +486,7 @@ def main() -> int:
         "output": str(output),
         "device": args.device,
         "search_metrics_samples": len(metrics),
+        "search_metrics_samples_observed": collector.metric_samples_seen,
         "summary": record["summary"],
         "timing_distributions": distributions,
     }, indent=2, sort_keys=True))
