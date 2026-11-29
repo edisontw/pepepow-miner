@@ -45,6 +45,11 @@ if(BUILD_TESTING)
   set_tests_properties(desktop_alpha_cli_process_smoke PROPERTIES
     TIMEOUT 8
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+  add_test(NAME desktop_alpha_cli_exit_smoke
+    COMMAND pepepow-desktop-alpha --self-test-cli-exit "$<TARGET_FILE:desktop-alpha-fake-cli>")
+  set_tests_properties(desktop_alpha_cli_exit_smoke PROPERTIES
+    TIMEOUT 10
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
   if(PEPEPOW_ENABLE_LIVE_POOL_MINER)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
