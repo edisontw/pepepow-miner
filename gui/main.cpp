@@ -130,6 +130,8 @@ class DesktopTranslator final : public QTranslator {
         {QStringLiteral("Connection failed (%1: %2)%3"), QStringLiteral("連線失敗（%1：%2）%3")},
         {QStringLiteral("Reconnecting in %1 ms (retry %2)%3"), QStringLiteral("將於 %1 毫秒後重試連線（第 %2 次）%3")},
         {QStringLiteral("Connection retry limit reached. %1"), QStringLiteral("已達連線重試上限。%1")},
+        {QStringLiteral("Mining stopped after a protocol or search failure; review the event log.%1"),
+         QStringLiteral("挖礦因通訊協定或搜尋錯誤停止；請查看事件記錄。%1")},
         {QStringLiteral("Searching job %1%2"), QStringLiteral("正在搜尋工作 %1%2")},
         {QStringLiteral("New job received%1"), QStringLiteral("已收到新工作%1")},
         {QStringLiteral("%1 H/s%2"), QStringLiteral("%1 H/s%2")},
@@ -442,7 +444,8 @@ class MainWindow final : public QMainWindow {
   }
 
   bool run_cli_reconnect_self_test(const QString& fake_executable,
-                                   bool expect_traditional_chinese = false) {
+                                   bool expect_traditional_chinese = false,
+                                   bool expect_search_failure = false) {
     auto* start = findChild<QPushButton*>(QStringLiteral("startButton"));
     auto* stop = findChild<QPushButton*>(QStringLiteral("stopButton"));
     auto* log = findChild<QPlainTextEdit*>(QStringLiteral("eventLog"));
@@ -454,7 +457,9 @@ class MainWindow final : public QMainWindow {
       return false;
     }
     backend_selector_->setCurrentIndex(backend_selector_->findData(QStringLiteral("cli")));
-    endpoint_->setText(QStringLiteral("stratum+tcp://127.0.0.1:39334"));
+    endpoint_->setText(expect_search_failure
+        ? QStringLiteral("stratum+tcp://127.0.0.1:39335")
+        : QStringLiteral("stratum+tcp://127.0.0.1:39334"));
     payout->setText(QStringLiteral("synthetic-public-address"));
     extranonce2_->setText(QStringLiteral("a1b2c3d4"));
     cpu_executable_->setText(fake_executable);
@@ -463,15 +468,20 @@ class MainWindow final : public QMainWindow {
 
     QEventLoop loop;
     QTimer poll;
-    bool saw_retry_status = false;
+    bool saw_retry_one_status = false;
+    bool saw_retry_two_status = false;
     poll.setInterval(5);
     QObject::connect(&poll, &QTimer::timeout, &loop, [&] {
-      const auto retry_status = expect_traditional_chinese
-          ? QStringLiteral("將於 100 毫秒後重試連線")
+      const auto retry_one_status = expect_traditional_chinese
+          ? QStringLiteral("第 1 次")
           : QStringLiteral("Reconnecting in 100 ms (retry 1)");
-      saw_retry_status = saw_retry_status || status->text().contains(retry_status);
+      const auto retry_two_status = expect_traditional_chinese
+          ? QStringLiteral("第 2 次")
+          : QStringLiteral("Reconnecting in 200 ms (retry 2)");
+      saw_retry_one_status = saw_retry_one_status || status->text().contains(retry_one_status);
+      saw_retry_two_status = saw_retry_two_status || status->text().contains(retry_two_status);
       if (start->isEnabled() && log->toPlainText().contains(
-              QStringLiteral("\"stop_reason\":\"transport_or_protocol\"")))
+              QStringLiteral("\"event\":\"summary\"")))
         loop.quit();
     });
     QTimer::singleShot(0, start, &QPushButton::click);
@@ -484,13 +494,32 @@ class MainWindow final : public QMainWindow {
     const auto expected_status = expect_traditional_chinese
         ? QStringLiteral("已達連線重試上限。")
         : QStringLiteral("Connection retry limit reached.");
+    const auto expected_search_failure_status = expect_traditional_chinese
+        ? QStringLiteral("挖礦因通訊協定或搜尋錯誤停止；請查看事件記錄。")
+        : QStringLiteral("Mining stopped after a protocol or search failure; review the event log.");
+    const bool events_are_search_failure =
+        events.contains(QStringLiteral("\"event\":\"connected\"")) &&
+        events.contains(QStringLiteral("\"event\":\"authorized\"")) &&
+        events.contains(QStringLiteral("\"stop_reason\":\"transport_or_protocol\"")) &&
+        !events.contains(QStringLiteral("\"event\":\"connect_failed\"")) &&
+        !events.contains(QStringLiteral("\"event\":\"retry_wait\""));
+    if (expect_search_failure) {
+      const bool passed = start->isEnabled() && !stop->isEnabled() &&
+          events_are_search_failure && status->text().contains(expected_search_failure_status) &&
+          !status->text().contains(expected_status) &&
+          !events.contains(QStringLiteral("synthetic-public-address"));
+      if (!passed)
+        std::fprintf(stderr, "CLI search failure self-test status: %s\nCLI events: %s\n",
+                     status->text().toUtf8().constData(), events.toUtf8().constData());
+      return passed;
+    }
     const bool passed = start->isEnabled() && !stop->isEnabled() &&
         events.contains(QStringLiteral("\"event\":\"connected\"")) &&
         events.contains(QStringLiteral("\"event\":\"authorized\"")) &&
         events.contains(QStringLiteral("\"event\":\"connect_failed\"")) &&
         events.contains(QStringLiteral("\"event\":\"retry_wait\"")) &&
         events.contains(QStringLiteral("\"stop_reason\":\"transport_or_protocol\"")) &&
-        saw_retry_status && status->text().contains(expected_status) &&
+        saw_retry_one_status && saw_retry_two_status && status->text().contains(expected_status) &&
         status->text().contains(QStringLiteral("refused")) &&
         !events.contains(QStringLiteral("synthetic-public-address"));
     if (!passed)
@@ -994,7 +1023,6 @@ class MainWindow final : public QMainWindow {
     } else if (name == QStringLiteral("connected")) {
       cli_terminal_status_.clear();
       last_cli_failure_status_.clear();
-      cli_retry_count_ = 0;
       status_->setText(tr("Connected") + suffix);
     } else if (name == QStringLiteral("authorized")) {
       status_->setText(tr("Authorized") + suffix);
@@ -1036,8 +1064,11 @@ class MainWindow final : public QMainWindow {
         const auto stop_reason = event.value(QStringLiteral("stop_reason")).toString();
         if (stop_reason == QStringLiteral("connect_failed") ||
             stop_reason == QStringLiteral("transport_or_protocol")) {
-          cli_terminal_status_ = tr("Connection retry limit reached. %1")
-              .arg(last_cli_failure_status_);
+          cli_terminal_status_ = last_cli_failure_status_.isEmpty()
+              ? tr("Mining stopped after a protocol or search failure; review the event log.%1")
+                    .arg(suffix)
+              : tr("Connection retry limit reached. %1")
+                    .arg(last_cli_failure_status_);
         }
       } else {
         status_->setText(tr("Stopped (mock simulation)"));
@@ -1357,6 +1388,8 @@ int main(int argc, char** argv) {
       arguments.indexOf(QStringLiteral("--self-test-cli-reconnect"));
   const bool cli_reconnect_self_test = cli_reconnect_test_index >= 0 &&
                                        cli_reconnect_test_index + 1 < arguments.size();
+  const bool cli_search_failure_self_test =
+      arguments.contains(QStringLiteral("--self-test-search-failure"));
   const auto handshake_test_index = arguments.indexOf(QStringLiteral("--self-test-cli-handshake"));
   const bool handshake_self_test = handshake_test_index >= 0 &&
                                    handshake_test_index + 2 < arguments.size();
@@ -1395,7 +1428,8 @@ int main(int argc, char** argv) {
   if (cli_reconnect_self_test) {
     window.show();
     const bool passed = window.run_cli_reconnect_self_test(
-        arguments.at(cli_reconnect_test_index + 1), force_traditional_chinese);
+        arguments.at(cli_reconnect_test_index + 1), force_traditional_chinese,
+        cli_search_failure_self_test);
     if (!passed) std::fprintf(stderr, "CLI reconnect self-test failed\n");
     return passed ? 0 : 1;
   }
