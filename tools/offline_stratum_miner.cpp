@@ -465,13 +465,22 @@ std::string json_escape(std::string_view value) {
   return escaped;
 }
 
+std::string json_quote(std::string_view value) {
+  std::string quoted;
+  quoted.reserve(value.size() + 2U);
+  quoted.push_back('"');
+  quoted += json_escape(value);
+  quoted.push_back('"');
+  return quoted;
+}
+
 void emit_work_received_events(const OfflineStratumController::WorkEvents& incoming,
                                const OfflineStratumController& controller,
                                std::uint64_t connection_generation) {
   for (const auto& transition : incoming.transitions) {
     event(transition.event,
-          "\"job_id\":\"" + json_escape(transition.job_id) +
-          "\",\"job_generation\":" + std::to_string(transition.generation) +
+          "\"job_id\":" + json_quote(transition.job_id) +
+          ",\"job_generation\":" + std::to_string(transition.generation) +
           ",\"connection_generation\":" + std::to_string(connection_generation) +
           ",\"difficulty\":" + std::to_string(transition.difficulty) +
           ",\"clean_jobs\":" + (transition.event == "job_transition"
@@ -484,8 +493,8 @@ void emit_work_received_events(const OfflineStratumController::WorkEvents& incom
   std::string fields = "\"applied\":" + std::to_string(incoming.applied) +
       ",\"connection_generation\":" + std::to_string(connection_generation);
   if (active)
-    fields += ",\"job_id\":\"" + json_escape(active->id) +
-        "\",\"job_generation\":" + std::to_string(active->generation);
+    fields += ",\"job_id\":" + json_quote(active->id) +
+        ",\"job_generation\":" + std::to_string(active->generation);
   event("work_received", fields);
 }
 
@@ -751,7 +760,7 @@ int mine_session(Socket socket, OfflineStratumController& controller,
       cursor_work_identity = live_work_identity(
           controller, *job, transport, initial_extranonce2, options.wire_scale);
       if (cursor_work_identity.empty()) {
-        event("nonce_cursor_error", "\"job_id\":\"" + job->id + "\"");
+        event("nonce_cursor_error", "\"job_id\":" + json_quote(job->id));
         totals.terminal_stop_reason = "nonce_cursor_error";
         exit_code = 3;
         failed = true;
@@ -761,7 +770,7 @@ int mine_session(Socket socket, OfflineStratumController& controller,
           totals.live_nonce_progress->work_identity == cursor_work_identity) {
         extranonce2 = totals.live_nonce_progress->extranonce2;
         if (!nonce_cursor.restore_next_nonce(totals.live_nonce_progress->next_nonce)) {
-          event("nonce_cursor_error", "\"job_id\":\"" + job->id + "\"");
+          event("nonce_cursor_error", "\"job_id\":" + json_quote(job->id));
           totals.terminal_stop_reason = "nonce_cursor_error";
           exit_code = 3;
           failed = true;
@@ -775,7 +784,7 @@ int mine_session(Socket socket, OfflineStratumController& controller,
     }
     if (options.live_pool && nonce_cursor.exhausted()) {
       if (!pepepow::increment_stratum_extranonce2(extranonce2)) {
-        event("nonce_space_exhausted", "\"job_id\":\"" + job->id + "\"");
+        event("nonce_space_exhausted", "\"job_id\":" + json_quote(job->id));
         totals.terminal_stop_reason = "nonce_space_exhausted";
         exit_code = 3;
         failed = true;
@@ -783,7 +792,7 @@ int mine_session(Socket socket, OfflineStratumController& controller,
       }
       nonce_cursor.reset();
       save_live_nonce_progress();
-      event("extranonce2_advanced", "\"job_id\":\"" + job->id + "\"");
+      event("extranonce2_advanced", "\"job_id\":" + json_quote(job->id));
     }
 
     std::uint32_t batch_start = options.start;
@@ -791,7 +800,7 @@ int mine_session(Socket socket, OfflineStratumController& controller,
     if (options.live_pool) {
       const auto batch = nonce_cursor.reserve(options.count);
       if (!batch) {
-        event("nonce_cursor_error", "\"job_id\":\"" + job->id + "\"");
+        event("nonce_cursor_error", "\"job_id\":" + json_quote(job->id));
         totals.terminal_stop_reason = "nonce_cursor_error";
         exit_code = 3;
         failed = true;
@@ -856,7 +865,7 @@ int mine_session(Socket socket, OfflineStratumController& controller,
       });
       finished.store(true, std::memory_order_release);
     });
-    event("search_started", "\"job_id\":\"" + job->id + "\",\"generation\":" +
+    event("search_started", "\"job_id\":" + json_quote(job->id) + ",\"generation\":" +
                                 std::to_string(job->generation) +
                                 ",\"job_generation\":" + std::to_string(job->generation) +
                                 ",\"connection_generation\":" + std::to_string(generation));
@@ -890,7 +899,7 @@ int mine_session(Socket socket, OfflineStratumController& controller,
       emit_work_received_events(incoming, controller, generation);
       if (!controller.session().jobs().can_submit(*job)) {
         cancel.store(true, std::memory_order_release);
-        event("search_cancel_requested", "\"job_id\":\"" + job->id + "\"");
+        event("search_cancel_requested", "\"job_id\":" + json_quote(job->id));
         break;
       }
     }
@@ -990,7 +999,7 @@ int mine_session(Socket socket, OfflineStratumController& controller,
     if (Clock::now() >= search_deadline &&
         (failed || controller.session().jobs().can_submit(*job))) {
       event(options.live_pool ? "runtime_limit" : "timeout",
-            "\"job_id\":\"" + job->id + "\"");
+            "\"job_id\":" + json_quote(job->id));
       exit_code = 4;
       failed = true;
     }
@@ -1017,7 +1026,7 @@ int mine_session(Socket socket, OfflineStratumController& controller,
     if (stop_requested) break;
     if (Clock::now() >= search_deadline &&
         (failed || controller.session().jobs().can_submit(*job))) {
-      event("timeout", "\"job_id\":\"" + job->id + "\"");
+      event("timeout", "\"job_id\":" + json_quote(job->id));
       exit_code = 4;
       failed = true;
     }
@@ -1025,15 +1034,15 @@ int mine_session(Socket socket, OfflineStratumController& controller,
     if (!controller.session().jobs().can_submit(*job)) {
       ++totals.stale;
       attempted_job_generation = job->generation;
-      event("stale_candidate", "\"job_id\":\"" + job->id +
-                                "\",\"search_status\":\"" +
+      event("stale_candidate", "\"job_id\":" + json_quote(job->id) +
+                                ",\"search_status\":\"" +
                                 std::string(search_status_name(search_status)) +
                                 "\",\"stale_candidates\":" +
                                 std::to_string(totals.stale));
       continue;
     }
     if (search_status == SearchStatus::Timeout) {
-      event("timeout", "\"job_id\":\"" + job->id + "\"");
+      event("timeout", "\"job_id\":" + json_quote(job->id));
       exit_code = 4;
       failed = true;
       break;
@@ -1046,19 +1055,19 @@ int mine_session(Socket socket, OfflineStratumController& controller,
     if (search_status == SearchStatus::Exhausted) {
       if (options.live_pool) {
         if (!nonce_cursor.advance_exhausted_batch(batch_count)) {
-          event("nonce_cursor_error", "\"job_id\":\"" + job->id + "\"");
+          event("nonce_cursor_error", "\"job_id\":" + json_quote(job->id));
           totals.terminal_stop_reason = "nonce_cursor_error";
           exit_code = 3;
           failed = true;
           break;
         }
         save_live_nonce_progress();
-        event("nonce_batch_exhausted", "\"job_id\":\"" + job->id +
-                                         "\",\"next_nonce\":" +
+        event("nonce_batch_exhausted", "\"job_id\":" + json_quote(job->id) +
+                                         ",\"next_nonce\":" +
                                          std::to_string(nonce_cursor.next_nonce()));
       } else {
         attempted_job_generation = job->generation;
-        event("range_exhausted", "\"job_id\":\"" + job->id + "\"");
+        event("range_exhausted", "\"job_id\":" + json_quote(job->id));
       }
       continue;
     }
@@ -1077,7 +1086,7 @@ int mine_session(Socket socket, OfflineStratumController& controller,
       break;
     }
     if (options.live_pool && !nonce_cursor.advance_after_candidate(candidate->nonce)) {
-      event("nonce_cursor_error", "\"job_id\":\"" + job->id + "\"");
+      event("nonce_cursor_error", "\"job_id\":" + json_quote(job->id));
       totals.terminal_stop_reason = "nonce_cursor_error";
       exit_code = 3;
       failed = true;
@@ -1087,7 +1096,7 @@ int mine_session(Socket socket, OfflineStratumController& controller,
 
     const auto share_correlation_id = "share-" +
         std::to_string(++share_correlation_sequence);
-    event("candidate", "\"job_id\":\"" + job->id + "\",\"job_generation\":" +
+    event("candidate", "\"job_id\":" + json_quote(job->id) + ",\"job_generation\":" +
                        std::to_string(job->generation) +
                        ",\"connection_generation\":" + std::to_string(generation) +
                        ",\"share_correlation_id\":\"" + share_correlation_id +
@@ -1107,8 +1116,8 @@ int mine_session(Socket socket, OfflineStratumController& controller,
     if (duplicate) {
       if (!options.live_pool) attempted_job_generation = job->generation;
       event("duplicate_candidate", "\"share_correlation_id\":\"" +
-            share_correlation_id + "\",\"job_id\":\"" + job->id +
-            "\",\"job_generation\":" + std::to_string(job->generation));
+            share_correlation_id + "\",\"job_id\":" + json_quote(job->id) +
+            ",\"job_generation\":" + std::to_string(job->generation));
       continue;
     }
 
@@ -1143,8 +1152,8 @@ int mine_session(Socket socket, OfflineStratumController& controller,
       if (failed || stop_requested) break;
       if (candidate_stale) {
         ++totals.stale;
-        event("stale_candidate", "\"job_id\":\"" + job->id +
-                                  "\",\"share_correlation_id\":\"" + share_correlation_id +
+        event("stale_candidate", "\"job_id\":" + json_quote(job->id) +
+                                  ",\"share_correlation_id\":\"" + share_correlation_id +
                                   "\",\"stale_candidates\":" +
                                   std::to_string(totals.stale));
         continue;
@@ -1176,8 +1185,8 @@ int mine_session(Socket socket, OfflineStratumController& controller,
       if (!controller.session().jobs().can_submit(*job)) {
         ++totals.stale;
         if (!options.live_pool) attempted_job_generation = job->generation;
-        event("stale_candidate", "\"job_id\":\"" + job->id +
-                                  "\",\"search_status\":\"found\","
+        event("stale_candidate", "\"job_id\":" + json_quote(job->id) +
+                                  ",\"search_status\":\"found\","
                                   "\"stale_candidates\":" +
                                   std::to_string(totals.stale));
         continue;
@@ -1190,8 +1199,8 @@ int mine_session(Socket socket, OfflineStratumController& controller,
       totals.ambiguous_submission_bytes += key.size();
       totals.ambiguous_submissions.insert(key);
     }
-    event("submit_request", "\"job_id\":\"" + job->id +
-          "\",\"job_generation\":" + std::to_string(job->generation) +
+    event("submit_request", "\"job_id\":" + json_quote(job->id) +
+          ",\"job_generation\":" + std::to_string(job->generation) +
           ",\"connection_generation\":" + std::to_string(generation) +
           ",\"share_correlation_id\":\"" + share_correlation_id +
           "\",\"nonce\":\"" + nonce_hex(candidate->nonce) +
@@ -1199,7 +1208,7 @@ int mine_session(Socket socket, OfflineStratumController& controller,
     const auto submit_deadline = (std::min)(Clock::now() + request_budget, runtime_deadline);
     if (!send_before(socket, *submit, submit_deadline, stop_requested)) {
       event("submit_outcome_unknown", "\"reason\":\"unknown\",\"stage\":\"write\""
-            ",\"job_id\":\"" + job->id + "\",\"job_generation\":" +
+            ",\"job_id\":" + json_quote(job->id) + ",\"job_generation\":" +
             std::to_string(job->generation) + ",\"connection_generation\":" +
             std::to_string(generation) + ",\"share_correlation_id\":\"" +
             share_correlation_id + "\"");
@@ -1210,7 +1219,7 @@ int mine_session(Socket socket, OfflineStratumController& controller,
     }
     if (!options.live_pool) attempted_job_generation = job->generation;
     else next_submit_at = Clock::now() + std::chrono::milliseconds(options.submit_interval_ms);
-    event("submit_sent", "\"job_id\":\"" + job->id + "\",\"nonce\":\"" +
+    event("submit_sent", "\"job_id\":" + json_quote(job->id) + ",\"nonce\":\"" +
                           nonce_hex(candidate->nonce) + "\",\"job_generation\":" +
                           std::to_string(job->generation) + ",\"connection_generation\":" +
                           std::to_string(generation) + ",\"share_correlation_id\":\"" +
@@ -1224,7 +1233,7 @@ int mine_session(Socket socket, OfflineStratumController& controller,
       if (!receive_event(socket, controller, generation, incoming, submit_deadline)) {
         if (!share_response_observed)
           event("submit_outcome_unknown", "\"reason\":\"unknown\",\"stage\":\"response_wait\""
-                ",\"job_id\":\"" + job->id + "\",\"job_generation\":" +
+                ",\"job_id\":" + json_quote(job->id) + ",\"job_generation\":" +
                 std::to_string(job->generation) + ",\"connection_generation\":" +
                 std::to_string(generation) + ",\"share_correlation_id\":\"" +
                 share_correlation_id + "\",\"submit_response_wait_us\":" +
@@ -1240,7 +1249,7 @@ int mine_session(Socket socket, OfflineStratumController& controller,
               std::to_string(response_wait_us));
         event("share_accepted", "\"count\":" + std::to_string(incoming.shares_accepted) +
                                  ",\"wire_difficulty\":" + std::to_string(job->difficulty) +
-                                 ",\"job_id\":\"" + job->id + "\",\"job_generation\":" +
+                                 ",\"job_id\":" + json_quote(job->id) + ",\"job_generation\":" +
                                  std::to_string(job->generation) +
                                  ",\"connection_generation\":" + std::to_string(generation) +
                                  ",\"share_correlation_id\":\"" + share_correlation_id + "\"");
@@ -1257,8 +1266,8 @@ int mine_session(Socket socket, OfflineStratumController& controller,
               ",\"share_correlation_id\":\"" + share_correlation_id +
               "\",\"submit_response_wait_us\":" + std::to_string(response_wait_us));
         event("share_rejected", "\"count\":" + std::to_string(incoming.shares_rejected) +
-              ",\"code\":\"unknown\",\"reason\":\"unknown\",\"job_id\":\"" +
-              job->id + "\",\"job_generation\":" + std::to_string(job->generation) +
+              ",\"code\":\"unknown\",\"reason\":\"unknown\",\"job_id\":" +
+              json_quote(job->id) + ",\"job_generation\":" + std::to_string(job->generation) +
               ",\"connection_generation\":" + std::to_string(generation) +
               ",\"share_correlation_id\":\"" + share_correlation_id + "\"");
         share_response_observed = true;
@@ -1270,8 +1279,8 @@ int mine_session(Socket socket, OfflineStratumController& controller,
               ",\"share_correlation_id\":\"" + share_correlation_id +
               "\",\"submit_response_wait_us\":" + std::to_string(response_wait_us));
         event("share_pool_error", "\"count\":" + std::to_string(incoming.shares_pool_errors) +
-              ",\"reason\":\"pool_error\",\"job_id\":\"" + job->id +
-              "\",\"job_generation\":" + std::to_string(job->generation) +
+              ",\"reason\":\"pool_error\",\"job_id\":" + json_quote(job->id) +
+              ",\"job_generation\":" + std::to_string(job->generation) +
               ",\"connection_generation\":" + std::to_string(generation) +
               ",\"share_correlation_id\":\"" + share_correlation_id + "\"");
         share_response_observed = true;
@@ -1309,8 +1318,8 @@ int mine_session(Socket socket, OfflineStratumController& controller,
       }
     }
     if (failed) break;
-    event("submit_metrics", "\"job_id\":\"" + job->id +
-          "\",\"job_generation\":" + std::to_string(job->generation) +
+    event("submit_metrics", "\"job_id\":" + json_quote(job->id) +
+          ",\"job_generation\":" + std::to_string(job->generation) +
           ",\"connection_generation\":" + std::to_string(generation) +
           ",\"share_correlation_id\":\"" + share_correlation_id +
           "\",\"submit_schedule_wait_us\":" + std::to_string(submit_schedule_wait_us) +
@@ -1329,7 +1338,7 @@ int mine_session(Socket socket, OfflineStratumController& controller,
         counters.pool_errors == counters_before.pool_errors) {
       if (!share_response_observed)
         event("submit_outcome_unknown", "\"reason\":\"unknown\",\"stage\":\"response_accounting\""
-              ",\"job_id\":\"" + job->id + "\",\"job_generation\":" +
+              ",\"job_id\":" + json_quote(job->id) + ",\"job_generation\":" +
               std::to_string(job->generation) + ",\"connection_generation\":" +
               std::to_string(generation) + ",\"share_correlation_id\":\"" +
               share_correlation_id + "\"");

@@ -569,15 +569,16 @@ def main():
             # set_difficulty applies to the following notify. The replacement
             # uses the frozen pool fixture, whose nonce 2 digest is independently
             # recorded in pool-loopback-expected.json.
+            accepted_job_id = r'accepted-"quote\path'
             switch_started = time.perf_counter()
             peer.sendall(
                 b'{"id":null,"method":"mining.set_difficulty","params":[98.304]}\n'
-                + notify_for(notify_template, "accepted-job")
+                + notify_for(notify_template, accepted_job_id)
             )
             difficulty_update = until(lambda item: item.get("event") == "difficulty_update")
             assert difficulty_update["difficulty"] == 98.304
             transition = until(lambda item: item.get("event") == "job_transition" and
-                               item.get("job_id") == "accepted-job")
+                               item.get("job_id") == accepted_job_id)
             assert transition["clean_jobs"] is True
             until(lambda item: item.get("event") == "search_cancel_requested" and
                  item.get("job_id") == current_job)
@@ -592,7 +593,7 @@ def main():
             assert len(stale_switch_latencies_ms) == 33
             assert max(stale_switch_latencies_ms) < 2000, stale_switch_latencies_ms
             accepted_candidate = until(lambda item: item.get("event") == "candidate" and
-                                       item.get("job_id") == "accepted-job")
+                                       item.get("job_id") == accepted_job_id)
             accepted_correlation = accepted_candidate["share_correlation_id"]
             assert accepted_candidate["nonce"] == f'{expected["expected_nonce"]:08x}'
             assert accepted_candidate["header_hex"] == expected["header_hex"]
@@ -602,7 +603,7 @@ def main():
             assert accepted_submit == {
                 "id": 3,
                 "method": "mining.submit",
-                "params": ["mock.worker", "accepted-job", extranonce2,
+                "params": ["mock.worker", accepted_job_id, extranonce2,
                            ntime, f'{expected["expected_nonce"]:08x}'],
             }
             accepted_request = until(lambda item: item.get("event") == "submit_request" and
