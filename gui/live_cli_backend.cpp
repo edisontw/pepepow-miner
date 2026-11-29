@@ -1,5 +1,6 @@
 #include "live_cli_backend.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -63,7 +64,7 @@ LiveCliBackend::LiveCliBackend(EventHandler event_handler,
   QObject::connect(&process_, &QProcess::errorOccurred, this,
                    [this](QProcess::ProcessError error) {
     if (error != QProcess::FailedToStart || finished_callback_sent_) return;
-    emit_diagnostic(QStringLiteral("Miner process failed to start: %1")
+    emit_diagnostic(QCoreApplication::translate("LiveCliBackend", "Miner process failed to start: %1")
                         .arg(process_.errorString()));
     finished_callback_sent_ = true;
     login_for_redaction_.clear();
@@ -73,11 +74,11 @@ LiveCliBackend::LiveCliBackend(EventHandler event_handler,
 
 bool LiveCliBackend::start(const LiveCliSettings& settings) {
   if (is_running()) {
-    emit_diagnostic(QStringLiteral("A miner process is already running."));
+    emit_diagnostic(QCoreApplication::translate("LiveCliBackend", "A miner process is already running."));
     return false;
   }
   if (!stop_directory_.isValid()) {
-    emit_diagnostic(QStringLiteral("Cannot create a private stop-file directory."));
+    emit_diagnostic(QCoreApplication::translate("LiveCliBackend", "Cannot create a private stop-file directory."));
     return false;
   }
 
@@ -85,25 +86,25 @@ bool LiveCliBackend::start(const LiveCliSettings& settings) {
                               ? settings.cuda_executable : settings.cpu_executable;
   const QFileInfo executable(program);
   if (program.trimmed().isEmpty() || !executable.isFile()) {
-    emit_diagnostic(QStringLiteral("Select an existing miner executable for this device."));
+    emit_diagnostic(QCoreApplication::translate("LiveCliBackend", "Select an existing miner executable for this device."));
     return false;
   }
   if (settings.endpoint.trimmed().isEmpty() || settings.login.trimmed().isEmpty()) {
-    emit_diagnostic(QStringLiteral("Endpoint and public payout address are required."));
+    emit_diagnostic(QCoreApplication::translate("LiveCliBackend", "Endpoint and public payout address are required."));
     return false;
   }
   if (settings.mode != QStringLiteral("POOL") && settings.mode != QStringLiteral("SOLO")) {
-    emit_diagnostic(QStringLiteral("Select POOL or SOLO mode."));
+    emit_diagnostic(QCoreApplication::translate("LiveCliBackend", "Select POOL or SOLO mode."));
     return false;
   }
   if (settings.device == QStringLiteral("cuda")) {
     if (!QFileInfo(settings.cuda_engine).isFile() ||
         !QFileInfo(settings.cpu_oracle).isFile()) {
-      emit_diagnostic(QStringLiteral("CUDA mode requires an engine and CPU recheck executable."));
+      emit_diagnostic(QCoreApplication::translate("LiveCliBackend", "CUDA mode requires an engine and CPU recheck executable."));
       return false;
     }
   } else if (settings.device != QStringLiteral("cpu")) {
-    emit_diagnostic(QStringLiteral("Select CPU or NVIDIA CUDA."));
+    emit_diagnostic(QCoreApplication::translate("LiveCliBackend", "Select CPU or NVIDIA CUDA."));
     return false;
   }
   if (settings.threads < 1 || settings.threads > 256 ||
@@ -111,13 +112,13 @@ bool LiveCliBackend::start(const LiveCliSettings& settings) {
       settings.max_runtime_seconds < 10 || settings.max_runtime_seconds > 1800 ||
       settings.submit_interval_ms < 100 || settings.submit_interval_ms > 10000 ||
       settings.cuda_batch_size < 1 || settings.cuda_batch_size > 256) {
-    emit_diagnostic(QStringLiteral("One or more resource limits are outside CLI bounds."));
+    emit_diagnostic(QCoreApplication::translate("LiveCliBackend", "One or more resource limits are outside CLI bounds."));
     return false;
   }
 
   stop_file_path_ = QDir(stop_directory_.path()).filePath(QStringLiteral("stop.request"));
   if (QFileInfo::exists(stop_file_path_) && !QFile::remove(stop_file_path_)) {
-    emit_diagnostic(QStringLiteral("Cannot clear a stale stop request."));
+    emit_diagnostic(QCoreApplication::translate("LiveCliBackend", "Cannot clear a stale stop request."));
     return false;
   }
   stdout_buffer_.clear();
@@ -138,11 +139,11 @@ void LiveCliBackend::request_stop() {
   if (!is_running()) return;
   QFile stop_file(stop_file_path_);
   if (!stop_file.open(QIODevice::WriteOnly)) {
-    emit_diagnostic(QStringLiteral("Could not request cooperative stop; miner is still running."));
+    emit_diagnostic(QCoreApplication::translate("LiveCliBackend", "Could not request cooperative stop; miner is still running."));
     return;
   }
   stop_file.close();
-  emit_diagnostic(QStringLiteral("Cooperative stop requested."));
+  emit_diagnostic(QCoreApplication::translate("LiveCliBackend", "Cooperative stop requested."));
 }
 
 bool LiveCliBackend::is_running() const {
@@ -194,7 +195,7 @@ void LiveCliBackend::process_jsonl_line(const QByteArray& line) {
   QJsonParseError parse_error{};
   const auto document = QJsonDocument::fromJson(line, &parse_error);
   if (parse_error.error != QJsonParseError::NoError || !document.isObject()) {
-    emit_diagnostic(QStringLiteral("Miner emitted malformed JSONL; output line suppressed."));
+    emit_diagnostic(QCoreApplication::translate("LiveCliBackend", "Miner emitted malformed JSONL; output line suppressed."));
     return;
   }
   const auto input = document.object();
@@ -203,7 +204,7 @@ void LiveCliBackend::process_jsonl_line(const QByteArray& line) {
     if (input.contains(key)) safe.insert(key, input.value(key));
   }
   if (safe.value(QStringLiteral("event")).toString().isEmpty()) {
-    emit_diagnostic(QStringLiteral("Miner emitted an event without a name; output line suppressed."));
+    emit_diagnostic(QCoreApplication::translate("LiveCliBackend", "Miner emitted an event without a name; output line suppressed."));
     return;
   }
   safe.insert(QStringLiteral("backend"), QStringLiteral("cli"));
@@ -212,7 +213,7 @@ void LiveCliBackend::process_jsonl_line(const QByteArray& line) {
   QJsonParseError safe_error{};
   const auto safe_document = QJsonDocument::fromJson(serialized.toUtf8(), &safe_error);
   if (safe_error.error != QJsonParseError::NoError || !safe_document.isObject()) {
-    emit_diagnostic(QStringLiteral("Miner event was suppressed by the local redactor."));
+    emit_diagnostic(QCoreApplication::translate("LiveCliBackend", "Miner event was suppressed by the local redactor."));
     return;
   }
   if (event_handler_) event_handler_(safe_document.object());
