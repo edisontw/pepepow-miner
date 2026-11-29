@@ -2,6 +2,8 @@
 
 **Status snapshot: 2026-11-29 (Asia/Taipei), based on tested bundle main `5991c5b93ace6e7d91e28a2757b2d6e3708ce124` and follow-up Owner GUI events.** The Windows Desktop Alpha GUI Miner CLI backend now has POOL CPU/CUDA and SOLO CPU/CUDA results: 37/37 accepted, zero rejected events, and 22/22 CUDA CPU rechecks. These are bounded initial samples; G1, G2, and G4 remain unaccepted. The project remains pre-release and is not a supported miner.
 
+**Follow-up:** Desktop Alpha v0.1.2 telemetry and diagnostics were integrated in main [6b0d0c9](https://github.com/edisontw/pepepow-miner/commit/6b0d0c9572e44e0e232f50f2eaca3ae5a243b45c). The separate continuous RTX 3060 POOL run reported 258 accepted and 6 rejected responses; this does not change the gate status above.
+
 ## Canonical reading order
 
 | Document | Purpose |
@@ -12,6 +14,7 @@
 | [G0 validation plan](G0_TECHNICAL_VALIDATION.md) | G0 Technical Validation acceptance and its separate distribution boundary |
 | [Source audit](G0_SOURCE_AUDIT.md) | Pinned sources, candidate provenance, and license review |
 | [Implementation notes](G0_IMPLEMENTATION_NOTES.md) | Historical G0 harness and test records |
+| [Research library (English / Traditional Chinese)](research/README.md) | Historical research and separate English translations |
 | [Research ledger](RESEARCH_LEDGER.md) | Source review and unresolved assumptions |
 | [Architecture decisions](ARCHITECTURE.md) | CPU/Stratum/GUI/GPU architecture |
 | [Desktop Alpha decision](GUI_ALPHA_DECISION.md) | Qt mock prototype selection, process boundary, licensing limits, and pending G2 acceptance |
