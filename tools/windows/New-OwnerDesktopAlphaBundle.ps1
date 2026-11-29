@@ -1,0 +1,203 @@
+param(
+  [string]$BuildDirectory = "round24-gui-cli-stack",
+  [string]$CudaBuildDirectory = "cuda-gui-loopback",
+  [string]$OutputDirectory = "",
+  [string]$QtBin = "D:\Dev\msys64\ucrt64\bin"
+)
+
+$ErrorActionPreference = "Stop"
+$repoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot "..\.."))
+$buildRoot = [System.IO.Path]::GetFullPath((Join-Path $repoRoot "build"))
+$buildDirectoryPath = [System.IO.Path]::GetFullPath((Join-Path $buildRoot $BuildDirectory))
+$cudaBuildDirectoryPath = [System.IO.Path]::GetFullPath((Join-Path $buildRoot $CudaBuildDirectory))
+if ([string]::IsNullOrWhiteSpace($OutputDirectory)) {
+  $OutputDirectory = "desktop-alpha-owner-$((Get-Date).ToString('yyyyMMdd-HHmmss'))"
+}
+$outputPath = [System.IO.Path]::GetFullPath((Join-Path $buildRoot $OutputDirectory))
+$buildPrefix = $buildRoot.TrimEnd('\') + '\'
+if (-not $outputPath.StartsWith($buildPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+  throw "OutputDirectory must stay under the ignored build directory."
+}
+if (Test-Path -LiteralPath $outputPath) {
+  throw "Refusing to overwrite an existing Owner bundle: $outputPath"
+}
+
+$guiSource = Join-Path $buildDirectoryPath "gui\pepepow-desktop-alpha.exe"
+$cpuMinerSource = Join-Path $buildDirectoryPath "pepepow-live-cpu-miner.exe"
+$cudaMinerSource = Join-Path $buildDirectoryPath "pepepow-live-miner.exe"
+$cudaEngineSource = Join-Path $cudaBuildDirectoryPath "Release\pepepow-cuda-hoohash-search.exe"
+$cpuOracleSource = Join-Path $cudaBuildDirectoryPath "pepepow-hoohash-digest-core-oracle.exe"
+$requiredSources = @($guiSource, $cpuMinerSource, $cudaMinerSource, $cudaEngineSource, $cpuOracleSource)
+foreach ($source in $requiredSources) {
+  if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
+    throw "Required Alpha component is missing: $source"
+  }
+}
+
+$windeployqt = Join-Path $QtBin "windeployqt.exe"
+$objdump = Join-Path $QtBin "objdump.exe"
+if (-not (Test-Path -LiteralPath $windeployqt -PathType Leaf)) {
+  throw "windeployqt.exe was not found under QtBin: $QtBin"
+}
+if (-not (Test-Path -LiteralPath $objdump -PathType Leaf)) {
+  throw "objdump.exe was not found under QtBin: $QtBin"
+}
+$runtimeNames = @("libgcc_s_seh-1.dll", "libstdc++-6.dll", "libwinpthread-1.dll", "libcrypto-4-x64.dll")
+foreach ($name in $runtimeNames) {
+  if (-not (Test-Path -LiteralPath (Join-Path $QtBin $name) -PathType Leaf)) {
+    throw "Required MinGW/OpenSSL runtime DLL is missing: $(Join-Path $QtBin $name)"
+  }
+}
+$vcRuntimeNames = @("msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll")
+foreach ($name in $vcRuntimeNames) {
+  if (-not (Test-Path -LiteralPath (Join-Path $env:WINDIR "System32\$name") -PathType Leaf)) {
+    throw "The local Windows installation lacks required CUDA engine runtime: $name"
+  }
+}
+
+New-Item -ItemType Directory -Path $outputPath | Out-Null
+$binDirectory = Join-Path $outputPath "bin"
+$cudaDirectory = Join-Path $outputPath "cuda"
+New-Item -ItemType Directory -Path $binDirectory, $cudaDirectory | Out-Null
+Copy-Item -LiteralPath $guiSource -Destination $outputPath
+Copy-Item -LiteralPath $cpuMinerSource -Destination $binDirectory
+Copy-Item -LiteralPath $cudaMinerSource -Destination $binDirectory
+Copy-Item -LiteralPath $cudaEngineSource -Destination $cudaDirectory
+Copy-Item -LiteralPath $cpuOracleSource -Destination $cudaDirectory
+
+$previousPath = $env:PATH
+try {
+  $env:PATH = "$QtBin;$env:PATH"
+  & $windeployqt --release --compiler-runtime --no-translations --dir $outputPath `
+    (Join-Path $outputPath "pepepow-desktop-alpha.exe")
+  if ($LASTEXITCODE -ne 0) { throw "windeployqt failed with exit code $LASTEXITCODE" }
+} finally {
+  $env:PATH = $previousPath
+}
+
+foreach ($name in $runtimeNames) {
+  Copy-Item -LiteralPath (Join-Path $QtBin $name) -Destination $outputPath -Force
+  Copy-Item -LiteralPath (Join-Path $QtBin $name) -Destination $binDirectory -Force
+}
+foreach ($name in $vcRuntimeNames) {
+  Copy-Item -LiteralPath (Join-Path $env:WINDIR "System32\$name") -Destination $cudaDirectory -Force
+}
+
+# Qt's MinGW DLLs have their own runtime imports. windeployqt places the Qt DLLs
+# and plugins but does not copy every transitive MinGW dependency, so resolve
+# the PE import closure into the app directory. Windows and API-set DLLs remain
+# operating-system dependencies.
+$moduleQueue = [System.Collections.Generic.Queue[System.IO.FileInfo]]::new()
+$packagedNames = [System.Collections.Generic.HashSet[string]]::new(
+  [System.StringComparer]::OrdinalIgnoreCase)
+foreach ($file in Get-ChildItem -LiteralPath $outputPath -File -Recurse) {
+  $packagedNames.Add($file.Name) | Out-Null
+  if ($file.Extension -in @(".exe", ".dll")) { $moduleQueue.Enqueue($file) }
+}
+$rootDependencyNames = [System.Collections.Generic.List[string]]::new()
+while ($moduleQueue.Count -gt 0) {
+  $module = $moduleQueue.Dequeue()
+  $imports = & $objdump -p $module.FullName 2>$null
+  if ($LASTEXITCODE -ne 0) { throw "Could not inspect PE imports for $($module.Name)" }
+  foreach ($line in $imports) {
+    if ($line -notmatch "DLL Name:\s*(.+)$") { continue }
+    $dependency = $Matches[1].Trim()
+    if ($packagedNames.Contains($dependency) ||
+        $dependency.StartsWith("api-ms-win-", [System.StringComparison]::OrdinalIgnoreCase) ||
+        $dependency.StartsWith("ext-ms-win-", [System.StringComparison]::OrdinalIgnoreCase) ||
+        (Test-Path -LiteralPath (Join-Path $env:WINDIR "System32\$dependency"))) {
+      continue
+    }
+    $dependencySource = Join-Path $QtBin $dependency
+    if (-not (Test-Path -LiteralPath $dependencySource -PathType Leaf)) {
+      throw "Unresolved package dependency '$dependency' imported by $($module.Name)"
+    }
+    $dependencyTarget = Join-Path $outputPath $dependency
+    Copy-Item -LiteralPath $dependencySource -Destination $dependencyTarget
+    $dependencyFile = Get-Item -LiteralPath $dependencyTarget
+    $packagedNames.Add($dependency) | Out-Null
+    $rootDependencyNames.Add($dependency) | Out-Null
+    $moduleQueue.Enqueue($dependencyFile)
+  }
+}
+
+$sourceSha = (& git -C $repoRoot rev-parse HEAD).Trim()
+$bundleGuide = @"
+PEPEPOW Miner — Private Windows Desktop Alpha (Owner testing only)
+
+This local bundle is not an official release. Do not publish or redistribute it.
+Distribution License Compliance remains an independent pre-release gate.
+
+Start: double-click Start-OwnerDesktopAlpha.cmd, or run pepepow-desktop-alpha.exe.
+The application opens in Mock simulation mode and never starts mining automatically.
+To use a miner, select Miner CLI, choose POOL or SOLO, set the endpoint and public
+payout address, select CPU or NVIDIA CUDA, then press Start mining explicitly.
+
+The payout address is not saved by default. Enable “Remember public payout address
+on this device” only if you want it in local user settings. It is excluded from the
+event log and diagnostics. CUDA candidates continue to receive CPU full-digest recheck.
+
+Use Stop to request cooperative shutdown. Wait for the CLI process to exit before
+closing Windows or moving the folder. Keep the whole folder together; bin/ contains
+the CPU/CUDA CLI programs, and cuda/ contains the engine, CPU oracle, and VC runtime.
+The bundle includes MinGW/OpenSSL and Qt runtime DLLs for this private Alpha.
+CUDA requires a compatible NVIDIA display driver (which provides nvcuda.dll); no
+CUDA Toolkit installation or Toolkit PATH entry is required to run the bundle.
+
+Source commit at packaging: $sourceSha
+"@
+Set-Content -LiteralPath (Join-Path $outputPath "OWNER-TESTING.txt") -Value $bundleGuide -Encoding UTF8
+
+$requiredRelativePaths = @(
+  "pepepow-desktop-alpha.exe", "Qt6Core.dll", "Qt6Gui.dll", "Qt6Widgets.dll",
+  "platforms\qwindows.dll", "libgcc_s_seh-1.dll", "libstdc++-6.dll",
+  "bin\pepepow-live-cpu-miner.exe", "bin\pepepow-live-miner.exe",
+  "bin\libcrypto-4-x64.dll", "cuda\pepepow-cuda-hoohash-search.exe",
+  "cuda\pepepow-hoohash-digest-core-oracle.exe", "cuda\msvcp140.dll",
+  "cuda\vcruntime140.dll", "cuda\vcruntime140_1.dll"
+)
+$requiredRelativePaths += $rootDependencyNames
+$fileCheckLines = ($requiredRelativePaths | Sort-Object -Unique |
+  ForEach-Object { '  "%ALPHA_ROOT%' + $_ + '"' }) -join "`n"
+$launcherTemplate = @'
+@echo off
+setlocal
+set "ALPHA_ROOT=%~dp0"
+set "PATH=%ALPHA_ROOT%;%ALPHA_ROOT%bin;%ALPHA_ROOT%cuda;%PATH%"
+set "MISSING=0"
+for %%F in (
+__REQUIRED_ALPHA_FILES__
+) do if not exist "%%~F" (
+  echo Missing required Alpha file: %%~F
+  set "MISSING=1"
+)
+if "%MISSING%"=="1" (
+  echo Restore the complete Owner Alpha folder before starting it.
+  pause
+  exit /b 2
+)
+"%ALPHA_ROOT%pepepow-desktop-alpha.exe" %*
+set "ALPHA_EXIT=%ERRORLEVEL%"
+if not "%ALPHA_EXIT%"=="0" (
+  echo Desktop Alpha exited with code %ALPHA_EXIT%.
+  pause
+)
+exit /b %ALPHA_EXIT%
+'@
+$launcher = $launcherTemplate.Replace("__REQUIRED_ALPHA_FILES__", $fileCheckLines)
+Set-Content -LiteralPath (Join-Path $outputPath "Start-OwnerDesktopAlpha.cmd") -Value $launcher -Encoding ASCII
+
+$manifestPath = Join-Path $outputPath "SHA256SUMS.txt"
+$manifestLines = Get-ChildItem -LiteralPath $outputPath -File -Recurse |
+  Where-Object { $_.FullName -ne $manifestPath } |
+  Sort-Object FullName |
+  ForEach-Object {
+    $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+    $relative = $_.FullName.Substring($outputPath.Length).TrimStart('\')
+    "$hash  $relative"
+  }
+Set-Content -LiteralPath $manifestPath -Value $manifestLines -Encoding ASCII
+
+Write-Output "Owner Desktop Alpha bundle created: $outputPath"
+Write-Output "Source main: $sourceSha"
+Write-Output "Files: $((Get-ChildItem -LiteralPath $outputPath -File -Recurse).Count)"
