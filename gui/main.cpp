@@ -415,6 +415,70 @@ class MainWindow final : public QMainWindow {
     return passed;
   }
 
+  bool run_cli_cuda_handshake_self_test(const QString& miner_executable,
+                                        const QString& cuda_engine,
+                                        const QString& cpu_oracle,
+                                        const QString& endpoint) {
+    auto* start = findChild<QPushButton*>(QStringLiteral("startButton"));
+    auto* log = findChild<QPlainTextEdit*>(QStringLiteral("eventLog"));
+    auto* payout = findChild<QLineEdit*>(QStringLiteral("payoutAddressInput"));
+    if (!start || !log || !payout || !QFileInfo(miner_executable).isFile() ||
+        !QFileInfo(cuda_engine).isFile() || !QFileInfo(cpu_oracle).isFile() ||
+        endpoint.isEmpty()) {
+      std::fprintf(stderr, "CUDA CLI handshake self-test: required input missing\n");
+      return false;
+    }
+    backend_selector_->setCurrentIndex(backend_selector_->findData(QStringLiteral("cli")));
+    mode_->setCurrentIndex(mode_->findData(QStringLiteral("POOL")));
+    endpoint_->setText(endpoint);
+    payout->setText(QStringLiteral("synthetic-public-address"));
+    cuda_executable_->setText(miner_executable);
+    cuda_engine_->setText(cuda_engine);
+    cpu_oracle_->setText(cpu_oracle);
+    device_->setCurrentIndex(device_->findData(QStringLiteral("cuda")));
+    threads_->setValue(1);
+    response_goal_->setValue(1);
+    max_runtime_->setValue(30);
+    submit_interval_->setValue(1000);
+    cuda_batch_size_->setValue(1);
+
+    QEventLoop loop;
+    QTimer poll;
+    poll.setInterval(5);
+    QObject::connect(&poll, &QTimer::timeout, &loop, [&] {
+      const auto events = log->toPlainText();
+      if (events.contains(QStringLiteral("\"stop_reason\":\"response_goal\"")) &&
+          start->isEnabled())
+        loop.quit();
+    });
+    QTimer::singleShot(0, start, &QPushButton::click);
+    QTimer::singleShot(45000, &loop, &QEventLoop::quit);
+    poll.start();
+    loop.exec();
+    poll.stop();
+
+    const auto events = log->toPlainText();
+    const auto* status = findChild<QLabel*>(QStringLiteral("statusValue"));
+    const auto* accepted = findChild<QLabel*>(QStringLiteral("acceptedValue"));
+    const bool passed = start->isEnabled() &&
+        events.contains(QStringLiteral("\"event\":\"connected\"")) &&
+        events.contains(QStringLiteral("\"event\":\"authorized\"")) &&
+        events.contains(QStringLiteral("\"event\":\"candidate\"")) &&
+        events.contains(QStringLiteral("\"device\":\"cuda\"")) &&
+        events.contains(QStringLiteral("\"cpu_recheck\":\"passed\"")) &&
+        events.contains(QStringLiteral("\"event\":\"submit_sent\"")) &&
+        events.contains(QStringLiteral("\"event\":\"share_accepted\"")) &&
+        events.contains(QStringLiteral("\"stop_reason\":\"response_goal\"")) &&
+        !events.contains(QStringLiteral("synthetic-public-address")) &&
+        status && status->text().contains(QStringLiteral("0")) &&
+        accepted && accepted->text() == QStringLiteral("1");
+    if (!passed)
+      std::fprintf(stderr, "CUDA CLI handshake self-test status: %s\nCUDA CLI events: %s\n",
+                   status ? status->text().toUtf8().constData() : "missing",
+                   events.toUtf8().constData());
+    return passed;
+  }
+
  protected:
   void closeEvent(QCloseEvent* event) override {
     if (cli_backend_.is_running()) {
@@ -833,7 +897,12 @@ int main(int argc, char** argv) {
   const auto handshake_test_index = arguments.indexOf(QStringLiteral("--self-test-cli-handshake"));
   const bool handshake_self_test = handshake_test_index >= 0 &&
                                    handshake_test_index + 2 < arguments.size();
-  MainWindow window(!mock_self_test && !cli_self_test && !handshake_self_test);
+  const auto cuda_handshake_test_index =
+      arguments.indexOf(QStringLiteral("--self-test-cuda-cli-handshake"));
+  const bool cuda_handshake_self_test = cuda_handshake_test_index >= 0 &&
+                                        cuda_handshake_test_index + 4 < arguments.size();
+  MainWindow window(!mock_self_test && !cli_self_test && !handshake_self_test &&
+                    !cuda_handshake_self_test);
   if (mock_self_test) {
     window.set_mock_tick_interval_for_test(80);
     window.show();
@@ -851,6 +920,16 @@ int main(int argc, char** argv) {
     window.show();
     const bool passed = window.run_cli_handshake_self_test(
         arguments.at(handshake_test_index + 1), arguments.at(handshake_test_index + 2));
+    window.close();
+    return passed ? 0 : 1;
+  }
+  if (cuda_handshake_self_test) {
+    window.show();
+    const bool passed = window.run_cli_cuda_handshake_self_test(
+        arguments.at(cuda_handshake_test_index + 1),
+        arguments.at(cuda_handshake_test_index + 2),
+        arguments.at(cuda_handshake_test_index + 3),
+        arguments.at(cuda_handshake_test_index + 4));
     window.close();
     return passed ? 0 : 1;
   }

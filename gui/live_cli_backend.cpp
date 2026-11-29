@@ -24,6 +24,7 @@ QStringList safe_event_fields() {
       QStringLiteral("total_hashes"), QStringLiteral("elapsed_ms"),
       QStringLiteral("local_hashrate"), QStringLiteral("count"),
       QStringLiteral("wire_difficulty"), QStringLiteral("stop_reason"),
+      QStringLiteral("cpu_recheck"),
       QStringLiteral("pool_errors"), QStringLiteral("stale_candidates"),
       QStringLiteral("invalid"), QStringLiteral("class"),
       QStringLiteral("responses"), QStringLiteral("attempt"),
