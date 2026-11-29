@@ -28,7 +28,7 @@ This is a development-framework choice, not a redistribution clearance. Qt modul
 
 ## Reproducible prototype check
 
-The first mock prototype was built on native Windows 11 Pro x64 (build 26300) with MSYS2 UCRT64 GCC 16.2.0, CMake 4.5.1, and Qt 6.12.0. The `desktop_alpha_mock_smoke` CTest passed (1/1), exercising a simulated complete session, accepted/rejected event rendering, a second-session user stop, and payout-field exclusion from JSONL. A throwaway deployed copy also passed `--self-test-mock` with `PATH` restricted to Windows system directories; the deployed window rendered the full simulated event sequence. The Linux build has not been verified because the Ubuntu 24.04 WSL distribution was unavailable in this environment.
+The first mock prototype was built on native Windows 11 Pro x64 (build 26300) with MSYS2 UCRT64 GCC 16.2.0, CMake 4.5.1, and Qt 6.12.0. The `desktop_alpha_mock_smoke` CTest passed (1/1), exercising a simulated complete session, accepted/rejected event rendering, a second-session user stop, and payout-field exclusion from JSONL. A throwaway deployed copy also passed `--self-test-mock` with `PATH` restricted to Windows system directories; the deployed window rendered the full simulated event sequence. At that prototype stage, Linux had not been verified because Ubuntu 24.04 WSL was unavailable; later WSL evidence is recorded below.
 
 Example configuration with Qt available:
 
@@ -54,6 +54,14 @@ The synthetic harness option only avoids requiring the pinned hash reference for
 The current Windows native build passed five Desktop Alpha tests, including English and Traditional Chinese tray menus and a fake-process tray Stop that verifies cooperative shutdown. A non-offscreen Windows self-test found a native tray host and registered the tray icon. Separate CPU and RTX 3060 GUI-to-CLI loopbacks passed against `127.0.0.1`; the CUDA candidate's full 32-byte digest matched both the CLI CPU recheck and an independent pinned-Core oracle. This verifies the Windows GUI-to-CUDA process path, not a public-pool share or CUDA vendor-toolchain qualification.
 
 The WSL Ubuntu 24.04.4 Qt 6.4.2 GUI/CLI build and five offscreen tests passed. Those tests verify menu actions and localization only; WSL/offscreen does not establish that a Linux desktop exposes or displays a native tray host. The initial Windows Owner real POOL/SOLO CLI results are recorded separately. The v0.1.3 private Windows bundle now has relocation and restricted-PATH smoke evidence, while formal G1 acceptance, bare-metal Linux GUI, sleep/resume, and Distribution License Compliance remain open.
+
+## Desktop Alpha v0.1.3 WSL Linux validation (2026-11-30)
+
+The v0.1.3 branch head `4f768af081e03da03ce031b1865faa771fd763f4` built the pinned-Core CPU CLI, CUDA process wrapper, and Qt GUI in Ubuntu 24.04.4 LTS under WSL2. The environment used Linux 6.18.58.1, GCC/G++ 13.3.0, CMake 3.28.3, Ninja 1.11.1, Qt 6.4.2, OpenSSL 3.0.13, and Python 3.12.3. The pinned PePe-core and OpenLibm v0.8.7 builds were used. All 50 build targets succeeded and the full CTest suite passed 35/35 in 8.20 seconds.
+
+A 120-second CPU localhost-only high-difficulty Stratum session completed 4,047,360 hashes across 7,905 search samples, with zero accepted, rejected, stale, invalid, or pool-error events. The measured active rate was 35,458.8 H/s and the whole-session rate was 33,710.6 H/s (95.1% whole/active); cooperative stop completed in about 16 ms. The [WSL evidence record](VALIDATION_EVIDENCE/G4/desktop-alpha-v013-linux-wsl-2026-11-30.md) contains build details, timing percentiles, and limitations.
+
+This is Linux-userland build and loopback evidence under WSL2. Qt tests ran with the offscreen platform; no bare-metal Linux desktop or tray host was tested. WSL exposed the RTX 3060 to `nvidia-smi`, but `nvcc` was not installed, so no Linux CUDA kernel/device acceptance is claimed. The result does not complete G1 or G4 and does not explain the historical live-pool rate gap.
 
 ## Desktop Alpha v0.1.3 continuous-session diagnostics
 
