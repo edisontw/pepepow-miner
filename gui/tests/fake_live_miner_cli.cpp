@@ -32,10 +32,13 @@ int main(int argc, char** argv) {
   const auto stop_path = stop_index >= 0 && stop_index + 1 < arguments.size()
                              ? arguments.at(stop_index + 1) : QString();
   const auto environment = QProcessEnvironment::systemEnvironment();
+  const bool retry_failure_fixture = option_value(
+      arguments, QStringLiteral("--endpoint"),
+      QStringLiteral("stratum+tcp://127.0.0.1:39334"));
   const bool invocation_valid =
       arguments.size() >= 2 && arguments.at(1) == QStringLiteral("--mine") &&
-      option_value(arguments, QStringLiteral("--endpoint"),
-                   QStringLiteral("stratum+tcp://127.0.0.1:39333")) &&
+      (retry_failure_fixture || option_value(arguments, QStringLiteral("--endpoint"),
+                   QStringLiteral("stratum+tcp://127.0.0.1:39333"))) &&
       option_value(arguments, QStringLiteral("--login-env"),
                    QStringLiteral("PEPEPOW_GUI_LOGIN")) &&
       option_value(arguments, QStringLiteral("--extranonce2"),
@@ -51,6 +54,23 @@ int main(int argc, char** argv) {
   if (!invocation_valid) {
     std::fputs("fixture invocation invalid\n", stderr);
     return 2;
+  }
+
+  if (retry_failure_fixture) {
+    event("run_started", {{QStringLiteral("mode"), QStringLiteral("POOL")}});
+    event("connected", {{QStringLiteral("transport"), QStringLiteral("tcp")}});
+    event("authorized");
+    event("work_received");
+    event("connect_failed", {{QStringLiteral("stage"), QStringLiteral("connect")},
+                               {QStringLiteral("reason"), QStringLiteral("reset")},
+                               {QStringLiteral("attempt"), 2}});
+    event("retry_wait", {{QStringLiteral("backoff_ms"), 100}});
+    QThread::msleep(50);
+    event("connect_failed", {{QStringLiteral("stage"), QStringLiteral("connect")},
+                               {QStringLiteral("reason"), QStringLiteral("refused")},
+                               {QStringLiteral("attempt"), 3}});
+    event("summary", {{QStringLiteral("stop_reason"), QStringLiteral("transport_or_protocol")}});
+    return 1;
   }
 
   event("run_started", {{QStringLiteral("mode"), QStringLiteral("POOL")}});
