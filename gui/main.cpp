@@ -2,6 +2,7 @@
 #include <QAction>
 #include <QComboBox>
 #include <QCloseEvent>
+#include <QDir>
 #include <QEventLoop>
 #include <QFormLayout>
 #include <QFileDialog>
@@ -25,6 +26,7 @@
 #include <QStyle>
 #include <QSystemTrayIcon>
 #include <QTimer>
+#include <QTemporaryDir>
 #include <QTranslator>
 #include <QVBoxLayout>
 #include <QWidget>
@@ -37,6 +39,12 @@
 #include <utility>
 
 namespace {
+bool isolated_settings_test = false;
+
+QSettings::Format application_settings_format() {
+  return isolated_settings_test ? QSettings::IniFormat : QSettings::defaultFormat();
+}
+
 constexpr char simulation_banner[] =
     "MOCK BACKEND - simulation only; no mining and no network connection.";
 constexpr char live_cli_banner[] =
@@ -985,7 +993,12 @@ class MainWindow final : public QMainWindow {
   }
 
   void restore_settings() {
-    QSettings settings(QStringLiteral("PEPEPOW"), QStringLiteral("DesktopAlphaMock"));
+    QSettings settings(application_settings_format(), QSettings::UserScope,
+                       QStringLiteral("PEPEPOW"), QStringLiteral("DesktopAlphaMock"));
+    // Older builds persisted the CLI login with the rest of the UI settings.
+    // Remove it immediately and require the user to enter it for each session.
+    settings.remove(QStringLiteral("payoutAddress"));
+    settings.sync();
     {
       const QSignalBlocker blocker(language_selector_);
       const auto language = settings.value(QStringLiteral("language"), QStringLiteral("en")).toString();
@@ -998,7 +1011,7 @@ class MainWindow final : public QMainWindow {
     mode_->setCurrentIndex(mode_->findData(mode));
     endpoint_->setText(settings.value(QStringLiteral("endpoint"),
                                       QStringLiteral("mock://pool")).toString());
-    payout_->setText(settings.value(QStringLiteral("payoutAddress")).toString());
+    payout_->clear();
     extranonce2_->setText(settings.value(QStringLiteral("extranonce2"),
                                          QStringLiteral("00000000")).toString());
     const auto device = settings.value(QStringLiteral("device"), QStringLiteral("cpu")).toString();
@@ -1016,12 +1029,13 @@ class MainWindow final : public QMainWindow {
   }
 
   void save_settings() {
-    QSettings settings(QStringLiteral("PEPEPOW"), QStringLiteral("DesktopAlphaMock"));
+    QSettings settings(application_settings_format(), QSettings::UserScope,
+                       QStringLiteral("PEPEPOW"), QStringLiteral("DesktopAlphaMock"));
     settings.setValue(QStringLiteral("backend"), backend_selector_->currentData());
     settings.setValue(QStringLiteral("language"), language_selector_->currentData());
     settings.setValue(QStringLiteral("mode"), mode_->currentData());
     settings.setValue(QStringLiteral("endpoint"), endpoint_->text());
-    settings.setValue(QStringLiteral("payoutAddress"), payout_->text());
+    settings.remove(QStringLiteral("payoutAddress"));
     settings.setValue(QStringLiteral("extranonce2"), extranonce2_->text());
     settings.setValue(QStringLiteral("device"), device_->currentData());
     settings.setValue(QStringLiteral("threads"), threads_->value());
@@ -1038,7 +1052,8 @@ class MainWindow final : public QMainWindow {
   void save_language_preference() {
     const auto language = language_selector_->currentData().toString();
     if (persist_settings_) {
-      QSettings settings(QStringLiteral("PEPEPOW"), QStringLiteral("DesktopAlphaMock"));
+      QSettings settings(application_settings_format(), QSettings::UserScope,
+                         QStringLiteral("PEPEPOW"), QStringLiteral("DesktopAlphaMock"));
       settings.setValue(QStringLiteral("language"), language);
     }
     status_->setText(language == QStringLiteral("zh-TW")
@@ -1082,16 +1097,159 @@ class MainWindow final : public QMainWindow {
   bool active_cli_session_ = false;
   bool close_after_cli_ = false;
 };
+
+bool run_settings_persistence_self_test(MainWindow& first_window) {
+  auto* backend = first_window.findChild<QComboBox*>(QStringLiteral("backendInput"));
+  auto* mode = first_window.findChild<QComboBox*>(QStringLiteral("modeInput"));
+  auto* endpoint = first_window.findChild<QLineEdit*>(QStringLiteral("endpointInput"));
+  auto* payout = first_window.findChild<QLineEdit*>(QStringLiteral("payoutAddressInput"));
+  auto* extranonce2 = first_window.findChild<QLineEdit*>(QStringLiteral("extranonce2Input"));
+  auto* device = first_window.findChild<QComboBox*>(QStringLiteral("deviceInput"));
+  auto* threads = first_window.findChild<QSpinBox*>(QStringLiteral("threadsInput"));
+  auto* submit_interval = first_window.findChild<QSpinBox*>(QStringLiteral("submitIntervalInput"));
+  auto* response_goal = first_window.findChild<QSpinBox*>(QStringLiteral("responseGoalInput"));
+  auto* max_runtime = first_window.findChild<QSpinBox*>(QStringLiteral("maxRuntimeInput"));
+  auto* cuda_batch = first_window.findChild<QSpinBox*>(QStringLiteral("cudaBatchSizeInput"));
+  auto* cpu_executable = first_window.findChild<QLineEdit*>(QStringLiteral("cpuExecutableInput"));
+  auto* cuda_executable = first_window.findChild<QLineEdit*>(QStringLiteral("cudaExecutableInput"));
+  auto* cuda_engine = first_window.findChild<QLineEdit*>(QStringLiteral("cudaEngineInput"));
+  auto* cpu_oracle = first_window.findChild<QLineEdit*>(QStringLiteral("cpuOracleInput"));
+  auto* start = first_window.findChild<QPushButton*>(QStringLiteral("startButton"));
+  auto* stop = first_window.findChild<QPushButton*>(QStringLiteral("stopButton"));
+  if (!backend || !mode || !endpoint || !payout || !extranonce2 || !device ||
+      !threads || !submit_interval || !response_goal || !max_runtime ||
+      !cuda_batch || !cpu_executable || !cuda_executable || !cuda_engine ||
+      !cpu_oracle || !start || !stop || !payout->text().isEmpty()) {
+    std::fprintf(stderr, "settings self-test: initial controls or legacy login cleanup failed\n");
+    return false;
+  }
+
+  backend->setCurrentIndex(backend->findData(QStringLiteral("cli")));
+  mode->setCurrentIndex(mode->findData(QStringLiteral("SOLO")));
+  endpoint->setText(QStringLiteral("stratum+tcp://127.0.0.1:39334"));
+  payout->setText(QStringLiteral("synthetic-login-must-not-persist"));
+  extranonce2->setText(QStringLiteral("a1b2c3d4"));
+  device->setCurrentIndex(device->findData(QStringLiteral("cuda")));
+  threads->setValue(3);
+  submit_interval->setValue(2000);
+  response_goal->setValue(4);
+  max_runtime->setValue(75);
+  cuda_batch->setValue(5);
+  cpu_executable->setText(QStringLiteral("cpu-miner-test-path"));
+  cuda_executable->setText(QStringLiteral("cuda-miner-test-path"));
+  cuda_engine->setText(QStringLiteral("cuda-engine-test-path"));
+  cpu_oracle->setText(QStringLiteral("cpu-oracle-test-path"));
+  first_window.show();
+  first_window.close();
+
+  QSettings stored(application_settings_format(), QSettings::UserScope,
+                   QStringLiteral("PEPEPOW"), QStringLiteral("DesktopAlphaMock"));
+  stored.sync();
+  bool login_value_persisted = false;
+  for (const auto& key : stored.allKeys()) {
+    const auto value = stored.value(key).toString();
+    login_value_persisted = login_value_persisted ||
+        value.contains(QStringLiteral("synthetic-login-must-not-persist")) ||
+        value.contains(QStringLiteral("legacy-login-must-be-removed"));
+  }
+  const bool sensitive_value_absent =
+      stored.status() == QSettings::NoError && !login_value_persisted &&
+      !stored.contains(QStringLiteral("payoutAddress"));
+
+  MainWindow restored_window(true);
+  auto* restored_backend = restored_window.findChild<QComboBox*>(QStringLiteral("backendInput"));
+  auto* restored_mode = restored_window.findChild<QComboBox*>(QStringLiteral("modeInput"));
+  auto* restored_endpoint = restored_window.findChild<QLineEdit*>(QStringLiteral("endpointInput"));
+  auto* restored_payout = restored_window.findChild<QLineEdit*>(QStringLiteral("payoutAddressInput"));
+  auto* restored_extranonce2 = restored_window.findChild<QLineEdit*>(QStringLiteral("extranonce2Input"));
+  auto* restored_device = restored_window.findChild<QComboBox*>(QStringLiteral("deviceInput"));
+  auto* restored_threads = restored_window.findChild<QSpinBox*>(QStringLiteral("threadsInput"));
+  auto* restored_submit_interval = restored_window.findChild<QSpinBox*>(QStringLiteral("submitIntervalInput"));
+  auto* restored_response_goal = restored_window.findChild<QSpinBox*>(QStringLiteral("responseGoalInput"));
+  auto* restored_max_runtime = restored_window.findChild<QSpinBox*>(QStringLiteral("maxRuntimeInput"));
+  auto* restored_cuda_batch = restored_window.findChild<QSpinBox*>(QStringLiteral("cudaBatchSizeInput"));
+  auto* restored_cpu_executable = restored_window.findChild<QLineEdit*>(QStringLiteral("cpuExecutableInput"));
+  auto* restored_cuda_executable = restored_window.findChild<QLineEdit*>(QStringLiteral("cudaExecutableInput"));
+  auto* restored_cuda_engine = restored_window.findChild<QLineEdit*>(QStringLiteral("cudaEngineInput"));
+  auto* restored_cpu_oracle = restored_window.findChild<QLineEdit*>(QStringLiteral("cpuOracleInput"));
+  auto* restored_start = restored_window.findChild<QPushButton*>(QStringLiteral("startButton"));
+  auto* restored_stop = restored_window.findChild<QPushButton*>(QStringLiteral("stopButton"));
+  const bool controls_restored =
+      restored_backend && restored_backend->currentData().toString() == QStringLiteral("cli") &&
+      restored_mode && restored_mode->currentData().toString() == QStringLiteral("SOLO") &&
+      restored_endpoint && restored_endpoint->text() == QStringLiteral("stratum+tcp://127.0.0.1:39334") &&
+      restored_payout && restored_payout->text().isEmpty() &&
+      restored_extranonce2 && restored_extranonce2->text() == QStringLiteral("a1b2c3d4") &&
+      restored_device && restored_device->currentData().toString() == QStringLiteral("cuda") &&
+      restored_threads && restored_threads->value() == 3 &&
+      restored_submit_interval && restored_submit_interval->value() == 2000 &&
+      restored_response_goal && restored_response_goal->value() == 4 &&
+      restored_max_runtime && restored_max_runtime->value() == 75 &&
+      restored_cuda_batch && restored_cuda_batch->value() == 5 &&
+      restored_cpu_executable && restored_cpu_executable->text() == QStringLiteral("cpu-miner-test-path") &&
+      restored_cuda_executable && restored_cuda_executable->text() == QStringLiteral("cuda-miner-test-path") &&
+      restored_cuda_engine && restored_cuda_engine->text() == QStringLiteral("cuda-engine-test-path") &&
+      restored_cpu_oracle && restored_cpu_oracle->text() == QStringLiteral("cpu-oracle-test-path") &&
+      restored_start && restored_start->isEnabled() &&
+      restored_stop && !restored_stop->isEnabled();
+  restored_window.close();
+  if (!sensitive_value_absent || !controls_restored) {
+    std::fprintf(stderr,
+                 "settings self-test: qsettings_status=%d login_key=%d login_value=%d controls_restored=%d\n",
+                 static_cast<int>(stored.status()),
+                 stored.contains(QStringLiteral("payoutAddress")),
+                 login_value_persisted,
+                 controls_restored);
+  }
+  return sensitive_value_absent && controls_restored;
+}
 }  // namespace
 
 int main(int argc, char** argv) {
+  bool settings_self_test = false;
+  for (int index = 1; index < argc; ++index) {
+    settings_self_test = settings_self_test ||
+        QString::fromLocal8Bit(argv[index]) == QStringLiteral("--self-test-settings");
+  }
+  QTemporaryDir settings_test_directory;
+  if (settings_self_test) {
+    if (!settings_test_directory.isValid()) {
+      std::fprintf(stderr, "settings self-test: cannot create a temporary configuration directory\n");
+      return 1;
+    }
+    isolated_settings_test = true;
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope,
+                       settings_test_directory.path());
+  }
+
   QApplication app(argc, argv);
   QCoreApplication::setOrganizationName(QStringLiteral("PEPEPOW"));
   QCoreApplication::setApplicationName(QStringLiteral("DesktopAlpha"));
 
   const auto arguments = app.arguments();
+  if (settings_self_test) {
+    QSettings isolated_settings(application_settings_format(), QSettings::UserScope,
+                                QStringLiteral("PEPEPOW"), QStringLiteral("DesktopAlphaMock"));
+    const auto temporary_root = QDir::fromNativeSeparators(
+        QDir::cleanPath(settings_test_directory.path())) + QStringLiteral("/");
+    const auto settings_path = QDir::fromNativeSeparators(QDir::cleanPath(
+        QFileInfo(isolated_settings.fileName()).absoluteFilePath()));
+    if (!settings_path.startsWith(temporary_root, Qt::CaseInsensitive)) {
+      std::fprintf(stderr, "settings self-test: refusing unsafe path (format=%d, path=%s, root=%s)\n",
+                   static_cast<int>(application_settings_format()),
+                   isolated_settings.fileName().toUtf8().constData(),
+                   settings_test_directory.path().toUtf8().constData());
+      return 1;
+    }
+    QSettings legacy(application_settings_format(), QSettings::UserScope,
+                     QStringLiteral("PEPEPOW"), QStringLiteral("DesktopAlphaMock"));
+    legacy.setValue(QStringLiteral("payoutAddress"),
+                    QStringLiteral("legacy-login-must-be-removed"));
+    legacy.sync();
+  }
   const bool force_traditional_chinese = arguments.contains(QStringLiteral("--self-test-zh"));
-  QSettings preferences(QStringLiteral("PEPEPOW"), QStringLiteral("DesktopAlphaMock"));
+  QSettings preferences(application_settings_format(), QSettings::UserScope,
+                        QStringLiteral("PEPEPOW"), QStringLiteral("DesktopAlphaMock"));
   DesktopTranslator translator;
   translator.set_traditional_chinese(force_traditional_chinese ||
       preferences.value(QStringLiteral("language"), QStringLiteral("en")).toString() ==
@@ -1113,9 +1271,14 @@ int main(int argc, char** argv) {
       arguments.indexOf(QStringLiteral("--self-test-cuda-cli-handshake"));
   const bool cuda_handshake_self_test = cuda_handshake_test_index >= 0 &&
                                         cuda_handshake_test_index + 4 < arguments.size();
-  MainWindow window(!mock_self_test && !tray_self_test && !cli_self_test &&
+  MainWindow window(settings_self_test || (!mock_self_test && !tray_self_test && !cli_self_test &&
                     !cli_exit_self_test && !handshake_self_test &&
-                    !cuda_handshake_self_test);
+                    !cuda_handshake_self_test));
+  if (settings_self_test) {
+    const bool passed = run_settings_persistence_self_test(window);
+    if (!passed) std::fprintf(stderr, "settings persistence self-test failed\n");
+    return passed ? 0 : 1;
+  }
   if (mock_self_test) {
     window.set_mock_tick_interval_for_test(80);
     window.show();
