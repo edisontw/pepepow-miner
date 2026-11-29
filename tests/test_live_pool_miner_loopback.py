@@ -654,6 +654,138 @@ def run_cuda_candidate_submission(binary: str, candidate_engine: str) -> None:
             item.get("nonce") != candidate["nonce"]) for item in events):
         raise AssertionError(f"miner submitted work other than the candidate: {events}")
 
+def serve_until_disconnect(listener: socket.socket, authorized: threading.Event,
+                           errors: list[BaseException]) -> None:
+    try:
+        listener.settimeout(10)
+        peer, _ = listener.accept()
+        with peer:
+            peer.settimeout(10)
+            subscribe = read_line(peer)
+            assert subscribe["method"] == "mining.subscribe"
+            send_line(peer, {"id": subscribe["id"], "result": [[
+                ["mining.set_difficulty", "mock"], ["mining.notify", "mock"]
+            ], "aabbccdd", 4], "error": None})
+            authorize = read_line(peer)
+            assert authorize["method"] == "mining.authorize"
+            send_line(peer, {"id": authorize["id"], "result": True, "error": None})
+            authorized.set()
+            if peer.recv(1):
+                raise AssertionError("idle stop-file session sent unexpected Stratum data")
+    except BaseException as exc:  # Preserve server-thread assertions for the caller.
+        errors.append(exc)
+    finally:
+        listener.close()
+
+
+def run_stop_file(binary: str) -> None:
+    with tempfile.TemporaryDirectory(prefix="pepepow-stop-file-") as temporary:
+        stop_path = Path(temporary) / "stop.request"
+        stop_path.write_text("stale stop request\n", encoding="ascii")
+        preflight_listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        preflight_listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        preflight_listener.bind(("127.0.0.1", 0))
+        preflight_listener.listen(1)
+        preflight_listener.settimeout(0.3)
+        preflight_port = preflight_listener.getsockname()[1]
+        login_value = "mock-wallet.worker"
+        stop_env = os.environ.copy()
+        stop_env["PEPEPOW_LOOPBACK_STOP_LOGIN"] = login_value
+        preexisting_stop = subprocess.run(
+            [
+                binary, "--mine", "--endpoint", f"stratum+tcp://127.0.0.1:{preflight_port}",
+                "--login-env", "PEPEPOW_LOOPBACK_STOP_LOGIN", "--extranonce2", "00000000",
+                "--mode", "POOL", "--threads", "1", "--responses", "1",
+                "--max-runtime-seconds", "10", "--stop-file", str(stop_path),
+            ],
+            capture_output=True, text=True, timeout=5, env=stop_env,
+        )
+        if preexisting_stop.returncode != 130:
+            preflight_listener.close()
+            raise AssertionError(
+                f"preexisting stop file did not stop before mining: "
+                f"{preexisting_stop.returncode}: {preexisting_stop.stdout}\n{preexisting_stop.stderr}"
+            )
+        preexisting_events = [
+            json.loads(line) for line in preexisting_stop.stdout.splitlines()
+            if line.startswith("{")
+        ]
+        preexisting_summary = next(
+            (item for item in preexisting_events if item.get("event") == "summary"), None
+        )
+        if not preexisting_summary or preexisting_summary.get("stop_reason") != "stop_file":
+            preflight_listener.close()
+            raise AssertionError(f"preexisting stop file was not reported: {preexisting_events}")
+        if any(item.get("event") == "connect_failed" for item in preexisting_events):
+            preflight_listener.close()
+            raise AssertionError("preexisting stop file emitted a spurious connection failure")
+        if login_value in preexisting_stop.stdout or login_value in preexisting_stop.stderr:
+            preflight_listener.close()
+            raise AssertionError("preexisting stop file leaked the login value")
+        try:
+            unexpected_peer, _ = preflight_listener.accept()
+            unexpected_peer.close()
+            raise AssertionError("preexisting stop file still opened the endpoint")
+        except socket.timeout:
+            pass
+        finally:
+            preflight_listener.close()
+        stop_path.unlink()
+
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        port = listener.getsockname()[1]
+        authorized = threading.Event()
+        server_errors: list[BaseException] = []
+        server = threading.Thread(
+            target=serve_until_disconnect,
+            args=(listener, authorized, server_errors),
+            daemon=True,
+        )
+        server.start()
+        process = subprocess.Popen(
+            [
+                binary, "--mine", "--endpoint", f"stratum+tcp://127.0.0.1:{port}",
+                "--login-env", "PEPEPOW_LOOPBACK_STOP_LOGIN", "--extranonce2", "00000000",
+                "--mode", "POOL", "--threads", "1", "--responses", "1",
+                "--max-runtime-seconds", "10", "--stop-file", str(stop_path),
+            ],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=stop_env,
+        )
+        try:
+            if not authorized.wait(timeout=8):
+                raise AssertionError("mock server did not authorize the stop-file session")
+            if stop_path.exists():
+                raise AssertionError("test stop file unexpectedly existed before the stop request")
+            stop_path.write_text("stop\n", encoding="ascii")
+            stdout, stderr = process.communicate(timeout=8)
+        except BaseException:
+            if process.poll() is None:
+                process.kill()
+            process.communicate()
+            raise
+        finally:
+            server.join(timeout=8)
+            if server.is_alive():
+                listener.close()
+                server.join(timeout=2)
+        if server.is_alive():
+            raise AssertionError("mock server did not stop after the miner closed its session")
+        if server_errors:
+            raise server_errors[0]
+        if process.returncode != 130:
+            raise AssertionError(f"stop-file request returned {process.returncode}: {stdout}\n{stderr}")
+        events = [json.loads(line) for line in stdout.splitlines() if line.startswith("{")]
+        summary = next((item for item in events if item.get("event") == "summary"), None)
+        if not summary or summary.get("stop_reason") != "stop_file":
+            raise AssertionError(f"summary omitted the stop-file reason: {events}")
+        if not stop_path.is_file():
+            raise AssertionError("miner deleted the stop file instead of leaving it to its owner")
+        if login_value in stdout or login_value in stderr:
+            raise AssertionError("stop-file cancellation leaked the login value")
+
 def run_connect_failure(binary: str) -> None:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as reservation:
         reservation.bind(("127.0.0.1", 0))
@@ -840,6 +972,7 @@ def main() -> int:
         )
         if cuda_on_cpu_binary.returncode != 2:
             raise AssertionError("the CPU-only executable must not accept CUDA mode")
+        run_stop_file(binary)
         run_connect_failure(binary)
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)

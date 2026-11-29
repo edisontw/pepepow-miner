@@ -35,6 +35,8 @@ using pepepow::socket_io::Readiness;
 using pepepow::socket_io::socket_ready;
 
 std::atomic_bool stop_requested{false};
+std::atomic_bool stop_file_requested{false};
+std::atomic_bool stop_file_error{false};
 static_assert(std::atomic_bool::is_always_lock_free);
 void request_stop(int) { stop_requested.store(true, std::memory_order_relaxed); }
 
@@ -61,6 +63,7 @@ struct Options {
   std::uint32_t submit_interval_ms = 250;
   std::filesystem::path cuda_engine;
   std::filesystem::path cuda_cpu_oracle;
+  std::filesystem::path stop_file;
   std::optional<pepepow::socket_io::StratumTcpEndpoint> endpoint;
   std::optional<pepepow::socket_io::StratumTcpEndpoint> fallback_endpoint;
 };
@@ -72,7 +75,7 @@ bool decimal(std::string_view text, Integer& value) {
   return error == std::errc{} && end == text.data() + text.size();
 }
 
-#ifdef PEPEPOW_ENABLE_CUDA_PROCESS_SEARCH
+#ifdef PEPEPOW_ENABLE_LIVE_POOL_MINER
 std::filesystem::path path_from_cli(std::string_view value) {
   std::u8string utf8;
   utf8.reserve(value.size());
@@ -80,6 +83,61 @@ std::filesystem::path path_from_cli(std::string_view value) {
   return std::filesystem::path(utf8);
 }
 #endif
+
+class StopFileWatcher {
+ public:
+  StopFileWatcher() = default;
+  StopFileWatcher(const StopFileWatcher&) = delete;
+  StopFileWatcher& operator=(const StopFileWatcher&) = delete;
+  ~StopFileWatcher() { stop(); }
+
+  bool start(const std::filesystem::path& path) {
+    if (path.empty()) return true;
+    std::error_code initial_error;
+    const bool already_requested = std::filesystem::exists(path, initial_error);
+    if (initial_error) {
+      stop_file_error.store(true, std::memory_order_relaxed);
+      stop_requested.store(true, std::memory_order_relaxed);
+      return true;
+    }
+    if (already_requested) {
+      stop_file_requested.store(true, std::memory_order_relaxed);
+      stop_requested.store(true, std::memory_order_relaxed);
+      return true;
+    }
+    try {
+      thread_ = std::thread([this, path] {
+        while (!done_.load(std::memory_order_relaxed) && !stop_requested) {
+          std::error_code error;
+          const bool requested = std::filesystem::exists(path, error);
+          if (error) {
+            stop_file_error.store(true, std::memory_order_relaxed);
+            stop_requested.store(true, std::memory_order_relaxed);
+            return;
+          }
+          if (requested) {
+            stop_file_requested.store(true, std::memory_order_relaxed);
+            stop_requested.store(true, std::memory_order_relaxed);
+            return;
+          }
+          std::this_thread::sleep_for(std::chrono::milliseconds(25));
+        }
+      });
+    } catch (...) {
+      return false;
+    }
+    return true;
+  }
+
+  void stop() {
+    done_.store(true, std::memory_order_relaxed);
+    if (thread_.joinable()) thread_.join();
+  }
+
+ private:
+  std::atomic_bool done_{false};
+  std::thread thread_;
+};
 
 bool parse_options(int argc, char** argv, Options& options) {
   if (argc < 6) return false;
@@ -154,6 +212,7 @@ bool parse_live_options(int argc, char** argv, Options& options) {
   bool saw_mode = false;
   bool saw_batch = false;
   bool saw_submit_interval = false;
+  bool saw_stop_file = false;
 #ifdef PEPEPOW_ENABLE_CUDA_PROCESS_SEARCH
   bool saw_device = false;
   bool saw_cuda_engine = false;
@@ -212,6 +271,11 @@ bool parse_live_options(int argc, char** argv, Options& options) {
       if (saw_mode || (value != "POOL" && value != "SOLO")) return false;
       options.mode = value;
       saw_mode = true;
+    } else if (name == "--stop-file") {
+      if (saw_stop_file || value.empty()) return false;
+      options.stop_file = path_from_cli(value);
+      if (options.stop_file.empty()) return false;
+      saw_stop_file = true;
 #ifdef PEPEPOW_ENABLE_CUDA_PROCESS_SEARCH
     } else if (name == "--device") {
       if (saw_device || (value != "cpu" && value != "cuda")) return false;
@@ -859,6 +923,11 @@ int mine_session(Socket socket, OfflineStratumController& controller,
 }
 
 int run(const Options& options) {
+  StopFileWatcher stop_file_watcher;
+  if (!stop_file_watcher.start(options.stop_file)) {
+    std::cerr << "Could not start the stop-file watcher; refusing to start the live session\n";
+    return 5;
+  }
 #ifdef _WIN32
   WSADATA winsock{};
   if (WSAStartup(MAKEWORD(2, 2), &winsock) != 0) {
@@ -909,31 +978,8 @@ int run(const Options& options) {
       port = options.fallback_port && attempt % 2 ? options.fallback_port : options.port;
       socket = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     }
-    if (socket != invalid_socket) {
-      bool connected = true;
-      if (!options.live_pool) {
-        sockaddr_in remote{};
-        remote.sin_family = AF_INET;
-        remote.sin_port = htons(static_cast<std::uint16_t>(port));
-        remote.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        connected = pepepow::cli::connect_local_with_timeout(socket, remote, 2000);
-      }
-      if (connected && set_nonblocking(socket) && !stop_requested) {
-        controller.connected();
-        event("connected", "\"transport\":\"" + transport + "\",\"port\":" + std::to_string(port) +
-                           ",\"mode\":\"" + std::string(options.mode) +
-                           "\",\"connection_generation\":" +
-                           std::to_string(controller.session().session_generation()));
-        opened_session = true;
-        exit_code = mine_session(socket, controller, options, totals, cpu,
-                                 transport, runtime_deadline);
-        if (controller.pending_status().connected) controller.disconnected();
-      } else {
-        std::cerr << (options.live_pool ? "Could not connect to the Stratum TCP endpoint\n" :
-                                          "Could not connect to the specified 127.0.0.1 port\n");
-      }
-      close_socket(socket);
-    } else if (options.live_pool) {
+    const auto report_live_connect_failure = [&]() {
+      if (!options.live_pool || stop_requested || Clock::now() >= runtime_deadline) return;
       std::string details = "\"endpoint\":\"" + transport +
           "\",\"attempt\":" + std::to_string(attempt + 1) +
           ",\"stage\":\"" + std::string(connect_result.failure_stage) +
@@ -954,6 +1000,37 @@ int run(const Options& options) {
       if (connect_result.error_code != 0)
         std::cerr << " (error code " << connect_result.error_code << ")";
       std::cerr << '\n';
+    };
+    if (socket != invalid_socket) {
+      bool connected = true;
+      if (!options.live_pool) {
+        sockaddr_in remote{};
+        remote.sin_family = AF_INET;
+        remote.sin_port = htons(static_cast<std::uint16_t>(port));
+        remote.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        connected = pepepow::cli::connect_local_with_timeout(socket, remote, 2000);
+      }
+      if (connected && set_nonblocking(socket) && !stop_requested) {
+        controller.connected();
+        event("connected", "\"transport\":\"" + transport + "\",\"port\":" + std::to_string(port) +
+                           ",\"mode\":\"" + std::string(options.mode) +
+                           "\",\"connection_generation\":" +
+                           std::to_string(controller.session().session_generation()));
+        opened_session = true;
+        exit_code = mine_session(socket, controller, options, totals, cpu,
+                                 transport, runtime_deadline);
+        if (controller.pending_status().connected) controller.disconnected();
+      } else if (options.live_pool && connect_result.failure_stage[0] != '\0') {
+        report_live_connect_failure();
+      } else {
+        if (!stop_requested && Clock::now() < runtime_deadline) {
+          std::cerr << (options.live_pool ? "Could not connect to the Stratum TCP endpoint\n" :
+                                            "Could not connect to the specified 127.0.0.1 port\n");
+        }
+      }
+      close_socket(socket);
+    } else {
+      report_live_connect_failure();
     }
     if (exit_code != 1 || attempt == options.retries || stop_requested) break;
     event("retry_wait", "\"backoff_ms\":" + std::to_string(backoff.count()));
@@ -961,6 +1038,10 @@ int run(const Options& options) {
     while (!stop_requested && Clock::now() < until && Clock::now() < runtime_deadline)
       std::this_thread::sleep_until(std::min(until, Clock::now() + std::chrono::milliseconds(25)));
     backoff = std::min(backoff * 2, std::chrono::milliseconds(2000));
+  }
+  stop_file_watcher.stop();
+  if (stop_file_error) {
+    std::cerr << "Could not inspect the configured stop file; the session was stopped\n";
   }
   if (opened_session || options.live_pool) {
     const auto elapsed = std::chrono::duration<double>(Clock::now() - run_started).count();
@@ -984,7 +1065,8 @@ int run(const Options& options) {
                        std::to_string(elapsed > 0 ? totals.accepted_wire_difficulty / elapsed : 0) +
                        ",\"elapsed_seconds\":" + std::to_string(elapsed) +
                        ",\"stop_reason\":\"" +
-                       (stop_requested ? "signal" : totals.responses() >= options.response_goal
+                       (stop_file_error ? "stop_file_error" : stop_file_requested ? "stop_file" :
+                        stop_requested ? "signal" : totals.responses() >= options.response_goal
                            ? "response_goal" : exit_code == 4 ? "runtime_limit" :
                              opened_session ? "transport_or_protocol" : "connect_failed") + "\"");
     } else {
@@ -997,7 +1079,7 @@ int run(const Options& options) {
 #ifdef _WIN32
   WSACleanup();
 #endif
-  return stop_requested ? 130 : exit_code;
+  return stop_file_error ? 5 : stop_requested ? 130 : exit_code;
 }
 }  // namespace
 
@@ -1023,10 +1105,12 @@ int main(int argc, char** argv) {
                  "      --threads N --responses N --max-runtime-seconds 10..1800\n"
                  "      [--batch-size N] [--submit-interval-ms 100..10000] [--scale N]\n"
                  "      [--retries N] [--fallback-endpoint stratum+tcp://HOST:PORT]\n"
+                 "      [--stop-file PATH]\n"
                  "      [--device cpu|cuda --cuda-engine PATH --cpu-oracle PATH]\n"
                  "      [--cuda-batch-size 1..256]\n"
                  "CUDA candidates are checked again by the pinned-Core CPU path.\n"
                  "--login-env reads the login from the named environment variable and never logs its value.\n"
+                 "Creating the --stop-file path requests a graceful session stop; the miner does not delete it.\n"
                  "The public endpoint is contacted only with the explicit --mine command.\n";
 #else
     std::cout << "\nExplicit live CPU mode (public TCP only; no TLS):\n"
@@ -1036,7 +1120,9 @@ int main(int argc, char** argv) {
                  "      --threads N --responses N --max-runtime-seconds 10..1800\n"
                  "      [--batch-size N] [--submit-interval-ms 100..10000] [--scale N]\n"
                  "      [--retries N] [--fallback-endpoint stratum+tcp://HOST:PORT]\n"
+                 "      [--stop-file PATH]\n"
                  "--login-env reads the login from the named environment variable and never logs its value.\n"
+                 "Creating the --stop-file path requests a graceful session stop; the miner does not delete it.\n"
                  "The public endpoint is contacted only with the explicit --mine command.\n";
 #endif
 #endif
