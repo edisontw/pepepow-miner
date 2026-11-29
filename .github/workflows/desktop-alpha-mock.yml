@@ -1,4 +1,4 @@
-name: Desktop Alpha Qt mock
+name: Desktop Alpha Qt mock and process tests
 
 on:
   pull_request:
@@ -25,7 +25,7 @@ permissions:
 
 jobs:
   ubuntu-qt-mock:
-    name: Ubuntu 24.04 Qt mock build and smoke test
+    name: Ubuntu 24.04 Qt mock and process smoke tests
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -47,8 +47,8 @@ jobs:
             -DPEPEPOW_ENABLE_DESKTOP_ALPHA=ON \
             -DBUILD_TESTING=ON
 
-      - name: Build Desktop Alpha mock
-        run: cmake --build build/desktop-alpha --target pepepow-desktop-alpha --parallel 2
+      - name: Build Desktop Alpha mock and process fixture
+        run: cmake --build build/desktop-alpha --target pepepow-desktop-alpha desktop-alpha-fake-cli --parallel 2
 
-      - name: Run the mock-only GUI smoke test
-        run: ctest --test-dir build/desktop-alpha --output-on-failure -R '^desktop_alpha_mock_smoke$'
+      - name: Run the mock and CLI process smoke tests
+        run: ctest --test-dir build/desktop-alpha --output-on-failure -R '^desktop_alpha_(mock|cli_process)_smoke$'
