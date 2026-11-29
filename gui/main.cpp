@@ -537,11 +537,16 @@ class MainWindow final : public QMainWindow {
       status_->setText(QStringLiteral("Authorized") + suffix);
     } else if (name == QStringLiteral("handshake_failed")) {
       const auto stage = event.value(QStringLiteral("stage")).toString();
-      status_->setText(QStringLiteral("Stratum handshake failed at %1%2").arg(stage, suffix));
+      status_->setText(stage.isEmpty()
+          ? QStringLiteral("Stratum subscribe/authorize handshake failed%1").arg(suffix)
+          : QStringLiteral("Stratum handshake failed at %1%2").arg(stage, suffix));
     } else if (name == QStringLiteral("connect_failed")) {
       const auto stage = event.value(QStringLiteral("stage")).toString();
       const auto reason = event.value(QStringLiteral("reason")).toString();
-      status_->setText(QStringLiteral("Connection failed (%1: %2)%3").arg(stage, reason, suffix));
+      status_->setText(stage.isEmpty() || reason.isEmpty()
+          ? QStringLiteral("Could not connect to the configured Stratum endpoint; check the endpoint and network.%1")
+                .arg(suffix)
+          : QStringLiteral("Connection failed (%1: %2)%3").arg(stage, reason, suffix));
     } else if (name == QStringLiteral("search_started")) {
       status_->setText(QStringLiteral("Searching job %1%2")
                            .arg(event.value(QStringLiteral("job_id")).toString(), suffix));
