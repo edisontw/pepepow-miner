@@ -53,7 +53,7 @@ The synthetic harness option only avoids requiring the pinned hash reference for
 
 The current Windows native build passed five Desktop Alpha tests, including English and Traditional Chinese tray menus and a fake-process tray Stop that verifies cooperative shutdown. A non-offscreen Windows self-test found a native tray host and registered the tray icon. Separate CPU and RTX 3060 GUI-to-CLI loopbacks passed against `127.0.0.1`; the CUDA candidate's full 32-byte digest matched both the CLI CPU recheck and an independent pinned-Core oracle. This verifies the Windows GUI-to-CUDA process path, not a public-pool share or CUDA vendor-toolchain qualification.
 
-The WSL Ubuntu 24.04.4 Qt 6.4.2 GUI/CLI build and five offscreen tests passed. Those tests verify menu actions and localization only; WSL/offscreen does not establish that a Linux desktop exposes or displays a native tray host. Real POOL/SOLO acceptance, bare-metal Linux GUI, sleep/resume, Distribution License Compliance, and clean-install packaging remain open.
+The WSL Ubuntu 24.04.4 Qt 6.4.2 GUI/CLI build and five offscreen tests passed. Those tests verify menu actions and localization only; WSL/offscreen does not establish that a Linux desktop exposes or displays a native tray host. The initial Windows Owner real POOL/SOLO CLI results are recorded separately, while formal G1 acceptance, bare-metal Linux GUI, sleep/resume, Distribution License Compliance, and clean-install packaging remain open.
 
 ## Primary references
 

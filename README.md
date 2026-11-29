@@ -29,9 +29,9 @@ The following features describe the intended product, not functionality already 
 | --- | --- |
 | HooHash V110 validation | G0 Technical Validation is signed off on existing 10,000-case and native-platform evidence. Distribution License Compliance remains a separate pre-release gate. |
 | CPU mining engine | Bounded offline nonce search implemented |
-| Pool connectivity | PR #40's historical Windows 11 CPU/POOL run recorded 1,000 answered replies: 992 accepted and 8 generic rejects. The Owner has now also reported an initial real-POOL Desktop Alpha run: CPU 7/7 and CUDA 10/10 accepted through the GUI Miner CLI backend. G1 remains unaccepted; see the [sanitized Owner evidence](docs/VALIDATION_EVIDENCE/G1/desktop-alpha-real-pool-owner-2026-11-29.md). |
-| Windows and Linux desktop miner | Windows Owner Alpha has an initial manually operated real-POOL flow; G2 remains unaccepted while clean-install, sleep/recovery, long-duration, and Linux GUI/tray criteria remain open. |
-| NVIDIA GPU (CUDA) | CUDA stages #35–#38, RTX 3060 loopback, and the first reported real-POOL accepted shares (10/10, all 11 candidates CPU-rechecked) are recorded. Linux parity, broader samples, stability, and G4 acceptance remain pending. |
+| Pool connectivity | Preserve PR #40's historical 1,000-response CPU/POOL run separately. The Owner's Desktop Alpha GUI-to-real-CLI report now covers POOL CPU/CUDA and SOLO CPU/CUDA: **37/37 accepted**, 0 rejected events. G1 remains unaccepted; see the [Owner evidence report and filtered GUI events](docs/VALIDATION_EVIDENCE/G1/desktop-alpha-real-pool-owner-2026-11-29.md). |
+| Windows and Linux desktop miner | The Windows Owner Alpha completed a bounded manual POOL/SOLO flow in all four CPU/CUDA configurations. G2 remains unaccepted while clean-install, sleep/recovery, long-duration, and Linux GUI/tray criteria remain open. |
+| NVIDIA GPU (CUDA) | CUDA stages #35–#38, RTX 3060 loopback, and 10/10 accepted POOL plus 10/10 accepted SOLO shares are recorded; all 22 CUDA candidates passed CPU recheck. Linux parity, larger samples, stability, and G4 acceptance remain pending. |
 | AMD GPU (HIP or OpenCL) | Planned |
 
 CPU support comes first. GPU acceleration and desktop packaging will follow separate validation stages. See the [roadmap](docs/ROADMAP.md) for the full plan.
