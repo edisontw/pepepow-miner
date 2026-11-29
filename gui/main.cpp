@@ -431,6 +431,59 @@ class MainWindow final : public QMainWindow {
     return passed;
   }
 
+  bool run_cli_exit_self_test(const QString& fake_executable) {
+    auto* start = findChild<QPushButton*>(QStringLiteral("startButton"));
+    auto* log = findChild<QPlainTextEdit*>(QStringLiteral("eventLog"));
+    auto* payout = findChild<QLineEdit*>(QStringLiteral("payoutAddressInput"));
+    auto* extranonce2 = findChild<QLineEdit*>(QStringLiteral("extranonce2Input"));
+    auto* tray_exit = findChild<QAction*>(QStringLiteral("trayExitAction"));
+    if (!start || !log || !payout || !extranonce2 || !tray_exit ||
+        !QFileInfo(fake_executable).isFile()) {
+      std::fprintf(stderr, "CLI exit self-test: required UI object or fixture missing\n");
+      return false;
+    }
+    backend_selector_->setCurrentIndex(backend_selector_->findData(QStringLiteral("cli")));
+    endpoint_->setText(QStringLiteral("stratum+tcp://127.0.0.1:39333"));
+    payout->setText(QStringLiteral("synthetic-public-address"));
+    extranonce2->setText(QStringLiteral("a1b2c3d4"));
+    cpu_executable_->setText(fake_executable);
+    device_->setCurrentIndex(device_->findData(QStringLiteral("cpu")));
+    threads_->setValue(2);
+
+    QEventLoop loop;
+    bool exit_requested = false;
+    QTimer poll;
+    poll.setInterval(5);
+    QObject::connect(&poll, &QTimer::timeout, &loop, [&] {
+      const auto events = log->toPlainText();
+      if (!exit_requested && events.contains(QStringLiteral("\"event\":\"share_rejected\""))) {
+        exit_requested = true;
+        QTimer::singleShot(0, tray_exit, &QAction::trigger);
+      }
+      if (exit_requested && isHidden() && start->isEnabled() &&
+          !cli_backend_.is_running() &&
+          events.contains(QStringLiteral("\"stop_reason\":\"stop_file\"")))
+        loop.quit();
+    });
+    QTimer::singleShot(0, start, &QPushButton::click);
+    QTimer::singleShot(8000, &loop, &QEventLoop::quit);
+    poll.start();
+    loop.exec();
+    poll.stop();
+
+    const auto events = log->toPlainText();
+    const bool passed = exit_requested && isHidden() && start->isEnabled() &&
+        !cli_backend_.is_running() &&
+        events.contains(QStringLiteral("\"event\":\"summary\"")) &&
+        events.contains(QStringLiteral("\"stop_reason\":\"stop_file\"")) &&
+        !events.contains(QStringLiteral("synthetic-public-address"));
+    if (!passed)
+      std::fprintf(stderr, "CLI exit self-test: exit=%d hidden=%d start=%d running=%d\n%s\n",
+                   exit_requested, isHidden(), start->isEnabled(), cli_backend_.is_running(),
+                   events.toUtf8().constData());
+    return passed;
+  }
+
   bool run_cli_handshake_self_test(const QString& miner_executable,
                                    const QString& endpoint) {
     auto* start = findChild<QPushButton*>(QStringLiteral("startButton"));
@@ -1050,6 +1103,9 @@ int main(int argc, char** argv) {
   const bool tray_self_test = app.arguments().contains(QStringLiteral("--self-test-tray"));
   const auto cli_test_index = arguments.indexOf(QStringLiteral("--self-test-cli"));
   const bool cli_self_test = cli_test_index >= 0 && cli_test_index + 1 < arguments.size();
+  const auto cli_exit_test_index = arguments.indexOf(QStringLiteral("--self-test-cli-exit"));
+  const bool cli_exit_self_test = cli_exit_test_index >= 0 &&
+                                  cli_exit_test_index + 1 < arguments.size();
   const auto handshake_test_index = arguments.indexOf(QStringLiteral("--self-test-cli-handshake"));
   const bool handshake_self_test = handshake_test_index >= 0 &&
                                    handshake_test_index + 2 < arguments.size();
@@ -1057,7 +1113,8 @@ int main(int argc, char** argv) {
       arguments.indexOf(QStringLiteral("--self-test-cuda-cli-handshake"));
   const bool cuda_handshake_self_test = cuda_handshake_test_index >= 0 &&
                                         cuda_handshake_test_index + 4 < arguments.size();
-  MainWindow window(!mock_self_test && !tray_self_test && !cli_self_test && !handshake_self_test &&
+  MainWindow window(!mock_self_test && !tray_self_test && !cli_self_test &&
+                    !cli_exit_self_test && !handshake_self_test &&
                     !cuda_handshake_self_test);
   if (mock_self_test) {
     window.set_mock_tick_interval_for_test(80);
@@ -1071,6 +1128,12 @@ int main(int argc, char** argv) {
     const bool passed = window.run_tray_self_test(force_traditional_chinese);
     window.close();
     if (!passed) std::fprintf(stderr, "tray self-test failed\n");
+    return passed ? 0 : 1;
+  }
+  if (cli_exit_self_test) {
+    window.show();
+    const bool passed = window.run_cli_exit_self_test(arguments.at(cli_exit_test_index + 1));
+    if (!passed) std::fprintf(stderr, "CLI exit self-test failed\n");
     return passed ? 0 : 1;
   }
   if (cli_self_test) {
