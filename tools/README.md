@@ -237,6 +237,11 @@ request may remain outstanding at a time.
 Use `--fallback-endpoint` only for a second endpoint of the same explicitly
 selected mode, and pair it with `--retries`.
 
+Endpoint connection failures report whether DNS resolution, socket creation, or
+TCP connection failed. The `connect_failed` JSONL event includes a stable reason
+and, when available, a numeric error code from the resolver or socket API. The
+diagnostic does not include the login value.
+
 `--threads` is required and accepts 1–256. `--responses` is required and counts
 answered submit requests, including pool errors or rejections; it is not an
 accepted-share goal. `--max-runtime-seconds` is required and capped at 1,800.
@@ -253,6 +258,10 @@ cannot be inspected, the miner stops and exits with code 5. The CPU hash
 path remains the pinned Core reference; every candidate is computed from the
 complete active 80-byte header. Candidate details and session totals are
 reported as JSONL, but the login/address is not emitted.
+
+Subscribe and authorization failures report the failed handshake stage in the
+JSONL `handshake_failed` event and stderr. The diagnostic omits the login and
+the raw pool response.
 
 This is an experimental single-session feature, not a G1 pass or released
 miner. It does not support TLS, GUI configuration, or unattended operation.

@@ -442,14 +442,17 @@ bool wait_handshake_reply(Socket socket, OfflineStratumController& controller,
 
 bool handshake(Socket socket, OfflineStratumController& controller,
                std::uint64_t generation, std::string_view login,
-               std::string_view transport, Clock::time_point runtime_deadline) {
+               std::string_view transport, Clock::time_point runtime_deadline,
+               std::string_view& failed_stage) {
   using Events = OfflineStratumController::WorkEvents;
   using namespace pepepow::socket_io;
+  failed_stage = "subscribe";
   const auto subscribe_deadline = (std::min)(Clock::now() + request_budget, runtime_deadline);
   const auto subscribe = controller.make_subscribe_request();
   if (!subscribe || !send_before(socket, *subscribe, subscribe_deadline, stop_requested) ||
       !wait_handshake_reply(socket, controller, generation, subscribe_deadline, &Events::subscribed))
     return false;
+  failed_stage = "authorize";
   const auto authorize_deadline = (std::min)(Clock::now() + request_budget, runtime_deadline);
   const auto authorize = controller.make_authorize_request(login);
   if (!authorize || !send_before(socket, *authorize, authorize_deadline, stop_requested) ||
@@ -519,10 +522,13 @@ int mine_session(Socket socket, OfflineStratumController& controller,
                  std::string_view transport, Clock::time_point runtime_deadline) {
   using namespace pepepow::socket_io;
   const auto generation = controller.session().session_generation();
-  if (!handshake(socket, controller, generation, options.login, transport, runtime_deadline)) {
-    std::cerr << "Local Stratum subscribe/authorize handshake failed\n";
+  std::string_view failed_stage = "subscribe";
+  if (!handshake(socket, controller, generation, options.login, transport,
+                 runtime_deadline, failed_stage)) {
+    std::cerr << "Local Stratum " << failed_stage << " handshake failed\n";
     if (options.live_pool) event("handshake_failed", "\"transport\":\"" +
-                                  std::string(transport) + "\"");
+                                  std::string(transport) + "\",\"stage\":\"" +
+                                  std::string(failed_stage) + "\"");
     return 1;
   }
   int exit_code = 1;
@@ -957,6 +963,7 @@ int run(const Options& options) {
     unsigned port = options.port;
     std::string transport = "127.0.0.1";
     Socket socket = invalid_socket;
+    pepepow::socket_io::StratumConnectResult connect_result{};
     if (options.live_pool) {
       const auto& endpoint = options.fallback_endpoint && attempt % 2
           ? *options.fallback_endpoint : *options.endpoint;
@@ -964,12 +971,36 @@ int run(const Options& options) {
       port = endpoint.port;
       const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(
           runtime_deadline - Clock::now());
-      socket = connect_stratum_tcp_endpoint(endpoint,
+      connect_result = connect_stratum_tcp_endpoint(endpoint,
           (std::min)(remaining, std::chrono::milliseconds(2000)));
+      socket = connect_result.socket;
     } else {
       port = options.fallback_port && attempt % 2 ? options.fallback_port : options.port;
       socket = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     }
+    const auto report_live_connect_failure = [&]() {
+      if (!options.live_pool || stop_requested || Clock::now() >= runtime_deadline) return;
+      std::string details = "\"endpoint\":\"" + transport +
+          "\",\"attempt\":" + std::to_string(attempt + 1) +
+          ",\"stage\":\"" + std::string(connect_result.failure_stage) +
+          "\",\"reason\":\"" + std::string(connect_result.failure_reason) + "\"";
+      if (connect_result.error_code != 0)
+        details += ",\"error_code\":" + std::to_string(connect_result.error_code);
+      event("connect_failed", details);
+
+      if (connect_result.failure_stage == "resolve")
+        std::cerr << "Could not resolve the Stratum TCP endpoint";
+      else if (connect_result.failure_stage == "socket")
+        std::cerr << "Could not create a socket for the Stratum TCP endpoint";
+      else
+        std::cerr << "Could not connect to the Stratum TCP endpoint";
+      if (connect_result.failure_reason == "timeout") std::cerr << " (timed out)";
+      else if (connect_result.failure_reason == "busy")
+        std::cerr << " (another resolver request is pending)";
+      if (connect_result.error_code != 0)
+        std::cerr << " (error code " << connect_result.error_code << ")";
+      std::cerr << '\n';
+    };
     if (socket != invalid_socket) {
       bool connected = true;
       if (!options.live_pool) {
@@ -989,6 +1020,8 @@ int run(const Options& options) {
         exit_code = mine_session(socket, controller, options, totals, cpu,
                                  transport, runtime_deadline);
         if (controller.pending_status().connected) controller.disconnected();
+      } else if (options.live_pool && connect_result.failure_stage[0] != '\0') {
+        report_live_connect_failure();
       } else {
         if (!stop_requested && Clock::now() < runtime_deadline) {
           std::cerr << (options.live_pool ? "Could not connect to the Stratum TCP endpoint\n" :
@@ -996,10 +1029,8 @@ int run(const Options& options) {
         }
       }
       close_socket(socket);
-    } else if (options.live_pool && !stop_requested && Clock::now() < runtime_deadline) {
-      event("connect_failed", "\"endpoint\":\"" + transport +
-                               "\",\"attempt\":" + std::to_string(attempt + 1));
-      std::cerr << "Could not resolve or connect to the Stratum TCP endpoint\n";
+    } else {
+      report_live_connect_failure();
     }
     if (exit_code != 1 || attempt == options.retries || stop_requested) break;
     event("retry_wait", "\"backoff_ms\":" + std::to_string(backoff.count()));

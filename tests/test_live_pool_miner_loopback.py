@@ -71,6 +71,80 @@ def serve(listener: socket.socket, errors: list[BaseException], submissions: lis
         listener.close()
 
 
+def serve_handshake_failure(
+    listener: socket.socket, errors: list[BaseException], failure_stage: str,
+    login_value: str,
+) -> None:
+    try:
+        listener.settimeout(10)
+        peer, _ = listener.accept()
+        with peer:
+            peer.settimeout(10)
+            subscribe = read_line(peer)
+            assert subscribe["method"] == "mining.subscribe"
+            if failure_stage == "subscribe":
+                return
+            send_line(peer, {"id": subscribe["id"], "result": [[
+                ["mining.set_difficulty", "mock"], ["mining.notify", "mock"]
+            ], "aabbccdd", 4], "error": None})
+            authorize = read_line(peer)
+            assert authorize["method"] == "mining.authorize"
+            send_line(peer, {
+                "id": authorize["id"], "result": False,
+                "error": [20, f"invalid login {login_value}", None],
+            })
+    except BaseException as exc:  # Preserve server-thread assertions for the caller.
+        errors.append(exc)
+    finally:
+        listener.close()
+
+
+def run_handshake_failure(binary: str, failure_stage: str) -> None:
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    port = listener.getsockname()[1]
+    errors: list[BaseException] = []
+    login_value = "mock-wallet.worker"
+    server = threading.Thread(
+        target=serve_handshake_failure,
+        args=(listener, errors, failure_stage, login_value),
+        daemon=True,
+    )
+    server.start()
+    command = [
+        binary, "--mine", "--endpoint", f"stratum+tcp://127.0.0.1:{port}",
+        "--login-env", "PEPEPOW_LOOPBACK_LOGIN_FAILURE", "--extranonce2", "00000000",
+        "--mode", "POOL", "--threads", "1", "--responses", "1",
+        "--max-runtime-seconds", "10",
+    ]
+    loopback_env = os.environ.copy()
+    loopback_env["PEPEPOW_LOOPBACK_LOGIN_FAILURE"] = login_value
+    try:
+        result = subprocess.run(
+            command, capture_output=True, text=True, timeout=15, env=loopback_env
+        )
+    finally:
+        server.join(timeout=2)
+    if server.is_alive():
+        raise AssertionError(f"{failure_stage} failure loopback server did not stop")
+    if errors:
+        raise errors[0]
+    if result.returncode == 0:
+        raise AssertionError(f"{failure_stage} handshake failure unexpectedly succeeded")
+    events = [json.loads(line) for line in result.stdout.splitlines()
+              if line.startswith("{")]
+    failure = next((item for item in events if item.get("event") == "handshake_failed"), None)
+    if not failure or failure.get("stage") != failure_stage:
+        raise AssertionError(f"missing {failure_stage} handshake diagnostic: {events}")
+    expected_stderr = f"Local Stratum {failure_stage} handshake failed"
+    if expected_stderr not in result.stderr:
+        raise AssertionError(f"stderr omitted {failure_stage} handshake diagnostic")
+    if login_value in result.stdout or login_value in result.stderr:
+        raise AssertionError(f"{failure_stage} handshake failure leaked the login value")
+
+
 def serve_cuda_error(listener: socket.socket, errors: list[BaseException]) -> None:
     try:
         listener.settimeout(10)
@@ -580,7 +654,6 @@ def run_cuda_candidate_submission(binary: str, candidate_engine: str) -> None:
             item.get("nonce") != candidate["nonce"]) for item in events):
         raise AssertionError(f"miner submitted work other than the candidate: {events}")
 
-
 def serve_until_disconnect(listener: socket.socket, authorized: threading.Event,
                            errors: list[BaseException]) -> None:
     try:
@@ -712,6 +785,38 @@ def run_stop_file(binary: str) -> None:
             raise AssertionError("miner deleted the stop file instead of leaving it to its owner")
         if login_value in stdout or login_value in stderr:
             raise AssertionError("stop-file cancellation leaked the login value")
+
+def run_connect_failure(binary: str) -> None:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as reservation:
+        reservation.bind(("127.0.0.1", 0))
+        port = reservation.getsockname()[1]
+    login_value = "mock-wallet.worker"
+    loopback_env = os.environ.copy()
+    loopback_env["PEPEPOW_LOOPBACK_CONNECT_LOGIN"] = login_value
+    result = subprocess.run(
+        [
+            binary, "--mine", "--endpoint", f"stratum+tcp://127.0.0.1:{port}",
+            "--login-env", "PEPEPOW_LOOPBACK_CONNECT_LOGIN",
+            "--extranonce2", "00000000", "--mode", "POOL", "--threads", "1",
+            "--responses", "1", "--max-runtime-seconds", "10",
+        ],
+        capture_output=True, text=True, timeout=15, env=loopback_env,
+    )
+    if result.returncode == 0:
+        raise AssertionError("closed loopback endpoint unexpectedly connected")
+    events = [json.loads(line) for line in result.stdout.splitlines()
+              if line.startswith("{")]
+    failure = next((item for item in events if item.get("event") == "connect_failed"), None)
+    if not failure or failure.get("stage") != "connect":
+        raise AssertionError(f"missing TCP connect failure diagnostic: {events}")
+    if failure.get("reason") not in ("failed", "timeout"):
+        raise AssertionError(f"unexpected TCP connect failure reason: {failure}")
+    if failure.get("reason") == "failed" and not isinstance(failure.get("error_code"), int):
+        raise AssertionError(f"TCP connect failure omitted its OS error code: {failure}")
+    if "Could not connect to the Stratum TCP endpoint" not in result.stderr:
+        raise AssertionError("stderr omitted the TCP connect failure diagnostic")
+    if login_value in result.stdout or login_value in result.stderr:
+        raise AssertionError("TCP connect failure leaked the login value")
 
 
 def main() -> int:
@@ -868,6 +973,7 @@ def main() -> int:
         if cuda_on_cpu_binary.returncode != 2:
             raise AssertionError("the CPU-only executable must not accept CUDA mode")
         run_stop_file(binary)
+        run_connect_failure(binary)
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     listener.bind(("127.0.0.1", 0))
@@ -916,6 +1022,9 @@ def main() -> int:
         raise AssertionError(f"missing bounded share accounting: {summary}; submits={submissions}")
     if any(item["params"][0] != loopback_login for item in submissions):
         raise AssertionError("submit login did not preserve the authorized worker identity")
+    if not supports_cuda:
+        run_handshake_failure(binary, "subscribe")
+        run_handshake_failure(binary, "authorize")
     if error_engine:
         run_cuda_error_event(binary, error_engine)
     if cancel_engine:
