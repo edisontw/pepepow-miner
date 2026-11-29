@@ -1,0 +1,75 @@
+#include <QCoreApplication>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QProcessEnvironment>
+#include <QThread>
+
+#include <cstdio>
+
+namespace {
+bool option_value(const QStringList& arguments, const QString& name,
+                  const QString& expected) {
+  const auto index = arguments.indexOf(name);
+  return index >= 0 && index + 1 < arguments.size() &&
+         arguments.at(index + 1) == expected;
+}
+
+void event(const char* name, QJsonObject fields = {}) {
+  fields.insert(QStringLiteral("event"), QString::fromLatin1(name));
+  fields.insert(QStringLiteral("simulated"), true);
+  const auto json = QJsonDocument(fields).toJson(QJsonDocument::Compact);
+  std::fwrite(json.constData(), 1, static_cast<std::size_t>(json.size()), stdout);
+  std::fwrite("\n", 1, 1, stdout);
+  std::fflush(stdout);
+}
+}  // namespace
+
+int main(int argc, char** argv) {
+  QCoreApplication app(argc, argv);
+  const auto arguments = app.arguments();
+  const auto stop_index = arguments.indexOf(QStringLiteral("--stop-file"));
+  const auto stop_path = stop_index >= 0 && stop_index + 1 < arguments.size()
+                             ? arguments.at(stop_index + 1) : QString();
+  const auto environment = QProcessEnvironment::systemEnvironment();
+  const bool invocation_valid =
+      arguments.size() >= 2 && arguments.at(1) == QStringLiteral("--mine") &&
+      option_value(arguments, QStringLiteral("--endpoint"),
+                   QStringLiteral("stratum+tcp://127.0.0.1:39333")) &&
+      option_value(arguments, QStringLiteral("--login-env"),
+                   QStringLiteral("PEPEPOW_GUI_LOGIN")) &&
+      option_value(arguments, QStringLiteral("--mode"), QStringLiteral("POOL")) &&
+      option_value(arguments, QStringLiteral("--threads"), QStringLiteral("2")) &&
+      option_value(arguments, QStringLiteral("--responses"), QStringLiteral("10")) &&
+      option_value(arguments, QStringLiteral("--max-runtime-seconds"), QStringLiteral("600")) &&
+      option_value(arguments, QStringLiteral("--submit-interval-ms"), QStringLiteral("1000")) &&
+      stop_index >= 0 && !stop_path.isEmpty() &&
+      environment.value(QStringLiteral("PEPEPOW_GUI_LOGIN")) ==
+          QStringLiteral("synthetic-public-address");
+  if (!invocation_valid) {
+    std::fputs("fixture invocation invalid\n", stderr);
+    return 2;
+  }
+
+  event("run_started", {{QStringLiteral("mode"), QStringLiteral("POOL")}});
+  event("connected", {{QStringLiteral("transport"), QStringLiteral("tcp")}});
+  event("authorized");
+  event("search_started", {{QStringLiteral("job_id"), QStringLiteral("fixture-job")}});
+  event("search_metrics", {{QStringLiteral("local_hashrate"), 12.5},
+                            {QStringLiteral("hashes"), 25}});
+  event("share_accepted", {{QStringLiteral("count"), 2}});
+  event("share_rejected");
+  std::fputs("fixture diagnostic contains synthetic-public-address\n", stderr);
+  std::fflush(stderr);
+
+  for (int attempt = 0; attempt < 400 && !QFileInfo::exists(stop_path); ++attempt)
+    QThread::msleep(5);
+  if (!QFileInfo::exists(stop_path)) {
+    event("summary", {{QStringLiteral("stop_reason"), QStringLiteral("fixture_timeout")}});
+    return 3;
+  }
+  event("summary", {{QStringLiteral("accepted"), 2},
+                     {QStringLiteral("rejected"), 1},
+                     {QStringLiteral("stop_reason"), QStringLiteral("stop_file")} });
+  return 130;
+}

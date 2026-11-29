@@ -1,11 +1,11 @@
 # Desktop Alpha architecture decision
 
 Date: 2026-11-29 (Asia/Taipei)
-Status: **Qt 6 is selected for the first mock-backed Desktop Alpha; packaging and distribution clearance remain open.** This decision does not mark G2 accepted or authorize a binary release.
+Status: **Qt 6 is selected; the Desktop Alpha now has both the default mock backend and an explicit CLI-process adapter. Packaging and distribution clearance remain open.** This decision does not mark G2 accepted or authorize a binary release.
 
 ## Decision
 
-Build the first Desktop Alpha as a Qt Widgets application in C++, with the GUI as a separate optional CMake target. Keep the mining implementation in the existing CLI. The production GUI backend will own a `QProcess`, consume the CLI's JSONL event stream, and request cooperative shutdown through the CLI stop-file interface. The initial target, `pepepow-desktop-alpha`, deliberately contains only a mock backend: it cannot connect to a pool or perform mining.
+Build the Desktop Alpha as a Qt Widgets application in C++, with the GUI as a separate optional CMake target. Keep the mining implementation in the existing CLI. `LiveCliBackend` owns a `QProcess`, consumes the CLI's JSONL event stream through an allowlist, passes the public payout login only in the child process environment, and requests cooperative shutdown through a private temporary stop-file path. The UI defaults to a clearly labeled mock simulation; the user must select the CLI backend and explicitly press Start before any miner process is launched.
 
 Qt is the better first fit for this repository because the host and CLI are C++/CMake, and Qt's `QProcess` directly exposes child-process lifecycle and standard input/output/error. Qt 6.12 documents Windows 10 version 1809 and Windows 11 support, as well as Ubuntu 22.04 and 24.04 configurations; 6.12 is also the last Qt release line supporting Windows 10. The Windows Alpha build was tested with the MSYS2 UCRT64 Qt 6.12 package. No native Linux Qt build has yet been run in this worktree.
 
@@ -19,7 +19,7 @@ This is a development-framework choice, not a redistribution clearance. Qt modul
 
 - The GUI and miner remain separate processes and components. The GUI does not reimplement HooHash, Stratum, target calculation, or candidate verification.
 - The mock backend labels every event as simulated and makes no network connection. Mock accepted/rejected events are not mining evidence.
-- The eventual CLI backend will pass explicit mode, endpoint, public payout address, device, and resource settings to the CLI; it will not request private keys or seed phrases.
+- The CLI backend selects the CPU miner or CUDA product and accepts explicit mode, endpoint, public payout address, worker limits, response/runtime limits, submit interval, and CUDA engine/CPU oracle paths. It does not request private keys or seed phrases. CUDA full-digest CPU recheck remains in the CLI.
 - Stop will use the CLI cooperative stop-file control. A GUI crash must not silently restart mining, and startup must never start a miner automatically.
 - JSONL diagnostics are sanitized before display or export. Credentials must never enter settings, logs, or support bundles.
 - Traditional Chinese and English, sleep/resume, tray behavior, disconnect recovery, clean installation, and 24-hour platform observation remain unimplemented acceptance work.
@@ -43,7 +43,9 @@ ctest --test-dir build/desktop-alpha -R desktop_alpha_mock_smoke --output-on-fai
 
 Run the GUI from a shell whose `PATH` includes the selected Qt kit's `bin` directory, or run the packaged deployment produced by the later packaging spike. The prototype executable is dynamically linked and is not a standalone Windows binary.
 
-The synthetic harness option only avoids requiring the pinned hash reference for this GUI-only build. It is not a substitute for the repository's actual HooHash or miner tests.
+The mock smoke test exercises simulated completion and stop. The CLI process smoke test launches a local fake executable, checks argument/environment handoff and JSONL redaction, and verifies stop-file cooperation; it is process-adapter coverage, not mining evidence. When configured with the actual live CPU target, `desktop_alpha_live_cli_loopback` launches that CLI against a local loopback Stratum fixture, verifies Subscribe/Authorize status, and stops through the same stop-file path. Neither test contacts a public pool or establishes physical-GPU acceptance.
+
+The synthetic harness option only avoids requiring the pinned hash reference for the two GUI-only smoke tests. It is not a substitute for the repository's actual HooHash or miner tests.
 
 ## Primary references
 
