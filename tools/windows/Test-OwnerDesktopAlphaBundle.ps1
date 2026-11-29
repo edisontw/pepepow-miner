@@ -1,0 +1,183 @@
+param(
+  [Parameter(Mandatory = $true)]
+  [string]$BundleDirectory,
+  [string]$Objdump = "D:\Dev\msys64\ucrt64\bin\objdump.exe"
+)
+
+$ErrorActionPreference = "Stop"
+$bundle = [System.IO.Path]::GetFullPath($BundleDirectory)
+if (-not (Test-Path -LiteralPath $bundle -PathType Container)) {
+  throw "Bundle directory does not exist: $bundle"
+}
+if (-not (Test-Path -LiteralPath $Objdump -PathType Leaf)) {
+  throw "GNU objdump was not found: $Objdump"
+}
+
+$systemDirectory = Join-Path $env:WINDIR "System32"
+$systemDllNames = [System.Collections.Generic.HashSet[string]]::new(
+  [System.StringComparer]::OrdinalIgnoreCase)
+foreach ($file in Get-ChildItem -LiteralPath $systemDirectory -File) {
+  $systemDllNames.Add($file.Name) | Out-Null
+}
+$modules = @(Get-ChildItem -LiteralPath $bundle -File -Recurse |
+  Where-Object { $_.Extension -in @(".exe", ".dll") })
+if ($modules.Count -eq 0) { throw "No EXE or DLL files found under $bundle" }
+$allowedExtensions = @(".exe", ".dll", ".txt", ".cmd")
+$unexpectedFiles = @(Get-ChildItem -LiteralPath $bundle -File -Recurse | Where-Object {
+  $relative = $_.FullName.Substring($bundle.Length).TrimStart('\')
+  if ($relative.StartsWith("THIRD-PARTY-LICENSES\", [System.StringComparison]::OrdinalIgnoreCase)) {
+    $leaf = $_.Name
+    $extension = $_.Extension.ToLowerInvariant()
+    $extension -notin @(".txt", ".md", ".ijg", ".runtime", ".lib") -and
+      $leaf -notmatch '^(LICENSE|LICENCE|COPYING|COPYRIGHT|NOTICE|README)([._-].*)?$'
+  } else {
+    $_.Extension.ToLowerInvariant() -notin $allowedExtensions
+  }
+})
+if ($unexpectedFiles.Count -gt 0) {
+  throw "Unexpected developer/build files in bundle: $($unexpectedFiles.Name -join ', ')"
+}
+
+$byName = @{}
+foreach ($group in ($modules | Group-Object { $_.Name.ToLowerInvariant() })) {
+  $hashes = @($group.Group | ForEach-Object {
+    (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
+  } | Sort-Object -Unique)
+  if ($hashes.Count -gt 1) {
+    throw "Conflicting same-name DLL/EXE copies in bundle: $($group.Name)"
+  }
+  $byName[$group.Name] = @($group.Group)
+}
+
+$unresolved = [System.Collections.Generic.List[string]]::new()
+$queue = [System.Collections.Generic.Queue[System.IO.FileInfo]]::new()
+foreach ($module in $modules) { $queue.Enqueue($module) }
+$visited = [System.Collections.Generic.HashSet[string]]::new(
+  [System.StringComparer]::OrdinalIgnoreCase)
+while ($queue.Count -gt 0) {
+  $module = $queue.Dequeue()
+  if (-not $visited.Add($module.FullName)) { continue }
+  $format = & $Objdump -f $module.FullName 2>$null
+  if ($LASTEXITCODE -ne 0 -or ($format -join "`n") -notmatch 'file format pei-x86-64') {
+    throw "Not a readable x64 Windows PE module: $($module.FullName)"
+  }
+  $imports = & $Objdump -p $module.FullName 2>$null
+  if ($LASTEXITCODE -ne 0) { throw "Could not read imports: $($module.FullName)" }
+  foreach ($line in $imports) {
+    if ($line -notmatch 'DLL Name:\s*(.+)$') { continue }
+    $name = $Matches[1].Trim()
+    if ($name.StartsWith("api-ms-win-", [System.StringComparison]::OrdinalIgnoreCase) -or
+        $name.StartsWith("ext-ms-win-", [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+    if ($byName.ContainsKey($name.ToLowerInvariant())) {
+      $queue.Enqueue($byName[$name.ToLowerInvariant()][0])
+      continue
+    }
+    if ($systemDllNames.Contains($name)) { continue }
+    $unresolved.Add("$($module.FullName.Substring($bundle.Length).TrimStart('\')) -> $name")
+  }
+}
+if ($unresolved.Count -gt 0) {
+  throw "Unresolved PE imports:`n$($unresolved -join "`n")"
+}
+
+$required = @(
+  "pepepow-desktop-alpha.exe", "libpng16-16.dll", "Qt6Core.dll", "Qt6Gui.dll",
+  "Qt6Widgets.dll", "platforms\qwindows.dll", "imageformats\qjpeg.dll",
+  "bin\pepepow-live-cpu-miner.exe", "bin\pepepow-live-miner.exe",
+  "cuda\pepepow-cuda-hoohash-search.exe", "cuda\pepepow-hoohash-digest-core-oracle.exe",
+  "cuda\msvcp140.dll", "cuda\vcruntime140.dll", "cuda\vcruntime140_1.dll",
+  "THIRD-PARTY-DLLS.txt", "SHA256SUMS.txt", "Start-OwnerDesktopAlpha.cmd"
+)
+foreach ($relative in $required) {
+  if (-not (Test-Path -LiteralPath (Join-Path $bundle $relative) -PathType Leaf)) {
+    throw "Required bundle file is missing: $relative"
+  }
+}
+
+$manifest = Join-Path $bundle "SHA256SUMS.txt"
+$manifestPaths = [System.Collections.Generic.HashSet[string]]::new(
+  [System.StringComparer]::OrdinalIgnoreCase)
+foreach ($line in Get-Content -LiteralPath $manifest) {
+  if ($line -notmatch '^([0-9a-f]{64})  (.+)$') { throw "Invalid SHA256SUMS entry: $line" }
+  $relativePath = $Matches[2]
+  if (-not $manifestPaths.Add($relativePath)) { throw "Duplicate SHA256SUMS path: $relativePath" }
+  $path = Join-Path $bundle $relativePath
+  if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Manifest file is missing: $relativePath" }
+  $actual = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+  if ($actual -ne $Matches[1]) { throw "SHA-256 mismatch: $relativePath" }
+}
+$actualPaths = @(Get-ChildItem -LiteralPath $bundle -File -Recurse |
+  Where-Object { $_.FullName -ne $manifest } |
+  ForEach-Object { $_.FullName.Substring($bundle.Length).TrimStart('\') })
+if ($actualPaths.Count -ne $manifestPaths.Count -or
+    @($actualPaths | Where-Object { -not $manifestPaths.Contains($_) }).Count -gt 0) {
+  throw "SHA256SUMS does not cover the exact bundle file set"
+}
+
+$dllInventory = Get-Content -LiteralPath (Join-Path $bundle "THIRD-PARTY-DLLS.txt") -Raw
+foreach ($dll in Get-ChildItem -LiteralPath $bundle -File -Recurse -Filter "*.dll") {
+  $relative = $dll.FullName.Substring($bundle.Length).TrimStart('\')
+  if ($dllInventory -notmatch [regex]::Escape("$relative | SHA256 ")) {
+    throw "DLL source/version/license inventory entry is missing: $relative"
+  }
+}
+if ((Get-ChildItem -LiteralPath (Join-Path $bundle "THIRD-PARTY-LICENSES") -File -Recurse).Count -eq 0) {
+  throw "No third-party license texts were bundled"
+}
+
+# Detect local source/build paths accidentally embedded in bundle files.
+$repoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot "..\.."))
+$forbiddenMarkers = @(
+  $repoRoot,
+  "D:\Dev\msys64",
+  "D:\Dev\pepepow-cuda-toolkit-13.3.1-overlay"
+)
+foreach ($file in Get-ChildItem -LiteralPath $bundle -File -Recurse) {
+  $ascii = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($file.FullName))
+  foreach ($marker in $forbiddenMarkers) {
+    if ($ascii.IndexOf($marker, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+      throw "A developer-specific absolute path is embedded in bundle file: $($file.Name)"
+    }
+  }
+}
+
+$cleanPath = @($bundle, (Join-Path $bundle "bin"), (Join-Path $bundle "cuda"),
+  $systemDirectory, $env:WINDIR) -join ';'
+function Invoke-CleanPathSmoke([string]$Executable, [string[]]$Arguments, [int]$ExpectedExitCode,
+                               [string]$ExpectedText) {
+  $start = [System.Diagnostics.ProcessStartInfo]::new()
+  $start.FileName = Join-Path $bundle $Executable
+  $start.WorkingDirectory = $bundle
+  $start.UseShellExecute = $false
+  $start.CreateNoWindow = $true
+  $start.RedirectStandardOutput = $true
+  $start.RedirectStandardError = $true
+  $start.EnvironmentVariables["PATH"] = $cleanPath
+  foreach ($argument in $Arguments) { $start.ArgumentList.Add($argument) }
+  $process = [System.Diagnostics.Process]::new()
+  $process.StartInfo = $start
+  if (-not $process.Start()) { throw "Could not start $Executable" }
+  $stdoutTask = $process.StandardOutput.ReadToEndAsync()
+  $stderrTask = $process.StandardError.ReadToEndAsync()
+  if (-not $process.WaitForExit(15000)) {
+    $process.Kill($true)
+    throw "Clean-PATH smoke timed out: $Executable"
+  }
+  $output = $stdoutTask.Result + $stderrTask.Result
+  if ($process.ExitCode -ne $ExpectedExitCode) {
+    throw "$Executable exit $($process.ExitCode), expected $ExpectedExitCode. Output: $output"
+  }
+  if ($output -notmatch $ExpectedText) { throw "$Executable output did not include '$ExpectedText'" }
+  Write-Output "PASS clean PATH process load: $Executable (exit $($process.ExitCode))"
+}
+
+# These commands only request CLI help or reject intentionally incomplete
+# arguments. They do not contact a pool or initialize the CUDA device.
+Invoke-CleanPathSmoke "bin\pepepow-live-cpu-miner.exe" @("--help") 0 "Usage:"
+Invoke-CleanPathSmoke "bin\pepepow-live-miner.exe" @("--help") 0 "Usage:"
+Invoke-CleanPathSmoke "cuda\pepepow-cuda-hoohash-search.exe" @() 64 "invalid_arguments"
+Invoke-CleanPathSmoke "cuda\pepepow-hoohash-digest-core-oracle.exe" @() 64 "usage: oracle"
+
+Write-Output "PASS recursive x64 PE import closure: $($modules.Count) EXE/DLL files"
+Write-Output "PASS manifest SHA-256: $((Get-Content -LiteralPath $manifest).Count) files"
+Write-Output "GUI EXE and Qt plugins were statically checked; the GUI was not launched."

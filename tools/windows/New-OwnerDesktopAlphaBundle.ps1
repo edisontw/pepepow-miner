@@ -2,7 +2,9 @@ param(
   [string]$BuildDirectory = "round24-gui-cli-stack",
   [string]$CudaBuildDirectory = "cuda-gui-loopback",
   [string]$OutputDirectory = "",
-  [string]$QtBin = "D:\Dev\msys64\ucrt64\bin"
+  [string]$QtBin = "D:\Dev\msys64\ucrt64\bin",
+  [string]$Msys2Root = "D:\Dev\msys64",
+  [string]$CudaToolkitRoot = "D:\Dev\pepepow-cuda-toolkit-13.3.1-overlay"
 )
 
 $ErrorActionPreference = "Stop"
@@ -14,6 +16,14 @@ if ([string]::IsNullOrWhiteSpace($OutputDirectory)) {
   $OutputDirectory = "desktop-alpha-owner-$((Get-Date).ToString('yyyyMMdd-HHmmss'))"
 }
 $outputPath = [System.IO.Path]::GetFullPath((Join-Path $buildRoot $OutputDirectory))
+$resolvedQtBin = [System.IO.Path]::GetFullPath($QtBin)
+$expectedQtBin = [System.IO.Path]::GetFullPath((Join-Path $Msys2Root "ucrt64\bin"))
+if (-not $resolvedQtBin.Equals($expectedQtBin, [System.StringComparison]::OrdinalIgnoreCase)) {
+  throw "QtBin must be the UCRT64 bin directory under Msys2Root. Expected $expectedQtBin, got $resolvedQtBin"
+}
+if (-not (Test-Path -LiteralPath $CudaToolkitRoot -PathType Container)) {
+  throw "CUDA Toolkit source directory was not found: $CudaToolkitRoot"
+}
 $buildPrefix = $buildRoot.TrimEnd('\') + '\'
 if (-not $outputPath.StartsWith($buildPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
   throw "OutputDirectory must stay under the ignored build directory."
@@ -36,11 +46,19 @@ foreach ($source in $requiredSources) {
 
 $windeployqt = Join-Path $QtBin "windeployqt.exe"
 $objdump = Join-Path $QtBin "objdump.exe"
+$pluginRoot = Join-Path (Split-Path $QtBin -Parent) "share\qt6\plugins"
+$pacman = Join-Path $Msys2Root "usr\bin\pacman.exe"
 if (-not (Test-Path -LiteralPath $windeployqt -PathType Leaf)) {
   throw "windeployqt.exe was not found under QtBin: $QtBin"
 }
 if (-not (Test-Path -LiteralPath $objdump -PathType Leaf)) {
   throw "objdump.exe was not found under QtBin: $QtBin"
+}
+if (-not (Test-Path -LiteralPath $pluginRoot -PathType Container)) {
+  throw "Qt plugin source directory was not found: $pluginRoot"
+}
+if (-not (Test-Path -LiteralPath $pacman -PathType Leaf)) {
+  throw "MSYS2 pacman.exe was not found: $pacman"
 }
 $runtimeNames = @("libgcc_s_seh-1.dll", "libstdc++-6.dll", "libwinpthread-1.dll", "libcrypto-4-x64.dll")
 foreach ($name in $runtimeNames) {
@@ -82,6 +100,11 @@ foreach ($name in $runtimeNames) {
 foreach ($name in $vcRuntimeNames) {
   Copy-Item -LiteralPath (Join-Path $env:WINDIR "System32\$name") -Destination $cudaDirectory -Force
 }
+$runtimeSourceByName = @{}
+foreach ($name in $runtimeNames) { $runtimeSourceByName[$name] = Join-Path $QtBin $name }
+foreach ($name in $vcRuntimeNames) {
+  $runtimeSourceByName[$name] = Join-Path $env:WINDIR "System32\$name"
+}
 
 # Qt's MinGW DLLs have their own runtime imports. windeployqt places the Qt DLLs
 # and plugins but does not copy every transitive MinGW dependency, so resolve
@@ -90,6 +113,11 @@ foreach ($name in $vcRuntimeNames) {
 $moduleQueue = [System.Collections.Generic.Queue[System.IO.FileInfo]]::new()
 $packagedNames = [System.Collections.Generic.HashSet[string]]::new(
   [System.StringComparer]::OrdinalIgnoreCase)
+$systemDllNames = [System.Collections.Generic.HashSet[string]]::new(
+  [System.StringComparer]::OrdinalIgnoreCase)
+foreach ($file in Get-ChildItem -LiteralPath (Join-Path $env:WINDIR "System32") -File) {
+  $systemDllNames.Add($file.Name) | Out-Null
+}
 foreach ($file in Get-ChildItem -LiteralPath $outputPath -File -Recurse) {
   $packagedNames.Add($file.Name) | Out-Null
   if ($file.Extension -in @(".exe", ".dll")) { $moduleQueue.Enqueue($file) }
@@ -102,24 +130,157 @@ while ($moduleQueue.Count -gt 0) {
   foreach ($line in $imports) {
     if ($line -notmatch "DLL Name:\s*(.+)$") { continue }
     $dependency = $Matches[1].Trim()
-    if ($packagedNames.Contains($dependency) ||
-        $dependency.StartsWith("api-ms-win-", [System.StringComparison]::OrdinalIgnoreCase) ||
-        $dependency.StartsWith("ext-ms-win-", [System.StringComparison]::OrdinalIgnoreCase) ||
-        (Test-Path -LiteralPath (Join-Path $env:WINDIR "System32\$dependency"))) {
-      continue
-    }
+    if ($packagedNames.Contains($dependency)) { continue }
+    if ($dependency.StartsWith("api-ms-win-", [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+    if ($dependency.StartsWith("ext-ms-win-", [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+    if ($systemDllNames.Contains($dependency)) { continue }
     $dependencySource = Join-Path $QtBin $dependency
     if (-not (Test-Path -LiteralPath $dependencySource -PathType Leaf)) {
-      throw "Unresolved package dependency '$dependency' imported by $($module.Name)"
+      $pluginCandidate = Get-ChildItem -LiteralPath $pluginRoot -File -Recurse -Filter $dependency |
+        Select-Object -First 1
+      if ($null -eq $pluginCandidate) {
+        throw "Unresolved package dependency '$dependency' imported by $($module.Name)"
+      }
+      $dependencySource = $pluginCandidate.FullName
     }
     $dependencyTarget = Join-Path $outputPath $dependency
     Copy-Item -LiteralPath $dependencySource -Destination $dependencyTarget
     $dependencyFile = Get-Item -LiteralPath $dependencyTarget
     $packagedNames.Add($dependency) | Out-Null
     $rootDependencyNames.Add($dependency) | Out-Null
+    $runtimeSourceByName[$dependency] = $dependencySource
     $moduleQueue.Enqueue($dependencyFile)
   }
 }
+
+# Record the exact source package, package version, declared license, and
+# license texts for every bundled MSYS2 DLL. Qt plugins live under share/qt6;
+# ordinary Qt/MinGW dependencies come from ucrt64/bin. Fail closed if a file
+# cannot be mapped to the same UCRT64 installation used by the build.
+function Get-PacmanField([string]$DescriptionPath, [string]$FieldName) {
+  $lines = Get-Content -LiteralPath $DescriptionPath
+  $marker = "%$FieldName%"
+  $index = [Array]::IndexOf($lines, $marker)
+  if ($index -lt 0) { return "unknown" }
+  $values = [System.Collections.Generic.List[string]]::new()
+  for ($i = $index + 1; $i -lt $lines.Count; $i++) {
+    if ([string]::IsNullOrWhiteSpace($lines[$i]) -or $lines[$i] -match '^%[^%]+%$') { break }
+    $values.Add($lines[$i])
+  }
+  if ($values.Count -eq 0) { return "unknown" }
+  return ($values -join " ")
+}
+
+function Get-PacmanOwner([string]$SourcePath) {
+  $unixPath = $SourcePath.Replace('\', '/')
+  $ownership = & $pacman -Qo $unixPath 2>$null
+  if ($LASTEXITCODE -ne 0 -or $ownership -notmatch 'is owned by (\S+) (\S+)') {
+    throw "No MSYS2 package owns bundled runtime file: $SourcePath"
+  }
+  return [pscustomobject]@{ Name = $Matches[1]; Version = $Matches[2] }
+}
+
+$dllRecords = [System.Collections.Generic.List[object]]::new()
+$packageNames = [System.Collections.Generic.HashSet[string]]::new(
+  [System.StringComparer]::OrdinalIgnoreCase)
+foreach ($dll in Get-ChildItem -LiteralPath $outputPath -File -Recurse -Filter "*.dll") {
+  $relative = $dll.FullName.Substring($outputPath.Length).TrimStart('\')
+  if ($relative -match '^cuda\\(msvcp140|vcruntime140(?:_1)?)\.dll$') {
+    $version = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($dll.FullName).FileVersion
+    $dllRecords.Add([pscustomobject]@{
+      Path = $relative; Origin = "Microsoft Windows System32; local Owner host copy"
+      Package = "Microsoft Visual C++ Runtime"; Version = $version
+      License = "Microsoft runtime terms; local Owner testing only; public redistribution review pending"
+      LicenseFiles = "Not separately copied; do not redistribute this private bundle"
+    })
+    continue
+  }
+
+  $topLevelDirectory = $relative.Split('\')[0]
+  if (Test-Path -LiteralPath (Join-Path $pluginRoot $topLevelDirectory) -PathType Container) {
+    $source = Join-Path $pluginRoot $relative
+  } elseif ($runtimeSourceByName.ContainsKey($dll.Name)) {
+    $source = $runtimeSourceByName[$dll.Name]
+  } else {
+    $source = Join-Path $QtBin $dll.Name
+  }
+  if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
+    throw "Could not map packaged DLL to its UCRT64 source: $relative"
+  }
+  $owner = Get-PacmanOwner $source
+  $packageNames.Add($owner.Name) | Out-Null
+  $description = Get-ChildItem -LiteralPath (Join-Path $Msys2Root "var\lib\pacman\local") `
+    -Directory -Filter "$($owner.Name)-*" | Select-Object -First 1
+  if ($null -eq $description) { throw "Missing local pacman metadata for $($owner.Name)" }
+  $descPath = Join-Path $description.FullName "desc"
+  $version = Get-PacmanField $descPath "VERSION"
+  $license = Get-PacmanField $descPath "LICENSE"
+  $projectUrl = Get-PacmanField $descPath "URL"
+  if ($version -ne $owner.Version) { throw "Pacman version mismatch for $($owner.Name)" }
+
+  $dllRecords.Add([pscustomobject]@{
+    Path = $relative; Origin = "MSYS2 UCRT64 package $($owner.Name)"
+    Package = $owner.Name; Version = $version; License = $license; Url = $projectUrl
+    LicenseFiles = "THIRD-PARTY-LICENSES/$($owner.Name)/ (copied package license texts)"
+  })
+}
+
+$licenseRoot = Join-Path $outputPath "THIRD-PARTY-LICENSES"
+New-Item -ItemType Directory -Path $licenseRoot | Out-Null
+foreach ($package in $packageNames) {
+  $packageFiles = & $pacman -Ql $package
+  if ($LASTEXITCODE -ne 0) { throw "Could not list installed files for $package" }
+  foreach ($line in $packageFiles) {
+    if ($line -notmatch '^\S+\s+(/ucrt64/share/licenses/.+)$') { continue }
+    $unixLicense = $Matches[1]
+    $relativeLicense = $unixLicense.Substring("/ucrt64/share/licenses/".Length).TrimStart('/')
+    $licenseLeaf = Split-Path -Leaf $relativeLicense
+    $licenseExtension = [System.IO.Path]::GetExtension($licenseLeaf).ToLowerInvariant()
+    if ($licenseExtension -notin @(".txt", ".md", ".ijg", ".runtime", ".lib") -and
+        $licenseLeaf -notmatch '^(LICENSE|LICENCE|COPYING|COPYRIGHT|NOTICE|README)([._-].*)?$') {
+      continue
+    }
+    $sourceLicense = Join-Path (Join-Path $Msys2Root "ucrt64") ($unixLicense.TrimStart('/').Substring("ucrt64/".Length).Replace('/', '\'))
+    if (-not (Test-Path -LiteralPath $sourceLicense -PathType Leaf)) { continue }
+    $destinationLicense = Join-Path (Join-Path $licenseRoot $package) $relativeLicense
+    New-Item -ItemType Directory -Path (Split-Path $destinationLicense -Parent) -Force | Out-Null
+    Copy-Item -LiteralPath $sourceLicense -Destination $destinationLicense -Force
+  }
+}
+
+$inventoryLines = [System.Collections.Generic.List[string]]::new()
+$inventoryLines.Add("PEPEPOW Miner private Windows Owner Alpha — bundled DLL provenance")
+$inventoryLines.Add("Generated by New-OwnerDesktopAlphaBundle.ps1. This is not distribution clearance.")
+$inventoryLines.Add("Distribution License Compliance remains a separate pre-release gate.")
+$inventoryLines.Add("")
+foreach ($record in $dllRecords | Sort-Object Path) {
+  $hash = (Get-FileHash -LiteralPath (Join-Path $outputPath $record.Path) -Algorithm SHA256).Hash.ToLowerInvariant()
+  $inventoryLines.Add("$($record.Path) | SHA256 $hash")
+  $inventoryLines.Add("  Origin: $($record.Origin)")
+  $inventoryLines.Add("  Package/version: $($record.Package) $($record.Version)")
+  if ($record.Url) { $inventoryLines.Add("  Upstream project: $($record.Url)") }
+  $inventoryLines.Add("  Declared license: $($record.License)")
+  $inventoryLines.Add("  License text: $($record.LicenseFiles)")
+}
+$inventoryLines.Add("")
+$inventoryLines.Add("CUDA engine was built with the CUDA Toolkit recorded in the CMake cache.")
+$inventoryLines.Add("  CUDA Toolkit source: local NVIDIA CUDA Toolkit installation; no Toolkit DLL is bundled, and public package redistribution review remains pending.")
+$inventoryLines.Add("  Windows Universal C Runtime is supplied by Windows 10/11 and is not bundled separately.")
+$cachePath = Join-Path $cudaBuildDirectoryPath "CMakeCache.txt"
+if (Test-Path -LiteralPath $cachePath) {
+  $cache = Get-Content -LiteralPath $cachePath -Raw
+  $toolkitVersion = if ($cache -match 'FIND_PACKAGE_MESSAGE_DETAILS_CUDAToolkit:INTERNAL=.*?v([^\]]+)') { $Matches[1] } else { "not recorded" }
+  $inventoryLines.Add("  CUDA Toolkit version from CMake cache: $toolkitVersion")
+  $inventoryLines.Add("  Build source: NVIDIA CUDA Toolkit installed under $CudaToolkitRoot")
+}
+$cudaImports = & $objdump -p $cudaEngineSource
+$cudaRuntimeImports = @($cudaImports | Where-Object { $_ -match 'DLL Name:\s*cudart64_' })
+if ($cudaRuntimeImports.Count -eq 0) {
+  $inventoryLines.Add("  CUDA runtime DLL imports: none in PE import table; nvcuda.dll is dynamically loaded from the compatible NVIDIA driver at runtime.")
+} else {
+  $inventoryLines.Add("  CUDA runtime DLL imports: $($cudaRuntimeImports -join ', ')")
+}
+Set-Content -LiteralPath (Join-Path $outputPath "THIRD-PARTY-DLLS.txt") -Value $inventoryLines -Encoding UTF8
 
 $sourceSha = (& git -C $repoRoot rev-parse HEAD).Trim()
 $bundleGuide = @"
@@ -201,3 +362,5 @@ Set-Content -LiteralPath $manifestPath -Value $manifestLines -Encoding ASCII
 Write-Output "Owner Desktop Alpha bundle created: $outputPath"
 Write-Output "Source main: $sourceSha"
 Write-Output "Files: $((Get-ChildItem -LiteralPath $outputPath -File -Recurse).Count)"
+& (Join-Path $PSScriptRoot "Test-OwnerDesktopAlphaBundle.ps1") `
+  -BundleDirectory $outputPath -Objdump $objdump
