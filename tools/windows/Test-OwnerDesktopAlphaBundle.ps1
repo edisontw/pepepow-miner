@@ -1,7 +1,8 @@
 param(
   [Parameter(Mandatory = $true)]
   [string]$BundleDirectory,
-  [string]$Objdump = "D:\Dev\msys64\ucrt64\bin\objdump.exe"
+  [string]$Objdump = "D:\Dev\msys64\ucrt64\bin\objdump.exe",
+  [switch]$CudaDeviceSmoke
 )
 
 $ErrorActionPreference = "Stop"
@@ -153,6 +154,7 @@ function Invoke-CleanPathSmoke([string]$Executable, [string[]]$Arguments, [int]$
   $start.RedirectStandardOutput = $true
   $start.RedirectStandardError = $true
   $start.EnvironmentVariables["PATH"] = $cleanPath
+  $start.EnvironmentVariables.Remove("PEPEPOW_TEST_LOGIN") | Out-Null
   foreach ($argument in $Arguments) { $start.ArgumentList.Add($argument) }
   $process = [System.Diagnostics.Process]::new()
   $process.StartInfo = $start
@@ -177,6 +179,23 @@ Invoke-CleanPathSmoke "bin\pepepow-live-cpu-miner.exe" @("--help") 0 "Usage:"
 Invoke-CleanPathSmoke "bin\pepepow-live-miner.exe" @("--help") 0 "Usage:"
 Invoke-CleanPathSmoke "cuda\pepepow-cuda-hoohash-search.exe" @() 64 "invalid_arguments"
 Invoke-CleanPathSmoke "cuda\pepepow-hoohash-digest-core-oracle.exe" @() 64 "usage: oracle"
+if ($CudaDeviceSmoke) {
+  $cancelFile = Join-Path ([System.IO.Path]::GetTempPath()) `
+    ("pepepow-owner-alpha-cuda-smoke-" + [Guid]::NewGuid().ToString("N") + ".cancel")
+  $cudaEngineArguments = @(
+    "--header-hex", ("00" * 80),
+    "--nonce-start", "0",
+    "--nonce-count", "1",
+    "--target-hex", ("ff" * 32),
+    "--batch-size", "1",
+    "--timeout-ms", "5000",
+    "--cpu-oracle", (Join-Path $bundle "cuda\pepepow-hoohash-digest-core-oracle.exe"),
+    "--cancel-file", $cancelFile
+  )
+  Invoke-CleanPathSmoke "cuda\pepepow-cuda-hoohash-search.exe" $cudaEngineArguments 0 `
+    '(?s)"status":"ok".*"cpu_recheck":"pinned_core_full_digest_and_target".*"device":\{"index":\d+,"name":"[^"]+"'
+  Write-Output "PASS one-nonce NVIDIA device initialization and full CPU digest recheck; no pool/network operation"
+}
 
 Write-Output "PASS recursive x64 PE import closure: $($modules.Count) EXE/DLL files"
 Write-Output "PASS manifest SHA-256: $((Get-Content -LiteralPath $manifest).Count) files"

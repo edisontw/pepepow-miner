@@ -286,6 +286,13 @@ if ($cudaRuntimeImports.Count -eq 0) {
 } else {
   $inventoryLines.Add("  CUDA runtime DLL imports: $($cudaRuntimeImports -join ', ')")
 }
+$cudaEngineAscii = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($cudaEngineSource))
+$driverRuntimeNames = @("nvcuda.dll", "nvcudart_hybrid64.dll") |
+  Where-Object { $cudaEngineAscii.IndexOf($_, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 }
+if ($driverRuntimeNames -notcontains "nvcuda.dll") {
+  throw "CUDA engine does not contain its expected NVIDIA driver API dependency marker."
+}
+$inventoryLines.Add("  NVIDIA driver runtime components resolved at GPU startup: $($driverRuntimeNames -join ', '); supplied by a compatible installed display driver, not bundled.")
 Set-Content -LiteralPath (Join-Path $outputPath "THIRD-PARTY-DLLS.txt") -Value $inventoryLines -Encoding UTF8
 
 $sourceSha = (& git -C $repoRoot rev-parse HEAD).Trim()
