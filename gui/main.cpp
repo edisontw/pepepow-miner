@@ -183,7 +183,7 @@ class DesktopTranslator final : public QTranslator {
   static const QHash<QString, QString>& translations() {
     static const QHash<QString, QString> table{
         {QStringLiteral("PEPEPOW Miner - Desktop Alpha"), QStringLiteral("PEPEPOW Miner - 桌面 Alpha")},
-        {QStringLiteral("Desktop Alpha v0.1.2"), QStringLiteral("桌面 Alpha v0.1.2")},
+        {QStringLiteral("Desktop Alpha v0.1.3"), QStringLiteral("桌面 Alpha v0.1.3")},
         {QStringLiteral("MOCK BACKEND - simulation only; no mining and no network connection."), QStringLiteral("模擬後端：僅供模擬，不挖礦、不連線。")},
         {QStringLiteral("CLI BACKEND - Start launches the selected miner process; no mining starts automatically."), QStringLiteral("CLI 後端：按下開始才會執行所選礦工；不會自動挖礦。")},
         {QStringLiteral("Mining settings"), QStringLiteral("挖礦設定")},
@@ -1397,7 +1397,7 @@ class MainWindow final : public QMainWindow {
 
     auto* header = new QHBoxLayout();
     auto* title_block = new QVBoxLayout();
-    auto* title = new QLabel(tr("Desktop Alpha v0.1.2"), root);
+    auto* title = new QLabel(tr("Desktop Alpha v0.1.3"), root);
     title->setStyleSheet(QStringLiteral("font-size: 20px; font-weight: 700;"));
     title_block->addWidget(title);
     auto* subtitle = new QLabel(tr("Local miner with clear start and stop controls."), root);
@@ -1697,7 +1697,7 @@ class MainWindow final : public QMainWindow {
     chart_box->setObjectName(QStringLiteral("hashrateHistoryBox"));
     auto* chart_layout = new QVBoxLayout(chart_box);
     auto* chart_note = new QLabel(
-        tr("Search rate is averaged over active hashing time; whole-session rate includes connection and idle time. Accepted work rate is difficulty-weighted pool work, not a local hash measurement."),
+        tr("Active search rate uses measured CPU search time or CUDA kernel time. Missing timing is shown as N/A. Whole-session rate includes connection and idle time; accepted work rate is difficulty-weighted pool work, not a local hash measurement."),
         chart_box);
     chart_note->setWordWrap(true);
     chart_layout->addWidget(chart_note);

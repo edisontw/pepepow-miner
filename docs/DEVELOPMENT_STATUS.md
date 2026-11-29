@@ -1,6 +1,6 @@
 # PEPEPOW Miner — Current development status
 
-**Status snapshot: 2026-11-29 (Asia/Taipei).** The Owner's relocated Windows Desktop Alpha bundle was built from main `5991c5b93ace6e7d91e28a2757b2d6e3708ce124` (PR #54). Owner-provided GUI-filtered real CLI events now cover POOL/SOLO CPU/CUDA: 37/37 accepted, zero rejected events, and 22/22 CUDA CPU rechecks. The source event file is explicitly GUI-filtered, not raw Miner output. See the [updated evidence report](VALIDATION_EVIDENCE/G1/desktop-alpha-real-pool-owner-2026-11-29.md). G0 Technical Validation remains PASS, G1/G2/G4 remain unaccepted, and Distribution License Compliance remains a separate pre-release gate.
+**Status snapshot: 2026-11-30 (Asia/Taipei).** Main remains at `3f0b6b1a3f141328694b0fad19ce9cfcb921130d`. Desktop Alpha v0.1.3 work is on `codex/desktop-alpha-v0.1.3-reliability`, starting with commit `35cd08b36883bbdd576c2bcd605b72085dbb5416`. Windows Release regression is 35/35; ten-second CPU and RTX 3060 localhost profiles now report active versus whole-session rates and stage timings. See the [v0.1.3 profiling and regression record](VALIDATION_EVIDENCE/G4/desktop-alpha-v013-loopback-profiling-windows-2026-11-30.md). The previously supplied 37/37 real POOL/SOLO events remain separate historical Owner evidence; no new live pool mining was run. G0 Technical Validation remains PASS, G1/G2/G4 remain unaccepted, and Distribution License Compliance remains a separate pre-release gate.
 
 ## Integrated implementation
 

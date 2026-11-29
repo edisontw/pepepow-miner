@@ -53,7 +53,26 @@ The synthetic harness option only avoids requiring the pinned hash reference for
 
 The current Windows native build passed five Desktop Alpha tests, including English and Traditional Chinese tray menus and a fake-process tray Stop that verifies cooperative shutdown. A non-offscreen Windows self-test found a native tray host and registered the tray icon. Separate CPU and RTX 3060 GUI-to-CLI loopbacks passed against `127.0.0.1`; the CUDA candidate's full 32-byte digest matched both the CLI CPU recheck and an independent pinned-Core oracle. This verifies the Windows GUI-to-CUDA process path, not a public-pool share or CUDA vendor-toolchain qualification.
 
-The WSL Ubuntu 24.04.4 Qt 6.4.2 GUI/CLI build and five offscreen tests passed. Those tests verify menu actions and localization only; WSL/offscreen does not establish that a Linux desktop exposes or displays a native tray host. The initial Windows Owner real POOL/SOLO CLI results are recorded separately, while formal G1 acceptance, bare-metal Linux GUI, sleep/resume, Distribution License Compliance, and clean-install packaging remain open.
+The WSL Ubuntu 24.04.4 Qt 6.4.2 GUI/CLI build and five offscreen tests passed. Those tests verify menu actions and localization only; WSL/offscreen does not establish that a Linux desktop exposes or displays a native tray host. The initial Windows Owner real POOL/SOLO CLI results are recorded separately. The v0.1.3 private Windows bundle now has relocation and restricted-PATH smoke evidence, while formal G1 acceptance, bare-metal Linux GUI, sleep/resume, and Distribution License Compliance remain open.
+
+## Desktop Alpha v0.1.3 continuous-session diagnostics
+
+The GUI process adapter records spawn, runtime, cooperative-stop, teardown,
+exit-code, and exit-status fields. It continues to pass the payout login only
+through the miner child's environment. CLI stdout/stderr are drained in bounded
+8 KiB reads and 64 KiB turns; a JSONL line above 64 KiB or diagnostic line above
+16 KiB is discarded with a localized notice. The visible event log retains at
+most 1,000 blocks. Export uses a safe-field allowlist, removes payout/login and
+local executable paths, suppresses oversized records, and rotates its temporary
+JSONL spool at a 4 MiB cap. The mock smoke test exercises oversized output,
+redaction, rotation, suppression, and process cleanup.
+
+The dashboard distinguishes active CPU/kernel rate, whole-session rate, and
+difficulty-weighted accepted work. It displays N/A if active-search timing is
+unavailable. The associated [v0.1.3 Windows profile](VALIDATION_EVIDENCE/G4/desktop-alpha-v013-loopback-profiling-windows-2026-11-30.md)
+uses only a deterministic localhost Stratum peer; it does not establish G1/G2/G4
+acceptance. The private Owner package remains subject to exact-package
+Distribution License Compliance and is not a public release.
 
 ## Primary references
 

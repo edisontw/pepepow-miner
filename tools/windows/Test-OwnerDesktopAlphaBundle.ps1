@@ -254,7 +254,7 @@ if ($RelocationSmoke) {
   $buildDirectory = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot "..\..\build"))
   $buildPrefix = $buildDirectory.TrimEnd('\') + '\'
   $relocationDirectory = Join-Path $buildDirectory `
-    ((Split-Path -Leaf $bundle) + "-relocated-" + [Guid]::NewGuid().ToString("N"))
+    ("v013-reloc-" + [Guid]::NewGuid().ToString("N"))
   $relocationDirectory = [System.IO.Path]::GetFullPath($relocationDirectory)
   if (-not $relocationDirectory.StartsWith($buildPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
     throw "Relocation smoke destination escaped the ignored build directory: $relocationDirectory"
