@@ -672,6 +672,8 @@ class MainWindow final : public QMainWindow {
     const auto* rejected = findChild<QLabel*>(QStringLiteral("rejectedValue"));
     const auto* hashrate = findChild<QLabel*>(QStringLiteral("hashrateValue"));
     const auto* accepted_rate = findChild<QLabel*>(QStringLiteral("effectiveHashrateValue"));
+    const auto* connection = findChild<QLabel*>(QStringLiteral("connectionStatusValue"));
+    const auto* job = findChild<QLabel*>(QStringLiteral("jobStatusValue"));
     const bool passed = paths_start_collapsed && paths_expand_on_demand &&
            paths_collapse_on_demand && invalid_extranonce_rejected && stop_scheduled &&
            start->isEnabled() &&
@@ -686,6 +688,8 @@ class MainWindow final : public QMainWindow {
            events.contains(QStringLiteral("[redacted]")) &&
            !events.contains(QStringLiteral("synthetic-public-address")) &&
            status && status->text().contains(QStringLiteral("130")) &&
+           connection && connection->text() == tr("Stopped") &&
+           job && job->text() == QStringLiteral("—") &&
            accepted && accepted->text() == QStringLiteral("2") &&
            rejected && rejected->text() == QStringLiteral("1") &&
            accepted_rate && accepted_rate->text().contains(QStringLiteral("4.00")) &&
@@ -1724,6 +1728,8 @@ class MainWindow final : public QMainWindow {
                            : tr("Miner process stopped after an error (exit %1)")
                                  .arg(exit_code));
     }
+    connection_status_->setText(tr("Stopped"));
+    job_status_->setText(QStringLiteral("—"));
     cli_terminal_status_.clear();
     last_cli_failure_status_.clear();
     if (close_after_cli_) {
