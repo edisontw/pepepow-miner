@@ -144,6 +144,33 @@ foreach ($file in Get-ChildItem -LiteralPath $bundle -File -Recurse) {
 
 $cleanPath = @($bundle, (Join-Path $bundle "bin"), (Join-Path $bundle "cuda"),
   $systemDirectory, $env:WINDIR) -join ';'
+function ConvertTo-WindowsCommandLineArgument([string]$Value) {
+  if ($Value.Length -gt 0 -and $Value -notmatch '[\s"]') { return $Value }
+  $builder = [System.Text.StringBuilder]::new()
+  [void]$builder.Append('"')
+  $backslashes = 0
+  foreach ($character in $Value.ToCharArray()) {
+    if ($character -eq '\') {
+      $backslashes++
+      continue
+    }
+    if ($character -eq '"') {
+      [void]$builder.Append('\', (2 * $backslashes) + 1)
+      [void]$builder.Append('"')
+      $backslashes = 0
+      continue
+    }
+    if ($backslashes -gt 0) {
+      [void]$builder.Append('\', $backslashes)
+      $backslashes = 0
+    }
+    [void]$builder.Append($character)
+  }
+  if ($backslashes -gt 0) { [void]$builder.Append('\', 2 * $backslashes) }
+  [void]$builder.Append('"')
+  return $builder.ToString()
+}
+
 function Invoke-CleanPathSmoke([string]$Executable, [string[]]$Arguments, [int]$ExpectedExitCode,
                                [string]$ExpectedText) {
   $start = [System.Diagnostics.ProcessStartInfo]::new()
@@ -155,14 +182,18 @@ function Invoke-CleanPathSmoke([string]$Executable, [string[]]$Arguments, [int]$
   $start.RedirectStandardError = $true
   $start.EnvironmentVariables["PATH"] = $cleanPath
   $start.EnvironmentVariables.Remove("PEPEPOW_TEST_LOGIN") | Out-Null
-  foreach ($argument in $Arguments) { $start.ArgumentList.Add($argument) }
+  $start.Arguments = (@($Arguments | ForEach-Object {
+    ConvertTo-WindowsCommandLineArgument $_
+  }) -join " ")
   $process = [System.Diagnostics.Process]::new()
   $process.StartInfo = $start
   if (-not $process.Start()) { throw "Could not start $Executable" }
   $stdoutTask = $process.StandardOutput.ReadToEndAsync()
   $stderrTask = $process.StandardError.ReadToEndAsync()
   if (-not $process.WaitForExit(15000)) {
-    $process.Kill($true)
+    $taskkill = Join-Path $env:WINDIR "System32\taskkill.exe"
+    & $taskkill /PID $process.Id /T /F | Out-Null
+    if (-not $process.HasExited) { $process.Kill() }
     throw "Clean-PATH smoke timed out: $Executable"
   }
   $output = $stdoutTask.Result + $stderrTask.Result
