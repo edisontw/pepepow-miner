@@ -14,6 +14,7 @@
 #include <QMainWindow>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QSettings>
 #include <QSpinBox>
 #include <QTimer>
@@ -314,6 +315,8 @@ class MainWindow final : public QMainWindow {
   void build_ui() {
     auto* root = new QWidget(this);
     auto* layout = new QVBoxLayout(root);
+    auto* settings_content = new QWidget(root);
+    auto* settings_layout = new QVBoxLayout(settings_content);
 
     auto* banner = new QLabel(QString::fromLatin1(simulation_banner), root);
     banner->setObjectName(QStringLiteral("simulationBanner"));
@@ -322,7 +325,7 @@ class MainWindow final : public QMainWindow {
         "QLabel { background: #fff4cc; color: #5b4300; padding: 10px; font-weight: bold; }"));
     layout->addWidget(banner);
 
-    auto* settings_box = new QGroupBox(QStringLiteral("Mining settings"), root);
+    auto* settings_box = new QGroupBox(QStringLiteral("Mining settings"), settings_content);
     auto* form = new QFormLayout(settings_box);
     backend_selector_ = new QComboBox(settings_box);
     backend_selector_->addItem(QStringLiteral("Mock simulation"), QStringLiteral("mock"));
@@ -375,9 +378,9 @@ class MainWindow final : public QMainWindow {
     form->addRow(QStringLiteral("Answered response limit"), response_goal_);
     form->addRow(QStringLiteral("Runtime limit"), max_runtime_);
     form->addRow(QStringLiteral("CUDA batch size"), cuda_batch_size_);
-    layout->addWidget(settings_box);
+    settings_layout->addWidget(settings_box);
 
-    cli_paths_box_ = new QGroupBox(QStringLiteral("CLI process paths"), root);
+    cli_paths_box_ = new QGroupBox(QStringLiteral("CLI process paths"), settings_content);
     auto* paths_form = new QFormLayout(cli_paths_box_);
     paths_form->addRow(QStringLiteral("CPU miner"), make_path_row(
         cpu_executable_, QStringLiteral("cpuExecutableInput"),
@@ -396,7 +399,13 @@ class MainWindow final : public QMainWindow {
         cli_paths_box_);
     recheck_note->setWordWrap(true);
     paths_form->addRow(recheck_note);
-    layout->addWidget(cli_paths_box_);
+    settings_layout->addWidget(cli_paths_box_);
+    settings_content->setLayout(settings_layout);
+    auto* settings_scroll = new QScrollArea(root);
+    settings_scroll->setWidgetResizable(true);
+    settings_scroll->setMaximumHeight(400);
+    settings_scroll->setWidget(settings_content);
+    layout->addWidget(settings_scroll);
 
     auto* buttons = new QHBoxLayout();
     start_ = new QPushButton(QStringLiteral("Start mock session"), root);
