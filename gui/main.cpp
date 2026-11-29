@@ -30,6 +30,7 @@
 #include <QSystemTrayIcon>
 #include <QTimer>
 #include <QTemporaryDir>
+#include <QToolButton>
 #include <QTranslator>
 #include <QVBoxLayout>
 #include <QWidget>
@@ -144,6 +145,7 @@ class DesktopTranslator final : public QTranslator {
         {QStringLiteral("Runtime limit"), QStringLiteral("執行時間上限")},
         {QStringLiteral("CUDA batch size"), QStringLiteral("CUDA 批次大小")},
         {QStringLiteral("Language"), QStringLiteral("語言")},
+        {QStringLiteral("Advanced CLI paths"), QStringLiteral("進階 CLI 路徑")},
         {QStringLiteral("CLI process paths"), QStringLiteral("CLI 程式路徑")},
         {QStringLiteral("CPU miner"), QStringLiteral("CPU 礦工")},
         {QStringLiteral("CUDA miner"), QStringLiteral("CUDA 礦工")},
@@ -337,10 +339,13 @@ class MainWindow final : public QMainWindow {
     auto* log = findChild<QPlainTextEdit*>(QStringLiteral("eventLog"));
     auto* payout = findChild<QLineEdit*>(QStringLiteral("payoutAddressInput"));
     auto* status_box = findChild<QGroupBox*>(QStringLiteral("statusBox"));
-    if (!start || !stop || !log || !payout || !status_box) {
+    auto* paths_toggle = findChild<QToolButton*>(QStringLiteral("advancedCliPathsToggle"));
+    auto* paths_box = findChild<QGroupBox*>(QStringLiteral("cliPathsBox"));
+    if (!start || !stop || !log || !payout || !status_box || !paths_toggle || !paths_box) {
       std::fprintf(stderr, "mock self-test: required UI object missing\n");
       return false;
     }
+    const bool cli_paths_hidden_in_mock = paths_toggle->isHidden() && paths_box->isHidden();
 
     payout->setText(QStringLiteral("synthetic-public-address"));
     QEventLoop loop;
@@ -372,7 +377,8 @@ class MainWindow final : public QMainWindow {
     poll.stop();
 
     const QString events = log->toPlainText();
-    const bool passed = events.count(QStringLiteral("\"event\":\"run_started\"")) == 2 &&
+    const bool passed = cli_paths_hidden_in_mock &&
+           events.count(QStringLiteral("\"event\":\"run_started\"")) == 2 &&
            events.contains(QStringLiteral("\"event\":\"connected\"")) &&
            events.contains(QStringLiteral("\"event\":\"authorized\"")) &&
            events.contains(QStringLiteral("\"event\":\"search_started\"")) &&
@@ -421,13 +427,21 @@ class MainWindow final : public QMainWindow {
     auto* log = findChild<QPlainTextEdit*>(QStringLiteral("eventLog"));
     auto* payout = findChild<QLineEdit*>(QStringLiteral("payoutAddressInput"));
     auto* extranonce2 = findChild<QLineEdit*>(QStringLiteral("extranonce2Input"));
+    auto* paths_toggle = findChild<QToolButton*>(QStringLiteral("advancedCliPathsToggle"));
+    auto* paths_box = findChild<QGroupBox*>(QStringLiteral("cliPathsBox"));
     auto* tray_stop = findChild<QAction*>(QStringLiteral("trayStopAction"));
-    if (!start || !stop || !log || !payout || !extranonce2 || !tray_stop ||
+    if (!start || !stop || !log || !payout || !extranonce2 || !paths_toggle ||
+        !paths_box || !tray_stop ||
         !QFileInfo(fake_executable).isFile()) {
       std::fprintf(stderr, "CLI self-test: required UI object or fixture missing\n");
       return false;
     }
     backend_selector_->setCurrentIndex(backend_selector_->findData(QStringLiteral("cli")));
+    const bool paths_start_collapsed = !paths_toggle->isChecked() && paths_box->isHidden();
+    paths_toggle->click();
+    const bool paths_expand_on_demand = paths_toggle->isChecked() && !paths_box->isHidden();
+    paths_toggle->click();
+    const bool paths_collapse_on_demand = !paths_toggle->isChecked() && paths_box->isHidden();
     endpoint_->setText(QStringLiteral("stratum+tcp://127.0.0.1:39333"));
     payout->setText(QStringLiteral("synthetic-public-address"));
     extranonce2->setText(QStringLiteral("a1b2c3d4"));
@@ -476,7 +490,9 @@ class MainWindow final : public QMainWindow {
     const auto* accepted = findChild<QLabel*>(QStringLiteral("acceptedValue"));
     const auto* rejected = findChild<QLabel*>(QStringLiteral("rejectedValue"));
     const auto* hashrate = findChild<QLabel*>(QStringLiteral("hashrateValue"));
-    const bool passed = invalid_extranonce_rejected && stop_scheduled && start->isEnabled() &&
+    const bool passed = paths_start_collapsed && paths_expand_on_demand &&
+           paths_collapse_on_demand && invalid_extranonce_rejected && stop_scheduled &&
+           start->isEnabled() &&
            backend_selector_->isEnabled() &&
            events.contains(QStringLiteral("\"event\":\"connected\"")) &&
            events.contains(QStringLiteral("\"event\":\"authorized\"")) &&
@@ -880,7 +896,17 @@ class MainWindow final : public QMainWindow {
     form->addRow(tr("CUDA batch size"), cuda_batch_size_);
     settings_layout->addWidget(settings_box);
 
+    advanced_paths_toggle_ = new QToolButton(settings_content);
+    advanced_paths_toggle_->setObjectName(QStringLiteral("advancedCliPathsToggle"));
+    advanced_paths_toggle_->setText(tr("Advanced CLI paths"));
+    advanced_paths_toggle_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    advanced_paths_toggle_->setArrowType(Qt::RightArrow);
+    advanced_paths_toggle_->setCheckable(true);
+    advanced_paths_toggle_->setChecked(false);
+    settings_layout->addWidget(advanced_paths_toggle_);
+
     cli_paths_box_ = new QGroupBox(tr("CLI process paths"), settings_content);
+    cli_paths_box_->setObjectName(QStringLiteral("cliPathsBox"));
     auto* paths_form = new QFormLayout(cli_paths_box_);
     paths_form->addRow(tr("CPU miner"), make_path_row(
         cpu_executable_, QStringLiteral("cpuExecutableInput"),
@@ -952,6 +978,10 @@ class MainWindow final : public QMainWindow {
     connect(stop_, &QPushButton::clicked, this, [this] { request_active_stop(); });
     connect(backend_selector_, &QComboBox::currentIndexChanged, this,
             [this](int) { update_backend_ui(); });
+    connect(advanced_paths_toggle_, &QToolButton::toggled, this, [this](bool expanded) {
+      advanced_paths_toggle_->setArrowType(expanded ? Qt::DownArrow : Qt::RightArrow);
+      update_backend_ui();
+    });
     connect(language_selector_, &QComboBox::currentIndexChanged, this,
             [this](int) { save_language_preference(); });
     connect(remember_payout_, &QCheckBox::toggled, this, [this](bool checked) {
@@ -1088,7 +1118,8 @@ class MainWindow final : public QMainWindow {
     const bool mock = backend_selector_->currentData().toString() == QStringLiteral("mock");
     auto* banner = findChild<QLabel*>(QStringLiteral("simulationBanner"));
     if (banner) banner->setText(tr(mock ? simulation_banner : live_cli_banner));
-    cli_paths_box_->setVisible(!mock);
+    advanced_paths_toggle_->setVisible(!mock);
+    cli_paths_box_->setVisible(!mock && advanced_paths_toggle_->isChecked());
     status_box_->setTitle(mock ? tr("Session status (simulated)")
                                : tr("Miner CLI status"));
     start_->setText(mock ? tr("Start mock session") : tr("Start mining"));
@@ -1354,6 +1385,7 @@ class MainWindow final : public QMainWindow {
   QAction* tray_hide_action_ = nullptr;
   QAction* tray_stop_action_ = nullptr;
   QAction* tray_exit_action_ = nullptr;
+  QToolButton* advanced_paths_toggle_ = nullptr;
   QGroupBox* cli_paths_box_ = nullptr;
   QGroupBox* status_box_ = nullptr;
   QPushButton* start_ = nullptr;
