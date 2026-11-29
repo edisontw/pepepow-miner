@@ -58,6 +58,7 @@ struct Options {
   std::uint32_t cuda_batch_size = 128;
   double wire_scale = pepepow::OfflineStratumSearch::default_wire_difficulty_scale;
   bool live_pool = false;
+  bool continuous = false;
   bool cuda_device = false;
   std::uint32_t max_runtime_seconds = 0;
   std::uint32_t submit_interval_ms = 250;
@@ -83,6 +84,19 @@ std::filesystem::path path_from_cli(std::string_view value) {
   return std::filesystem::path(utf8);
 }
 #endif
+
+void refresh_stop_file_request(const std::filesystem::path& path) {
+  if (path.empty() || stop_requested.load(std::memory_order_relaxed)) return;
+  std::error_code error;
+  const bool requested = std::filesystem::exists(path, error);
+  if (error) {
+    stop_file_error.store(true, std::memory_order_relaxed);
+    stop_requested.store(true, std::memory_order_relaxed);
+  } else if (requested) {
+    stop_file_requested.store(true, std::memory_order_relaxed);
+    stop_requested.store(true, std::memory_order_relaxed);
+  }
+}
 
 class StopFileWatcher {
  public:
@@ -209,6 +223,7 @@ bool parse_live_options(int argc, char** argv, Options& options) {
   bool saw_threads = false;
   bool saw_responses = false;
   bool saw_runtime = false;
+  bool saw_continuous = false;
   bool saw_mode = false;
   bool saw_batch = false;
   bool saw_submit_interval = false;
@@ -222,10 +237,19 @@ bool parse_live_options(int argc, char** argv, Options& options) {
   bool saw_retries = false;
   bool saw_scale = false;
   options.live_pool = true;
+  options.continuous = false;
+  options.response_goal = 0;
+  options.max_runtime_seconds = 0;
   options.count = 10000;
   options.backoff_ms = 100;
   for (int i = 2; i < argc; ++i) {
     const std::string_view name(argv[i]);
+    if (name == "--continuous") {
+      if (saw_continuous) return false;
+      options.continuous = true;
+      saw_continuous = true;
+      continue;
+    }
     if (i + 1 >= argc) return false;
     const std::string_view value(argv[++i]);
     if (name == "--endpoint") {
@@ -304,7 +328,7 @@ bool parse_live_options(int argc, char** argv, Options& options) {
       saw_responses = true;
     } else if (name == "--max-runtime-seconds") {
       if (saw_runtime || !decimal(value, options.max_runtime_seconds) ||
-          options.max_runtime_seconds < 10 || options.max_runtime_seconds > 1800) return false;
+          options.max_runtime_seconds < 10 || options.max_runtime_seconds > 604800) return false;
       saw_runtime = true;
     } else if (name == "--batch-size") {
       if (saw_batch || !decimal(value, options.count) || options.count == 0 ||
@@ -327,8 +351,11 @@ bool parse_live_options(int argc, char** argv, Options& options) {
       return false;
     }
   }
+  const bool bounded_limits_valid = options.continuous
+      ? saw_continuous && !saw_responses && !saw_runtime
+      : !saw_continuous && saw_responses && saw_runtime;
   if (!saw_endpoint || !saw_login || !saw_extranonce || !saw_threads ||
-      !saw_responses || !saw_runtime || !saw_mode ||
+      !bounded_limits_valid || !saw_mode ||
       (options.fallback_endpoint && options.retries == 0)) return false;
 #ifdef PEPEPOW_ENABLE_CUDA_PROCESS_SEARCH
   if (options.cuda_device != (saw_cuda_engine && saw_cuda_oracle) ||
@@ -485,6 +512,7 @@ struct Totals {
   std::uint64_t other_errors = 0;
   std::uint64_t hashes = 0;
   double accepted_wire_difficulty = 0;
+  std::string terminal_stop_reason;
   Clock::duration search_elapsed{};
   std::unordered_set<std::string> submitted;
   std::uint64_t responses() const { return accepted + rejected + pool_errors; }
@@ -539,8 +567,8 @@ int mine_session(Socket socket, OfflineStratumController& controller,
   const std::string initial_extranonce2 = options.extranonce2;
   auto next_submit_at = Clock::time_point::min();
   bool failed = false;
-  while (totals.responses() < options.response_goal && !failed && !stop_requested &&
-         Clock::now() < runtime_deadline) {
+  while ((options.continuous || totals.responses() < options.response_goal) &&
+         !failed && !stop_requested && Clock::now() < runtime_deadline) {
     auto job = controller.session().jobs().active();
     if (!job || !controller.session().active_notify()) {
       OfflineStratumController::WorkEvents incoming;
@@ -569,6 +597,7 @@ int mine_session(Socket socket, OfflineStratumController& controller,
     if (options.live_pool && nonce_cursor.exhausted()) {
       if (!pepepow::increment_stratum_extranonce2(extranonce2)) {
         event("nonce_space_exhausted", "\"job_id\":\"" + job->id + "\"");
+        totals.terminal_stop_reason = "nonce_space_exhausted";
         exit_code = 3;
         failed = true;
         break;
@@ -583,6 +612,7 @@ int mine_session(Socket socket, OfflineStratumController& controller,
       const auto batch = nonce_cursor.reserve(options.count);
       if (!batch) {
         event("nonce_cursor_error", "\"job_id\":\"" + job->id + "\"");
+        totals.terminal_stop_reason = "nonce_cursor_error";
         exit_code = 3;
         failed = true;
         break;
@@ -595,6 +625,7 @@ int mine_session(Socket socket, OfflineStratumController& controller,
         controller, extranonce2, options.wire_scale);
     if (!work) {
       std::cerr << "Current job cannot produce a valid header and share target\n";
+      totals.terminal_stop_reason = "invalid_work";
       exit_code = 2;
       failed = true;
       break;
@@ -656,6 +687,7 @@ int mine_session(Socket socket, OfflineStratumController& controller,
     if (failed || stop_requested || Clock::now() >= search_deadline)
       cancel.store(true, std::memory_order_release);
     worker.join();
+    if (options.live_pool) refresh_stop_file_request(options.stop_file);
     const auto elapsed = Clock::now() - search_started;
     totals.hashes += work->hashes();
     totals.search_elapsed += elapsed;
@@ -735,6 +767,7 @@ int mine_session(Socket socket, OfflineStratumController& controller,
       if (options.live_pool) {
         if (!nonce_cursor.advance_exhausted_batch(batch_count)) {
           event("nonce_cursor_error", "\"job_id\":\"" + job->id + "\"");
+          totals.terminal_stop_reason = "nonce_cursor_error";
           exit_code = 3;
           failed = true;
           break;
@@ -754,14 +787,17 @@ int mine_session(Socket socket, OfflineStratumController& controller,
         event("search_error", "\"device\":\"cuda\",\"code\":\"engine_failure\",\"message\":\"" +
                                   json_escape(cuda_diagnostic) + "\"");
         std::cerr << "CUDA search failed: " << cuda_diagnostic << '\n';
+        totals.terminal_stop_reason = "engine_failure";
       } else {
         std::cerr << "Native CPU search returned an invalid state\n";
+        totals.terminal_stop_reason = "invalid_work";
       }
       failed = true;
       break;
     }
     if (options.live_pool && !nonce_cursor.advance_after_candidate(candidate->nonce)) {
       event("nonce_cursor_error", "\"job_id\":\"" + job->id + "\"");
+      totals.terminal_stop_reason = "nonce_cursor_error";
       exit_code = 3;
       failed = true;
       break;
@@ -818,6 +854,8 @@ int mine_session(Socket socket, OfflineStratumController& controller,
       }
       if (Clock::now() >= runtime_deadline) break;
     }
+    if (options.live_pool) refresh_stop_file_request(options.stop_file);
+    if (stop_requested) break;
 
     auto submit = work->make_mock_submit(controller, options.login);
     if (!submit) {
@@ -909,17 +947,18 @@ int mine_session(Socket socket, OfflineStratumController& controller,
       break;
     }
   }
-  if (options.live_pool && !failed && !stop_requested &&
+  if (options.live_pool && !options.continuous && !failed && !stop_requested &&
       Clock::now() >= runtime_deadline && totals.responses() < options.response_goal) {
     event("runtime_limit", "\"responses\":" + std::to_string(totals.responses()));
     exit_code = 4;
   }
-  if (options.live_pool && Clock::now() >= runtime_deadline &&
+  if (options.live_pool && !options.continuous && Clock::now() >= runtime_deadline &&
       totals.responses() < options.response_goal && !stop_requested) {
     exit_code = 4;
     failed = false;
   }
-  return !failed && totals.responses() >= options.response_goal ? 0 : exit_code;
+  return !options.continuous && !failed &&
+                 totals.responses() >= options.response_goal ? 0 : exit_code;
 }
 
 int run(const Options& options) {
@@ -940,17 +979,22 @@ int run(const Options& options) {
   Totals totals;
   pepepow::CpuWorkerPool cpu(options.workers);
   const auto run_started = Clock::now();
-  const auto runtime_deadline = options.live_pool
+  const auto runtime_deadline = options.live_pool && !options.continuous
       ? run_started + std::chrono::seconds(options.max_runtime_seconds)
       : Deadline::max();
   if (options.live_pool) {
-    event("run_started", "\"endpoint\":\"" +
-          format_stratum_tcp_endpoint(*options.endpoint) + "\",\"mode\":\"" +
-          std::string(options.mode) + "\",\"threads\":" + std::to_string(options.workers) +
-          ",\"response_goal\":" + std::to_string(options.response_goal) +
-          ",\"max_runtime_seconds\":" + std::to_string(options.max_runtime_seconds) +
-          ",\"submit_interval_ms\":" + std::to_string(options.submit_interval_ms) +
-          ",\"device\":\"" + (options.cuda_device ? "cuda" : "cpu") + "\"");
+    std::string fields = "\"endpoint\":\"" +
+        format_stratum_tcp_endpoint(*options.endpoint) + "\",\"mode\":\"" +
+        std::string(options.mode) + "\",\"threads\":" + std::to_string(options.workers) +
+        ",\"continuous\":" + (options.continuous ? "true" : "false") +
+        ",\"retries\":" + std::to_string(options.retries) +
+        ",\"submit_interval_ms\":" + std::to_string(options.submit_interval_ms) +
+        ",\"device\":\"" + (options.cuda_device ? "cuda" : "cpu") + "\"";
+    if (!options.continuous) {
+      fields += ",\"response_goal\":" + std::to_string(options.response_goal) +
+          ",\"max_runtime_seconds\":" + std::to_string(options.max_runtime_seconds);
+    }
+    event("run_started", fields);
   }
   int exit_code = 1;
   auto backoff = std::chrono::milliseconds(options.backoff_ms);
@@ -1047,6 +1091,13 @@ int run(const Options& options) {
     const auto elapsed = std::chrono::duration<double>(Clock::now() - run_started).count();
     const auto search_seconds = std::chrono::duration<double>(totals.search_elapsed).count();
     if (options.live_pool) {
+      const std::string stop_reason = stop_file_error ? "stop_file_error" :
+          stop_file_requested ? "stop_file" : stop_requested ? "signal" :
+          (!options.continuous && totals.responses() >= options.response_goal)
+              ? "response_goal" :
+          (!options.continuous && exit_code == 4) ? "runtime_limit" :
+          !totals.terminal_stop_reason.empty() ? totals.terminal_stop_reason :
+          opened_session ? "transport_or_protocol" : "connect_failed";
       event("summary", "\"accepted\":" + std::to_string(totals.accepted) +
                        ",\"rejected\":" + std::to_string(totals.rejected) +
                        ",\"pool_errors\":" + std::to_string(totals.pool_errors) +
@@ -1064,11 +1115,7 @@ int run(const Options& options) {
                        ",\"difficulty_weighted_accepted_hashrate_hps\":" +
                        std::to_string(elapsed > 0 ? totals.accepted_wire_difficulty / elapsed : 0) +
                        ",\"elapsed_seconds\":" + std::to_string(elapsed) +
-                       ",\"stop_reason\":\"" +
-                       (stop_file_error ? "stop_file_error" : stop_file_requested ? "stop_file" :
-                        stop_requested ? "signal" : totals.responses() >= options.response_goal
-                           ? "response_goal" : exit_code == 4 ? "runtime_limit" :
-                             opened_session ? "transport_or_protocol" : "connect_failed") + "\"");
+                       ",\"stop_reason\":\"" + stop_reason + "\"");
     } else {
       event("summary", "\"accepted\":" + std::to_string(totals.accepted) +
                        ",\"rejected\":" + std::to_string(totals.rejected) +
@@ -1109,12 +1156,13 @@ int main(int argc, char** argv) {
                  "  pepepow-live-miner --mine --endpoint stratum+tcp://HOST:PORT "
                  "(--login ADDRESS[.WORKER] | --login-env VARIABLE) "
                  "--extranonce2 HEX --mode POOL|SOLO\n"
-                 "      --threads N --responses N --max-runtime-seconds 10..1800\n"
+                 "      --threads N (--continuous | --responses N --max-runtime-seconds 10..604800)\n"
                  "      [--batch-size N] [--submit-interval-ms 100..10000] [--scale N]\n"
                  "      [--retries N] [--fallback-endpoint stratum+tcp://HOST:PORT]\n"
                  "      [--stop-file PATH]\n"
                  "      [--device cpu|cuda --cuda-engine PATH --cpu-oracle PATH]\n"
                  "      [--cuda-batch-size 1..256]\n"
+                 "Continuous mode runs until --stop-file, Ctrl+C, or an unrecoverable error; it has no share or time cap.\n"
                  "CUDA candidates are checked again by the pinned-Core CPU path.\n"
                  "--login-env reads the login from the named environment variable and never logs its value.\n"
                  "Creating the --stop-file path requests a graceful session stop; the miner does not delete it.\n"
@@ -1124,10 +1172,11 @@ int main(int argc, char** argv) {
                  "  pepepow-live-cpu-miner --mine --endpoint stratum+tcp://HOST:PORT "
                  "(--login ADDRESS[.WORKER] | --login-env VARIABLE) "
                  "--extranonce2 HEX --mode POOL|SOLO\n"
-                 "      --threads N --responses N --max-runtime-seconds 10..1800\n"
+                 "      --threads N (--continuous | --responses N --max-runtime-seconds 10..604800)\n"
                  "      [--batch-size N] [--submit-interval-ms 100..10000] [--scale N]\n"
                  "      [--retries N] [--fallback-endpoint stratum+tcp://HOST:PORT]\n"
                  "      [--stop-file PATH]\n"
+                 "Continuous mode runs until --stop-file, Ctrl+C, or an unrecoverable error; it has no share or time cap.\n"
                  "--login-env reads the login from the named environment variable and never logs its value.\n"
                  "Creating the --stop-file path requests a graceful session stop; the miner does not delete it.\n"
                  "The public endpoint is contacted only with the explicit --mine command.\n";

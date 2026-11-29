@@ -18,6 +18,8 @@ QStringList safe_event_fields() {
   return {
       QStringLiteral("event"), QStringLiteral("transport"),
       QStringLiteral("port"), QStringLiteral("mode"),
+      QStringLiteral("continuous"), QStringLiteral("retries"),
+      QStringLiteral("response_goal"), QStringLiteral("max_runtime_seconds"),
       QStringLiteral("connection_generation"), QStringLiteral("stage"),
       QStringLiteral("reason"), QStringLiteral("error_code"),
       QStringLiteral("job_id"), QStringLiteral("generation"),
@@ -132,8 +134,10 @@ bool LiveCliBackend::start(const LiveCliSettings& settings) {
     return false;
   }
   if (settings.threads < 1 || settings.threads > 256 ||
-      settings.response_goal < 1 || settings.response_goal > 10000 ||
-      settings.max_runtime_seconds < 10 || settings.max_runtime_seconds > 1800 ||
+      settings.retries < 0 || settings.retries > 10 ||
+      (!settings.continuous &&
+       (settings.response_goal < 1 || settings.response_goal > 10000 ||
+        settings.max_runtime_seconds < 10 || settings.max_runtime_seconds > 604800)) ||
       settings.submit_interval_ms < 100 || settings.submit_interval_ms > 10000 ||
       settings.cuda_batch_size < 1 || settings.cuda_batch_size > 256) {
     emit_diagnostic(QCoreApplication::translate("LiveCliBackend", "One or more resource limits are outside CLI bounds."));
@@ -182,10 +186,16 @@ QStringList LiveCliBackend::build_arguments(const LiveCliSettings& settings) con
       QStringLiteral("--extranonce2"), settings.extranonce2.trimmed(),
       QStringLiteral("--mode"), settings.mode,
       QStringLiteral("--threads"), QString::number(settings.threads),
-      QStringLiteral("--responses"), QString::number(settings.response_goal),
-      QStringLiteral("--max-runtime-seconds"), QString::number(settings.max_runtime_seconds),
+      QStringLiteral("--retries"), QString::number(settings.retries),
       QStringLiteral("--submit-interval-ms"), QString::number(settings.submit_interval_ms),
       QStringLiteral("--stop-file"), stop_file_path_};
+  if (settings.continuous) {
+    arguments << QStringLiteral("--continuous");
+  } else {
+    arguments << QStringLiteral("--responses") << QString::number(settings.response_goal)
+              << QStringLiteral("--max-runtime-seconds")
+              << QString::number(settings.max_runtime_seconds);
+  }
   if (settings.device == QStringLiteral("cuda")) {
     arguments << QStringLiteral("--device") << QStringLiteral("cuda")
               << QStringLiteral("--cuda-engine") << QFileInfo(settings.cuda_engine).absoluteFilePath()

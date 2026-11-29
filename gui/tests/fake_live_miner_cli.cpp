@@ -48,8 +48,10 @@ int main(int argc, char** argv) {
                    QStringLiteral("a1b2c3d4")) &&
       option_value(arguments, QStringLiteral("--mode"), QStringLiteral("POOL")) &&
       option_value(arguments, QStringLiteral("--threads"), QStringLiteral("2")) &&
-      option_value(arguments, QStringLiteral("--responses"), QStringLiteral("10")) &&
-      option_value(arguments, QStringLiteral("--max-runtime-seconds"), QStringLiteral("600")) &&
+      arguments.contains(QStringLiteral("--continuous")) &&
+      option_value(arguments, QStringLiteral("--retries"), QStringLiteral("10")) &&
+      !arguments.contains(QStringLiteral("--responses")) &&
+      !arguments.contains(QStringLiteral("--max-runtime-seconds")) &&
       option_value(arguments, QStringLiteral("--submit-interval-ms"), QStringLiteral("1000")) &&
       stop_index >= 0 && !stop_path.isEmpty() &&
       environment.value(QStringLiteral("PEPEPOW_GUI_LOGIN")) ==
@@ -94,7 +96,8 @@ int main(int argc, char** argv) {
     return 1;
   }
 
-  event("run_started", {{QStringLiteral("mode"), QStringLiteral("POOL")}});
+  event("run_started", {{QStringLiteral("mode"), QStringLiteral("POOL")},
+                           {QStringLiteral("continuous"), true}});
   event("connected", {{QStringLiteral("transport"), QStringLiteral("tcp")}});
   event("authorized");
   event("search_started", {{QStringLiteral("job_id"), QStringLiteral("fixture-job")}});

@@ -18,6 +18,8 @@ struct LiveCliSettings {
   QString cuda_engine;
   QString cpu_oracle;
   int threads = 1;
+  bool continuous = true;
+  int retries = 10;
   int response_goal = 10;
   int max_runtime_seconds = 600;
   int submit_interval_ms = 1000;

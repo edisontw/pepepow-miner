@@ -173,7 +173,8 @@ function ConvertTo-WindowsCommandLineArgument([string]$Value) {
 }
 
 function Invoke-CleanPathSmoke([string]$Executable, [string[]]$Arguments, [int]$ExpectedExitCode,
-                               [string]$ExpectedText, [switch]$Offscreen) {
+                               [string]$ExpectedText, [string]$ScaleFactor = "",
+                               [switch]$Offscreen) {
   $start = [System.Diagnostics.ProcessStartInfo]::new()
   $start.FileName = Join-Path $bundle $Executable
   $start.WorkingDirectory = $bundle
@@ -183,6 +184,9 @@ function Invoke-CleanPathSmoke([string]$Executable, [string[]]$Arguments, [int]$
   $start.RedirectStandardError = $true
   $start.EnvironmentVariables["PATH"] = $cleanPath
   if ($Offscreen) { $start.EnvironmentVariables["QT_QPA_PLATFORM"] = "offscreen" }
+  if (-not [string]::IsNullOrWhiteSpace($ScaleFactor)) {
+    $start.EnvironmentVariables["QT_SCALE_FACTOR"] = $ScaleFactor
+  }
   $start.EnvironmentVariables.Remove("PEPEPOW_TEST_LOGIN") | Out-Null
   $start.Arguments = (@($Arguments | ForEach-Object {
     ConvertTo-WindowsCommandLineArgument $_
@@ -209,6 +213,12 @@ function Invoke-CleanPathSmoke([string]$Executable, [string[]]$Arguments, [int]$
 # These commands only run local settings/UI checks, request CLI help, or reject
 # intentionally incomplete CUDA-engine arguments. They never contact a pool.
 Invoke-CleanPathSmoke "pepepow-desktop-alpha.exe" @("--self-test-settings") 0 "" -Offscreen
+foreach ($scaleFactor in @("1.0", "1.25", "1.5", "1.75", "2.0")) {
+  Invoke-CleanPathSmoke "pepepow-desktop-alpha.exe" `
+    @("--self-test-layout", "--self-test-en") 0 "" -ScaleFactor $scaleFactor -Offscreen
+  Invoke-CleanPathSmoke "pepepow-desktop-alpha.exe" `
+    @("--self-test-layout", "--self-test-zh") 0 "" -ScaleFactor $scaleFactor -Offscreen
+}
 Invoke-CleanPathSmoke "bin\pepepow-live-cpu-miner.exe" @("--help") 0 "Usage:"
 Invoke-CleanPathSmoke "bin\pepepow-live-miner.exe" @("--help") 0 "Usage:"
 Invoke-CleanPathSmoke "cuda\pepepow-cuda-hoohash-search.exe" @() 64 "invalid_arguments"

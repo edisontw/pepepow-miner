@@ -196,6 +196,11 @@ inputs to build `pepepow-live-cpu-miner`. The default CPU build remains free of
 this live-session target. The executable opens an external socket only when
 invoked with the explicit `--mine` subcommand.
 
+Continuous mode is the normal live-mining choice and has no share-count or
+runtime limit. Stop it with the stop file or Ctrl+C. For acceptance and
+automation, bounded mode accepts up to 10,000 answered responses and a runtime
+limit from 10 seconds through 604,800 seconds (seven days).
+
 Example bounded Pool run using a local environment variable for the public
 payout address:
 
@@ -207,7 +212,7 @@ $env:PEPEPOW_TEST_LOGIN = 'PUBLIC_ADDRESS.codex-test'
   --endpoint stratum+tcp://pool.example.net:39333 `
   --login-env PEPEPOW_TEST_LOGIN `
   --extranonce2 00000000 --mode POOL --threads 1 `
-  --responses 1000 --max-runtime-seconds 1800
+  --responses 1000 --max-runtime-seconds 86400
 ```
 
 Bash:
@@ -218,7 +223,7 @@ build/reference/pepepow-live-cpu-miner --mine \
   --endpoint stratum+tcp://pool.example.net:39333 \
   --login-env PEPEPOW_TEST_LOGIN \
   --extranonce2 00000000 --mode POOL --threads 1 \
-  --responses 1000 --max-runtime-seconds 1800
+  --responses 1000 --max-runtime-seconds 86400
 ```
 
 `--login-env` accepts one ASCII environment-variable name of up to 128
@@ -246,15 +251,18 @@ TCP connection failed. The `connect_failed` JSONL event includes a stable reason
 and, when available, a numeric error code from the resolver or socket API. The
 diagnostic does not include the login value.
 
-`--threads` is required and accepts 1–256. `--responses` is required and counts
-answered submit requests, including pool errors or rejections; it is not an
-accepted-share goal. `--max-runtime-seconds` is required and capped at 1,800.
+`--threads` is required and accepts 1–256. Select exactly one run mode:
+`--continuous`, or both `--responses` and `--max-runtime-seconds`. Continuous
+mode has no response or runtime cap and ends on cooperative stop or an
+unrecoverable error. In bounded mode, `--responses` counts answered submit
+requests, including pool errors or rejections; it is not an accepted-share
+goal. The response limit is 1–10,000 and `--max-runtime-seconds` is 10–604,800.
 Search checks bounded batches, advances through the complete 32-bit nonce
 space, then increments the supplied extranonce2 value without wrapping it.
 `--batch-size` accepts 1–10,000,000 (default 10,000). `--submit-interval-ms`
-limits submit frequency (default 250 ms; minimum 100 ms). Ctrl+C, SIGTERM, the
-response goal, the overall runtime limit, and optional `--stop-file PATH` stop
-the session. The miner polls the stop-file path every 25 ms and requests a
+limits submit frequency (default 250 ms; minimum 100 ms). Ctrl+C, SIGTERM, and
+optional `--stop-file PATH` stop either mode; response and runtime limits apply
+only to bounded mode. The miner polls the stop-file path every 25 ms and requests a
 cooperative shutdown when it appears. Completion waits for the current bounded
 connection or search operation. The miner never deletes the file; leave it in
 place until the process exits and remove it before the next run. If the path

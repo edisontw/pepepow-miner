@@ -854,6 +854,43 @@ def main() -> int:
     if live_help.returncode != 0 or "Explicit live" not in live_help.stdout or \
             "Invalid live-mining arguments" in live_help.stderr:
         raise AssertionError("live CLI must show usage for --mine --help without connection settings")
+    bounded_day = subprocess.run(
+        [
+            binary, "--mine", "--endpoint", "stratum+tcp://127.0.0.1:1",
+            "--login", "mock-wallet.worker", "--extranonce2", "00000000",
+            "--mode", "POOL", "--threads", "1", "--retries", "0",
+            "--responses", "1", "--max-runtime-seconds", "86400",
+        ],
+        capture_output=True, text=True, timeout=5,
+    )
+    bounded_day_events = [json.loads(line) for line in bounded_day.stdout.splitlines()
+                          if line.startswith("{")]
+    if bounded_day.returncode == 2 or "Invalid live-mining arguments" in bounded_day.stderr or \
+            not any(item.get("event") == "connect_failed" for item in bounded_day_events):
+        raise AssertionError("live CLI must accept a bounded 24-hour validation run")
+    continuous_with_caps = subprocess.run(
+        [
+            binary, "--mine", "--endpoint", "stratum+tcp://127.0.0.1:1",
+            "--login", "mock-wallet.worker", "--extranonce2", "00000000",
+            "--mode", "POOL", "--threads", "1", "--retries", "0",
+            "--continuous", "--responses", "1", "--max-runtime-seconds", "86400",
+        ],
+        capture_output=True, text=True, timeout=5,
+    )
+    if continuous_with_caps.returncode != 2 or \
+            "Invalid live-mining arguments" not in continuous_with_caps.stderr:
+        raise AssertionError("continuous mode must reject bounded share/time caps")
+    overlong_bounded = subprocess.run(
+        [
+            binary, "--mine", "--endpoint", "stratum+tcp://127.0.0.1:1",
+            "--login", "mock-wallet.worker", "--extranonce2", "00000000",
+            "--mode", "POOL", "--threads", "1", "--responses", "1",
+            "--max-runtime-seconds", "604801",
+        ],
+        capture_output=True, text=True, timeout=5,
+    )
+    if overlong_bounded.returncode != 2:
+        raise AssertionError("live CLI must reject bounded runs above its seven-day cap")
     invalid_batch = subprocess.run(
         [
             binary, "--mine", "--endpoint", "stratum+tcp://127.0.0.1:1",
