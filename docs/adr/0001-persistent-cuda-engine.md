@@ -41,6 +41,8 @@ Keep Stratum, immutable work snapshots, nonce allocation, submission, and share 
 
 - Start with a versioned, length-prefixed UTF-8 JSON protocol on the child standard input/output pipes. Cap each frame at 1 MiB and the number of in-flight requests at one. Do not queue unbounded GPU work.
 - Every response repeats engine-instance ID, request ID, connection generation, and job generation. Reject malformed, oversized, duplicate, mismatched, or out-of-order frames as engine errors; never reinterpret them as an empty successful search.
+- Keep the command/control reader able to receive cancellation while search work is active. A blocking search loop on the same thread as frame reads would make cancellation ineffective; use a separate bounded reader/control path or equivalent interruptible transport.
+- Reserve child stdout exclusively for length-prefixed protocol frames. Send diagnostics to stderr with bounded retention, and treat any malformed stdout bytes as a protocol failure rather than attempting to skip text.
 - A successful response reports status, processed nonce count, and a bounded list of `(nonce, full 32-byte digest)` candidates. Bound candidate count by the requested nonce count and batch contract.
 - Cancellation names the request ID. The engine checks at bounded batch boundaries, emits one terminal response, and does not publish candidates for a cancelled request. Record cancellation request-to-ack and request-to-process-exit separately.
 - The CLI discards any result whose request or work generation is no longer eligible. It repeats the current full CPU digest and target check for every returned GPU candidate before candidate publication or submit. The CPU recheck remains the correctness boundary.

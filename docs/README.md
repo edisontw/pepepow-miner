@@ -6,6 +6,17 @@
 
 ## Canonical reading order
 
+### Engineering sequence
+
+Read these implementation references in order after the project README and before changing code:
+
+1. [Agent workflow](../AGENTS.md)
+2. [Roadmap](ROADMAP.md) — canonical formal gate and release status.
+3. [Work sequence](WORK_SEQUENCE.md) — dependency-aware engineering queue.
+4. [Acceptance matrix](ACCEPTANCE_MATRIX.md) — evidence map and planned validation; it does not change roadmap status.
+5. [Benchmark protocol](BENCHMARK_PROTOCOL.md) and [event schema](EVENT_SCHEMA.md) when changing profiling or diagnostics.
+6. [ADR index](adr/README.md) and the applicable decision record before architecture work.
+
 | Document | Purpose |
 | --- | --- |
 | [Project README](../README.md) | Product scope and release safety boundary |
