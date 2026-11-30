@@ -137,3 +137,38 @@ This is local mock evidence only. It did not contact a public or production
 pool, use a payout address, or submit a real share. It covers the successful
 candidate path; separate Windows/Linux acceptance and authorized live-pool
 testing remain pending.
+
+## Timing and structured diagnostics (Desktop Alpha v0.1.3)
+
+The live CLI emits a process-scoped `session_id`, monotonic `event_time_us`,
+connection and job generations, and a `share_correlation_id` from locally
+verified candidate through submit request/response. A local stale candidate,
+sent share, pool rejection, and submit with no reply are separate events. A
+rejection without an explicit pool code/reason remains `unknown`; a timed-out
+submit with no observed response is classified as an unknown outcome, not as a
+rejection.
+
+`active_search_us` measures time inside the CPU search call or CUDA kernel and
+`whole_session_hashrate_hps` divides total processed hashes by the full live
+session duration, including connection and idle time. The accepted-work rate
+continues to use only difficulty reported by accepted pool replies. CUDA timing
+is optional; missing kernel timing is reported as unavailable and the GUI shows
+N/A.
+
+`backend_wall_us` includes the CUDA child process path. `cuda_child_startup_us`,
+`cuda_child_wait_us`, `cuda_child_cleanup_us`, `cuda_job_prepare_us`,
+`gpu_kernel_us`, `host_to_device_us`, `device_to_host_us`, and CPU candidate
+recheck durations expose its stages. Device-to-host wall time can include
+waiting for queued kernels, so it overlaps with kernel time. Likewise,
+`worker_execution_us` overlaps socket polling. `measured_overlap_us` and
+`unclassified_search_window_us` use the interval union; they are not exclusive
+categories to sum. If more than 4,096 socket-poll intervals occur in one search,
+overlap and unclassified durations become null rather than reporting incomplete
+accounting as exact. `job_wait_us` is cumulative time waiting for frames when no
+active search can proceed; polling during a search is recorded separately.
+
+The GUI drains stdout/stderr in bounded turns, drops oversized lines, stores
+allowlisted sanitized records in a 4 MiB rotating temporary spool, and keeps at
+most 1,000 visible event blocks. The [Windows localhost profiling record](VALIDATION_EVIDENCE/G4/desktop-alpha-v013-loopback-profiling-windows-2026-11-30.md)
+contains short CPU/CUDA timing distributions. It is diagnostic-only and does
+not represent public-pool or G4 acceptance.

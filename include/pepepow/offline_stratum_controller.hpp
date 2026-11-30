@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace pepepow {
 // Offline request correlation only. The caller must send requests and deliver
@@ -41,6 +42,15 @@ class OfflineStratumController {
   // Feed complete framed lines into the existing fixed-dialect work decoders.
   // Replies remain explicitly correlated by request ID through reply methods.
   struct WorkEvents {
+    struct Transition {
+      std::string event;
+      std::string job_id;
+      std::uint64_t generation = 0;
+      double difficulty = 0.0;
+      bool clean_jobs = false;
+      bool repeated_notification = false;
+    };
+    std::vector<Transition> transitions;
     std::size_t applied = 0;
     std::size_t ignored = 0;
     std::size_t framing_rejected = 0;
@@ -85,10 +95,29 @@ class OfflineStratumController {
             }
             break;
         }
-      } else if (session_.difficulty(line) || session_.notify(line)) {
-        ++events.applied;
       } else {
-        ++events.ignored;
+        JobState::Event transition{JobState::EventKind::Connected};
+        const auto before = session_.jobs().active();
+        bool accepted = session_.difficulty(line, &transition);
+        if (!accepted) accepted = session_.notify(line, &transition);
+        if (accepted) {
+          ++events.applied;
+          const auto active = session_.jobs().active();
+          WorkEvents::Transition record;
+          record.event = transition.kind == JobState::EventKind::Difficulty
+              ? "difficulty_update" : "job_transition";
+          record.job_id = transition.kind == JobState::EventKind::Notify
+              ? transition.job_id : active ? active->id : std::string{};
+          record.generation = active ? active->generation : 0;
+          record.difficulty = transition.kind == JobState::EventKind::Difficulty
+              ? transition.difficulty : session_.jobs().current_difficulty();
+          record.clean_jobs = transition.clean_jobs;
+          record.repeated_notification = transition.kind == JobState::EventKind::Notify &&
+              before && active && before->generation == active->generation;
+          events.transitions.push_back(std::move(record));
+        } else {
+          ++events.ignored;
+        }
       }
     }
     return events;

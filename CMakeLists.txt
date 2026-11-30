@@ -208,6 +208,11 @@ if(PEPEPOW_NATIVE_STRATUM_SEARCH)
               "$<TARGET_FILE:offline_stratum_miner>")
     set_tests_properties(offline_stratum_miner_loopback PROPERTIES TIMEOUT 30)
 
+    add_test(NAME loopback_profile_collector
+      COMMAND "${Python3_EXECUTABLE}"
+              "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_profile_loopback_mining.py")
+    set_tests_properties(loopback_profile_collector PROPERTIES TIMEOUT 5)
+
     add_executable(test_stratum_endpoint tests/test_stratum_endpoint.cpp)
     target_compile_features(test_stratum_endpoint PRIVATE cxx_std_20)
     target_include_directories(test_stratum_endpoint PRIVATE include)

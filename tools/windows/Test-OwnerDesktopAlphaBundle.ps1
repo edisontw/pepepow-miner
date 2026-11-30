@@ -2,7 +2,8 @@ param(
   [Parameter(Mandatory = $true)]
   [string]$BundleDirectory,
   [string]$Objdump = "D:\Dev\msys64\ucrt64\bin\objdump.exe",
-  [switch]$CudaDeviceSmoke
+  [switch]$CudaDeviceSmoke,
+  [switch]$RelocationSmoke
 )
 
 $ErrorActionPreference = "Stop"
@@ -88,7 +89,8 @@ $required = @(
   "bin\pepepow-live-cpu-miner.exe", "bin\pepepow-live-miner.exe",
   "cuda\pepepow-cuda-hoohash-search.exe", "cuda\pepepow-hoohash-digest-core-oracle.exe",
   "cuda\msvcp140.dll", "cuda\vcruntime140.dll", "cuda\vcruntime140_1.dll",
-  "THIRD-PARTY-DLLS.txt", "SHA256SUMS.txt", "Start-OwnerDesktopAlpha.cmd"
+  "README.txt", "OWNER-TESTING.txt", "THIRD-PARTY-DLLS.txt", "SHA256SUMS.txt",
+  "Start-OwnerDesktopAlpha.cmd"
 )
 foreach ($relative in $required) {
   if (-not (Test-Path -LiteralPath (Join-Path $bundle $relative) -PathType Leaf)) {
@@ -248,3 +250,20 @@ if ($CudaDeviceSmoke) {
 Write-Output "PASS recursive x64 PE import closure: $($modules.Count) EXE/DLL files"
 Write-Output "PASS manifest SHA-256: $((Get-Content -LiteralPath $manifest).Count) files"
 Write-Output "PASS packaged GUI settings/defaults/chart/privacy smoke under clean PATH; no mining or network operation"
+if ($RelocationSmoke) {
+  $buildDirectory = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot "..\..\build"))
+  $buildPrefix = $buildDirectory.TrimEnd('\') + '\'
+  $relocationDirectory = Join-Path $buildDirectory `
+    ("v013-reloc-" + [Guid]::NewGuid().ToString("N"))
+  $relocationDirectory = [System.IO.Path]::GetFullPath($relocationDirectory)
+  if (-not $relocationDirectory.StartsWith($buildPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+    throw "Relocation smoke destination escaped the ignored build directory: $relocationDirectory"
+  }
+  if (Test-Path -LiteralPath $relocationDirectory) {
+    throw "Refusing to overwrite relocation smoke destination: $relocationDirectory"
+  }
+  Copy-Item -LiteralPath $bundle -Destination $relocationDirectory -Recurse
+  & $PSCommandPath -BundleDirectory $relocationDirectory -Objdump $Objdump
+  if ($LASTEXITCODE -ne 0) { throw "Relocated bundle smoke failed with exit code $LASTEXITCODE" }
+  Write-Output "PASS bundle relocation to $relocationDirectory"
+}

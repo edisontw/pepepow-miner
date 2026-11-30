@@ -20,17 +20,24 @@ inline std::optional<JobState::Event> decode_notify(std::string_view line,
   auto ws = [&] { while (i < line.size() && (line[i]==' ' || line[i]=='\t')) ++i; };
   auto take = [&](char c) { ws(); if (i == line.size() || line[i] != c) return false; ++i; return true; };
   auto literal = [&](std::string_view s) { ws(); if (line.substr(i,s.size()) != s) return false; i += s.size(); return true; };
+  // Keep this pool dialect ASCII-only while decoding escaped printable job IDs.
   auto str = [&]() -> std::optional<std::string> {
     if (!take('"')) return std::nullopt;
-    const auto start = i;
-    while (i < line.size() && line[i] != '"') {
-      const unsigned char c = static_cast<unsigned char>(line[i]);
-      if (c < 0x20 || c == '\\' || c >= 0x7f) return std::nullopt;
-      ++i;
+    std::string value;
+    while (i < line.size()) {
+      const unsigned char c = static_cast<unsigned char>(line[i++]);
+      if (c == '"') return value;
+      if (c < 0x20 || c >= 0x7f) return std::nullopt;
+      if (c != '\\') {
+        value.push_back(static_cast<char>(c));
+        continue;
+      }
+      if (i == line.size()) return std::nullopt;
+      const char escaped = line[i++];
+      if (escaped != '"' && escaped != '\\' && escaped != '/') return std::nullopt;
+      value.push_back(escaped);
     }
-    if (i == line.size()) return std::nullopt;
-    auto value = std::string(line.substr(start, i-start)); ++i;
-    return value;
+    return std::nullopt;
   };
   auto hex = [&](std::string& field, std::size_t exact, bool allow_empty=false) {
     auto s = str();

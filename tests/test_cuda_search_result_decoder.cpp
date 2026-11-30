@@ -18,7 +18,8 @@ std::string result(std::string_view status, std::string_view search_status,
                    std::string_view stop_reason, std::uint32_t start,
                    std::uint64_t count, std::uint64_t processed,
                    std::uint64_t next, std::uint64_t batch_size,
-                   std::uint64_t batch_count, std::string_view candidates) {
+                   std::uint64_t batch_count, std::string_view candidates,
+                   std::string_view timing = {}) {
   return "{\"schema_version\":1,\"status\":\"" + std::string(status) +
       "\",\"engine\":\"cuda_hoohash_v110_bounded_search\","
       "\"search_status\":\"" + std::string(search_status) +
@@ -29,6 +30,7 @@ std::string result(std::string_view status, std::string_view search_status,
       ",\"next_nonce\":" + std::to_string(next) +
       ",\"batch_size\":" + std::to_string(batch_size) +
       ",\"batch_count\":" + std::to_string(batch_count) +
+      (timing.empty() ? std::string{} : ",\"timing\":" + std::string(timing)) +
       ",\"matrix_cache\":{\"builds\":1,\"reuses\":0},"
       "\"target_encoding\":\"little_endian_uint256\","
       "\"cpu_recheck\":\"pinned_core_full_digest_and_target\","
@@ -69,6 +71,27 @@ int main() {
               found->candidate->header[78] == static_cast<std::uint8_t>(first >> 16) &&
               found->candidate->header[79] == static_cast<std::uint8_t>(first >> 24),
           "candidate header did not carry the nonce in Core byte order");
+
+  pepepow::detail::CudaSearchEngineTimings decoded_timings;
+  const auto timed_found_json = result(
+      "ok", "found", "null", 7, 1, 1, 8, 1, 1, candidate(7, digest),
+      "{\"job_prepare_us\":11,\"gpu_kernel_us\":22,"
+      "\"host_to_device_us\":3,\"device_to_host_us\":4,"
+      "\"cpu_candidate_recheck_us\":5}");
+  const auto timed_found = decode_cuda_search_result(timed_found_json, header, 7,
+                                                      1, &decoded_timings);
+  require(timed_found && decoded_timings.available &&
+              decoded_timings.job_prepare_us == 11 &&
+              decoded_timings.gpu_kernel_us == 22 &&
+              decoded_timings.host_to_device_us == 3 &&
+              decoded_timings.device_to_host_us == 4 &&
+              decoded_timings.cpu_candidate_recheck_us == 5,
+          "bounded CUDA stage timings were not decoded");
+  const auto incomplete_timing = result(
+      "ok", "exhausted", "null", 8, 1, 1, 9, 1, 1, "",
+      "{\"job_prepare_us\":1,\"gpu_kernel_us\":2}");
+  require(!decode_cuda_search_result(incomplete_timing, header, 8, 1),
+          "incomplete CUDA timing object was accepted");
 
   const auto max_nonce = std::numeric_limits<std::uint32_t>::max();
   const auto max_json = result("ok", "found", "null", max_nonce, 1, 1,

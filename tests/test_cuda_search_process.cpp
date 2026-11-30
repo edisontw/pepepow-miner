@@ -62,7 +62,7 @@ bool has_unsanitized_byte(std::string_view input) {
 }
 
 int mock_child(int argc, char** argv, bool wait_for_cancel, bool corrupt_digest,
-               bool ignore_cancel, bool partial_timeout) {
+               bool ignore_cancel, bool partial_timeout, bool omit_timing) {
   pepepow::Header header{};
   pepepow::Digest target{};
   std::uint32_t start = 0;
@@ -98,6 +98,10 @@ int mock_child(int argc, char** argv, bool wait_for_cancel, bool corrupt_digest,
               << ",\"processed_count\":" << processed
               << ",\"next_nonce\":" << static_cast<std::uint64_t>(start) + processed
               << ",\"batch_size\":" << batch_size << ",\"batch_count\":" << batch_count
+              << (omit_timing ? "" :
+                  ",\"timing\":{\"job_prepare_us\":11,\"gpu_kernel_us\":22,"
+                  "\"host_to_device_us\":3,\"device_to_host_us\":4,"
+                  "\"cpu_candidate_recheck_us\":5}")
               << ",\"target_encoding\":\"little_endian_uint256\","
               << "\"cpu_recheck\":\"pinned_core_full_digest_and_target\","
               << "\"candidates\":" << candidates
@@ -158,6 +162,10 @@ int mock_child(int argc, char** argv, bool wait_for_cancel, bool corrupt_digest,
   }
   if (argc >= 2 && std::string_view(argv[1]) == "--mock-child-oversized-output") {
     std::cout << std::string((1U << 20) + 1U, 'x') << std::flush;
+    return 0;
+  }
+  if (omit_timing) {
+    emit("exhausted", {}, count, "[]");
     return 0;
   }
   if (partial_timeout && start == 7 && count >= 2) {
@@ -268,16 +276,38 @@ int run_contract_tests(const char* executable) {
   pepepow::Digest easy_target{};
   easy_target.fill(0xffU);
   const auto before = temporary_entries();
+  pepepow::CudaSearchProcessTimings process_timings;
   auto result = pepepow::search_cuda_with_process(cpu, options, header, easy_target,
-      UINT32_MAX, 1, pepepow::SearchClock::now() + std::chrono::seconds(3));
+      UINT32_MAX, 1, pepepow::SearchClock::now() + std::chrono::seconds(3),
+      nullptr, nullptr, &process_timings);
   if (result.status != pepepow::SearchStatus::Found || !result.candidate ||
       result.candidate->nonce != UINT32_MAX || result.hashes != 1) {
     std::cerr << "candidate launch/full-digest CPU recheck failed\n";
     return 1;
   }
+  if (!process_timings.engine_timings_available ||
+      process_timings.job_prepare_us != 11 || process_timings.gpu_kernel_us != 22 ||
+      process_timings.host_to_device_us != 3 || process_timings.device_to_host_us != 4 ||
+      process_timings.cpu_candidate_recheck_us != 5 ||
+      process_timings.parent_cpu_candidate_recheck_us == 0 ||
+      process_timings.cuda_child_startup_us == 0 || process_timings.cuda_child_wait_us == 0) {
+    std::cerr << "CUDA process or candidate verification timings were not captured\n";
+    return 1;
+  }
   const auto after_found = temporary_entries();
   if (after_found != before) {
     std::cerr << "candidate launch left a temporary process directory\n";
+    return 1;
+  }
+
+  options.engine_prefix_arguments = {"--mock-child-no-timing"};
+  pepepow::CudaSearchProcessTimings legacy_timings;
+  result = pepepow::search_cuda_with_process(cpu, options, header, easy_target,
+      21, 1, pepepow::SearchClock::now() + std::chrono::seconds(3),
+      nullptr, nullptr, &legacy_timings);
+  if (result.status != pepepow::SearchStatus::Exhausted || result.hashes != 1 ||
+      legacy_timings.engine_timings_available) {
+    std::cerr << "legacy CUDA engine without timing was not marked unavailable\n";
     return 1;
   }
 
@@ -433,7 +463,8 @@ int main(int argc, char** argv) {
     return mock_child(argc, argv, mode == "--mock-child-cancel",
                       mode == "--mock-child-corrupt",
                       mode == "--mock-child-ignore-cancel",
-                      mode == "--mock-child-partial-timeout");
+                      mode == "--mock-child-partial-timeout",
+                      mode == "--mock-child-no-timing");
   }
   return run_contract_tests(argv[0]);
 }
