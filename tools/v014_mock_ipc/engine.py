@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import os
 from pathlib import Path
 import queue
+import re
 import subprocess
 import sys
 import threading
@@ -14,10 +15,12 @@ import time
 from typing import Any, Callable
 import uuid
 
-from .protocol import ProtocolError, encode_frame, read_frame
+from .protocol import ProtocolError, read_frame, write_frame
 
 _UINT32_SPACE = 1 << 32
+_UINT64_MAX = (1 << 64) - 1
 _MAX_TEXT_BYTES = 256
+_MAX_STDERR_LINE_BYTES = 2048
 
 
 class EngineError(RuntimeError):
@@ -37,10 +40,21 @@ class WorkSnapshot:
     target32: bytes
 
     def __post_init__(self) -> None:
-        if not isinstance(self.job_id, str) or not self.job_id or len(self.job_id.encode("utf-8")) > _MAX_TEXT_BYTES:
+        byte_buffers = (bytes, bytearray, memoryview)
+        if not isinstance(self.header80, byte_buffers) or not isinstance(self.target32, byte_buffers):
+            raise ValueError("work snapshot header and target must be byte buffers")
+        if (
+            not isinstance(self.job_id, str)
+            or not self.job_id
+            or len(self.job_id.encode("utf-8")) > _MAX_TEXT_BYTES
+        ):
             raise ValueError("job_id must be non-empty and bounded")
-        if self.connection_generation < 0 or self.job_generation < 0:
-            raise ValueError("work generations must be nonnegative")
+        for name, value in (
+            ("connection_generation", self.connection_generation),
+            ("job_generation", self.job_generation),
+        ):
+            if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= _UINT64_MAX:
+                raise ValueError(f"{name} must be a bounded nonnegative integer")
         header = bytes(self.header80)
         target = bytes(self.target32)
         if len(header) != 80 or len(target) != 32:
@@ -59,7 +73,12 @@ class SearchTicket:
 
 
 def validate_nonce_range(nonce_start: int, nonce_count: int) -> None:
-    if not isinstance(nonce_start, int) or not isinstance(nonce_count, int):
+    if (
+        isinstance(nonce_start, bool)
+        or not isinstance(nonce_start, int)
+        or isinstance(nonce_count, bool)
+        or not isinstance(nonce_count, int)
+    ):
         raise ValueError("nonce range must use integers")
     if nonce_start < 0 or nonce_start >= _UINT32_SPACE:
         raise ValueError("nonce_start is outside uint32")
@@ -89,18 +108,29 @@ def recheck_full_digest(
 ) -> CandidateRecheck:
     """Require complete 32-byte CPU digest and target checks before admission."""
     validate_nonce_range(nonce_start, nonce_count)
+    if isinstance(nonce, bool) or not isinstance(nonce, int):
+        raise ValueError("candidate nonce must be an integer")
     if nonce < nonce_start or nonce - nonce_start >= nonce_count:
         raise ValueError("candidate nonce is outside the dispatched range")
     validate_nonce_range(nonce, 1)
+    if not isinstance(reported_digest, (bytes, bytearray, memoryview)):
+        raise TypeError("reported digest must be a byte buffer")
     reported = bytes(reported_digest)
     if len(reported) != 32:
         raise ValueError("candidate must carry a full 32-byte digest")
-    computed = bytes(cpu_digest(work.header80, nonce))
+    cpu_result = cpu_digest(work.header80, nonce)
+    if not isinstance(cpu_result, (bytes, bytearray, memoryview)):
+        raise TypeError("CPU verifier must return a byte buffer")
+    computed = bytes(cpu_result)
     if len(computed) != 32:
         raise ValueError("CPU verifier must return the full 32-byte digest")
+    target_result = meets_target(computed, work.target32)
+    if not isinstance(target_result, bool):
+        raise TypeError("target predicate must return bool")
+    target_match = target_result
     return CandidateRecheck(
         digest_matches=(computed == reported),
-        meets_target=bool(meets_target(computed, work.target32)),
+        meets_target=target_match,
         cpu_digest=computed,
     )
 
@@ -112,9 +142,14 @@ class PersistentMockEngine:
         self.engine_instance_id = str(uuid.uuid4())
         self._next_request_id = 1
         self._in_flight: SearchTicket | None = None
+        self._cancel_requested: SearchTicket | None = None
         self._events: queue.Queue[tuple[str, Any]] = queue.Queue(maxsize=16)
         self._stderr_tail: deque[str] = deque(maxlen=32)
+        self._stderr_lock = threading.Lock()
         self._write_lock = threading.Lock()
+        self._late_responses_discarded = 0
+        self._failed_reason: str | None = None
+        self._closed = False
         child = Path(__file__).with_name("mock_child.py")
         self._process = subprocess.Popen(
             [sys.executable, "-u", os.fspath(child)],
@@ -139,7 +174,12 @@ class PersistentMockEngine:
 
     @property
     def stderr_tail(self) -> tuple[str, ...]:
-        return tuple(self._stderr_tail)
+        with self._stderr_lock:
+            return tuple(self._stderr_tail)
+
+    @property
+    def late_responses_discarded(self) -> int:
+        return self._late_responses_discarded
 
     @property
     def child_pid(self) -> int:
@@ -154,13 +194,40 @@ class PersistentMockEngine:
                     self._events.put(("eof", None))
                     return
                 self._events.put(("frame", message))
-        except (OSError, ProtocolError) as exc:
+        except (OSError, ValueError) as exc:
             self._events.put(("error", exc))
+
+    def _append_stderr_line(self, line: bytearray, truncated: bool) -> None:
+        raw = bytes(line)
+        if truncated:
+            suffix = b"...[truncated]"
+            raw = raw[:_MAX_STDERR_LINE_BYTES - len(suffix)] + suffix
+        text = raw.decode("utf-8", errors="replace").rstrip()
+        with self._stderr_lock:
+            self._stderr_tail.append(text)
 
     def _read_stderr(self) -> None:
         assert self._process.stderr
-        for raw in iter(self._process.stderr.readline, b""):
-            self._stderr_tail.append(raw[:2048].decode("utf-8", errors="replace").rstrip())
+        line = bytearray()
+        truncated = False
+        while True:
+            try:
+                chunk = self._process.stderr.read(1024)
+            except (OSError, ValueError):
+                break
+            if not chunk:
+                break
+            for byte in chunk:
+                if byte == 10:
+                    self._append_stderr_line(line, truncated)
+                    line.clear()
+                    truncated = False
+                elif len(line) < _MAX_STDERR_LINE_BYTES:
+                    line.append(byte)
+                else:
+                    truncated = True
+        if line or truncated:
+            self._append_stderr_line(line, truncated)
 
     def _take_event(self, timeout: float) -> dict[str, Any]:
         try:
@@ -171,16 +238,19 @@ class PersistentMockEngine:
             raise EngineError(f"mock-engine protocol error: {value}") from value
         if kind == "eof":
             raise EngineError("mock engine closed stdout")
+        if not isinstance(value, dict):
+            raise EngineError("mock engine event is not a JSON object")
         return value
 
     def _send(self, message: dict[str, Any]) -> None:
+        if self._closed:
+            raise EngineError("mock engine is closed")
         if self._process.poll() is not None:
             raise EngineError("mock engine process is not running")
         assert self._process.stdin
-        frame = encode_frame({"protocol_version": 1, **message})
+        frame = {"protocol_version": 1, **message}
         with self._write_lock:
-            self._process.stdin.write(frame)
-            self._process.stdin.flush()
+            write_frame(self._process.stdin, frame)
 
     def start_search(
         self,
@@ -190,16 +260,30 @@ class PersistentMockEngine:
         *,
         mock_duration_ms: int = 500,
     ) -> SearchTicket:
+        if not isinstance(work, WorkSnapshot):
+            raise TypeError("work must be an immutable WorkSnapshot")
+        if self._failed_reason is not None:
+            raise EngineError(f"mock engine is failed: {self._failed_reason}")
+        if self._closed:
+            raise EngineError("mock engine is closed")
         validate_nonce_range(nonce_start, nonce_count)
-        if mock_duration_ms < 0 or mock_duration_ms > 10_000:
+        if (
+            isinstance(mock_duration_ms, bool)
+            or not isinstance(mock_duration_ms, int)
+            or mock_duration_ms < 0
+            or mock_duration_ms > 10_000
+        ):
             raise ValueError("mock duration outside 0..10000 ms")
         if self._in_flight is not None:
             raise BackpressureError("one search request is already in flight")
+        if self._next_request_id > _UINT64_MAX:
+            raise EngineError("mock engine request ID space exhausted")
         ticket = SearchTicket(
             self.engine_instance_id, self._next_request_id, work, nonce_start, nonce_count
         )
         self._next_request_id += 1
         self._in_flight = ticket
+        self._cancel_requested = None
         try:
             self._send({
                 "type": "search",
@@ -222,11 +306,58 @@ class PersistentMockEngine:
     def cancel(self, ticket: SearchTicket) -> None:
         if self._in_flight != ticket:
             raise EngineError("cancel does not identify the in-flight request")
+        if self._cancel_requested == ticket:
+            raise EngineError("cancellation was already requested for this search")
         self._send({
             "type": "cancel",
             "engine_instance_id": ticket.engine_instance_id,
             "request_id": ticket.request_id,
         })
+        self._cancel_requested = ticket
+
+    def _fail(self, reason: str, cause: Exception | None = None) -> EngineError:
+        self._failed_reason = reason
+        error = EngineError(reason)
+        if cause is not None:
+            error.__cause__ = cause
+        return error
+
+    def _validate_result(self, message: dict[str, Any], ticket: SearchTicket) -> None:
+        if message.get("protocol_version") != 1:
+            raise self._fail("mock engine response has an unsupported protocol version")
+        if message.get("type") != "search_result":
+            raise self._fail("unexpected response type for in-flight search")
+        for key, expected in (
+            ("connection_generation", ticket.work.connection_generation),
+            ("job_generation", ticket.work.job_generation),
+        ):
+            value = message.get(key)
+            if isinstance(value, bool) or not isinstance(value, int) or value != expected:
+                raise self._fail(f"response {key} does not match")
+        if message.get("job_id") != ticket.work.job_id:
+            raise self._fail("response job ID does not match")
+        status = message.get("status")
+        candidates = message.get("candidates")
+        if status not in ("complete", "cancelled") or not isinstance(candidates, list):
+            raise self._fail("search result status or candidate list is malformed")
+        if len(candidates) > ticket.nonce_count:
+            raise self._fail("search result contains more candidates than requested nonces")
+        if status == "cancelled" and candidates:
+            raise self._fail("cancelled search result contains candidates")
+        for candidate in candidates:
+            if not isinstance(candidate, dict):
+                raise self._fail("search result candidate is malformed")
+            nonce = candidate.get("nonce")
+            digest_hex = candidate.get("digest_hex")
+            if (
+                isinstance(nonce, bool)
+                or not isinstance(nonce, int)
+                or nonce < ticket.nonce_start
+                or nonce - ticket.nonce_start >= ticket.nonce_count
+                or not isinstance(digest_hex, str)
+                or re.fullmatch(r"[0-9a-fA-F]{64}", digest_hex) is None
+            ):
+                raise self._fail("search result candidate is outside the request contract")
 
     def wait_result(
         self,
@@ -243,28 +374,36 @@ class PersistentMockEngine:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise TimeoutError("timed out waiting for search result")
-            message = self._take_event(remaining)
+            try:
+                message = self._take_event(remaining)
+            except EngineError as exc:
+                self._failed_reason = str(exc)
+                raise
+
             if message.get("engine_instance_id") != ticket.engine_instance_id:
-                raise EngineError("response engine instance does not match")
-            if message.get("request_id") != ticket.request_id:
-                raise EngineError("response request correlation does not match")
+                raise self._fail("response engine instance does not match")
+            request_id = message.get("request_id")
+            if isinstance(request_id, bool) or not isinstance(request_id, int):
+                raise self._fail("response request ID is malformed")
+            if request_id < ticket.request_id:
+                self._late_responses_discarded = min(
+                    _UINT64_MAX, self._late_responses_discarded + 1
+                )
+                continue
+            if request_id > ticket.request_id:
+                raise self._fail("response request correlation does not match")
             if message.get("type") == "cancel_ack":
                 continue
             if message.get("type") == "protocol_error":
                 self._in_flight = None
-                raise EngineError(f"mock engine rejected the request: {message.get('code', 'unknown')}")
-            if message.get("type") != "search_result":
-                raise EngineError("unexpected response type for in-flight search")
-            if (
-                message.get("connection_generation") != ticket.work.connection_generation
-                or message.get("job_generation") != ticket.work.job_generation
-                or message.get("job_id") != ticket.work.job_id
-            ):
-                raise EngineError("response work snapshot correlation does not match")
+                self._cancel_requested = None
+                raise self._fail(f"mock engine rejected the request: {message.get('code', 'unknown')}")
+            self._validate_result(message, ticket)
             self._in_flight = None
+            self._cancel_requested = None
             generation_is_current = (
-                message.get("connection_generation") == current_connection_generation
-                and message.get("job_generation") == current_job_generation
+                message["connection_generation"] == current_connection_generation
+                and message["job_generation"] == current_job_generation
             )
             if not generation_is_current:
                 message["stale"] = True
@@ -274,25 +413,34 @@ class PersistentMockEngine:
             return message
 
     def close(self, timeout: float = 1.0) -> None:
-        if self._process.poll() is None:
-            try:
-                if self._in_flight is not None:
-                    self.cancel(self._in_flight)
-                self._send({"type": "shutdown"})
-                self._process.wait(timeout=timeout)
-            except (OSError, EngineError, subprocess.TimeoutExpired):
-                self._process.terminate()
+        if self._closed:
+            return
+        try:
+            if self._process.poll() is None:
                 try:
+                    if (
+                        self._in_flight is not None
+                        and self._failed_reason is None
+                        and self._cancel_requested != self._in_flight
+                    ):
+                        self.cancel(self._in_flight)
+                    self._send({"type": "shutdown"})
                     self._process.wait(timeout=timeout)
-                except subprocess.TimeoutExpired:
-                    self._process.kill()
-                    self._process.wait()
-        for pipe in (self._process.stdin, self._process.stdout, self._process.stderr):
-            if pipe:
-                pipe.close()
-        self._stdout_thread.join(timeout=timeout)
-        self._stderr_thread.join(timeout=timeout)
-        self._in_flight = None
+                except (OSError, EngineError, ProtocolError, subprocess.TimeoutExpired):
+                    self._process.terminate()
+                    try:
+                        self._process.wait(timeout=timeout)
+                    except subprocess.TimeoutExpired:
+                        self._process.kill()
+                        self._process.wait()
+        finally:
+            for pipe in (self._process.stdin, self._process.stdout, self._process.stderr):
+                if pipe:
+                    pipe.close()
+            self._stdout_thread.join(timeout=timeout)
+            self._stderr_thread.join(timeout=timeout)
+            self._in_flight = None
+            self._closed = True
 
     def kill_for_test(self) -> None:
         """Deterministic child-death injection used only by contract tests."""
@@ -304,8 +452,8 @@ class RestartBudget:
     """Bounded, explicit restart counter used by the prototype supervisor tests."""
 
     def __init__(self, max_restarts: int) -> None:
-        if max_restarts < 0:
-            raise ValueError("max_restarts must be nonnegative")
+        if isinstance(max_restarts, bool) or not isinstance(max_restarts, int) or max_restarts < 0:
+            raise ValueError("max_restarts must be a nonnegative integer")
         self.max_restarts = max_restarts
         self.restarts = 0
 

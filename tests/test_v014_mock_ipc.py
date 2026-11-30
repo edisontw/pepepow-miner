@@ -25,6 +25,7 @@ from tools.v014_mock_ipc.protocol import (  # noqa: E402
     ProtocolError,
     encode_frame,
     read_frame,
+    write_frame,
 )
 
 
@@ -37,6 +38,32 @@ def snapshot(connection_generation: int = 1, job_generation: int = 1) -> WorkSna
     return work
 
 
+class PartialReader:
+    def __init__(self, data: bytes, maximum_chunk: int = 2) -> None:
+        self._stream = BytesIO(data)
+        self.maximum_chunk = maximum_chunk
+
+    def read(self, count: int = -1) -> bytes:
+        if count < 0:
+            count = self.maximum_chunk
+        return self._stream.read(min(count, self.maximum_chunk))
+
+
+class PartialWriter:
+    def __init__(self, maximum_chunk: int = 3) -> None:
+        self.data = bytearray()
+        self.maximum_chunk = maximum_chunk
+        self.flush_count = 0
+
+    def write(self, data: bytes | memoryview) -> int:
+        chunk = bytes(data[: self.maximum_chunk])
+        self.data.extend(chunk)
+        return len(chunk)
+
+    def flush(self) -> None:
+        self.flush_count += 1
+
+
 class FrameTests(unittest.TestCase):
     def test_round_trip_and_duplicate_json_key_rejected(self) -> None:
         message = {"protocol_version": PROTOCOL_VERSION, "type": "ping", "text": "λ"}
@@ -46,18 +73,56 @@ class FrameTests(unittest.TestCase):
         with self.assertRaises(ProtocolError):
             read_frame(BytesIO(raw))
 
-    def test_truncated_oversized_and_unsupported_frames_rejected(self) -> None:
+    def test_partial_frame_reads_and_writes_are_completed(self) -> None:
+        message = {"protocol_version": PROTOCOL_VERSION, "type": "partial", "body": "x" * 100}
+        writer = PartialWriter(maximum_chunk=3)
+        total = write_frame(writer, message)
+        self.assertEqual(total, len(writer.data))
+        self.assertGreater(writer.flush_count, 0)
+        self.assertEqual(read_frame(PartialReader(bytes(writer.data), maximum_chunk=2)), message)
+
+    def test_malformed_zero_truncated_oversized_and_unsupported_frames_rejected(self) -> None:
         with self.assertRaises(ProtocolError):
             read_frame(BytesIO(b"\x00\x00"))
         with self.assertRaises(ProtocolError):
+            read_frame(BytesIO(b"\x00\x00\x00\x00"))
+        with self.assertRaises(ProtocolError):
             read_frame(BytesIO((MAX_FRAME_BYTES + 1).to_bytes(4, "big")))
+        with self.assertRaises(ProtocolError):
+            read_frame(BytesIO(b"\x00\x00\x00\x05{}"))
         with self.assertRaises(ProtocolError):
             read_frame(BytesIO(b"\x00\x00\x00\x01{"))
         with self.assertRaises(ProtocolError):
             encode_frame({"protocol_version": 99, "type": "ping"})
+        with self.assertRaises(ProtocolError):
+            encode_frame({"protocol_version": True, "type": "ping"})
+        with self.assertRaises(ProtocolError):
+            encode_frame({"protocol_version": PROTOCOL_VERSION, "type": "large", "body": "x" * MAX_FRAME_BYTES})
+        body = b'{"protocol_version":1,"type":"ping","value":NaN}'
+        with self.assertRaises(ProtocolError):
+            read_frame(BytesIO(len(body).to_bytes(4, "big") + body))
+        body = b'{"protocol_version":1,"type":"ping","value":' + (b"9" * 5000) + b"}"
+        with self.assertRaises(ProtocolError):
+            read_frame(BytesIO(len(body).to_bytes(4, "big") + body))
 
 
 class ContractTests(unittest.TestCase):
+    @staticmethod
+    def _response(ticket, **overrides):
+        message = {
+            "protocol_version": PROTOCOL_VERSION,
+            "type": "search_result",
+            "engine_instance_id": ticket.engine_instance_id,
+            "request_id": ticket.request_id,
+            "connection_generation": ticket.work.connection_generation,
+            "job_generation": ticket.work.job_generation,
+            "job_id": ticket.work.job_id,
+            "status": "complete",
+            "candidates": [],
+        }
+        message.update(overrides)
+        return message
+
     def test_immutable_snapshot_nonce_bounds_and_one_in_flight(self) -> None:
         work = snapshot()
         self.assertEqual(work.header80[0], 0)
@@ -67,8 +132,11 @@ class ContractTests(unittest.TestCase):
             validate_nonce_range((1 << 32) - 1, 2)
         with self.assertRaises(ValueError):
             validate_nonce_range(0, 0)
+        with self.assertRaises(ValueError):
+            validate_nonce_range(True, 1)
 
         engine = PersistentMockEngine()
+        process = engine._process
         try:
             ticket = engine.start_search(work, 10, 1, mock_duration_ms=150)
             with self.assertRaises(BackpressureError):
@@ -87,7 +155,7 @@ class ContractTests(unittest.TestCase):
             self.assertEqual(second_result["status"], "complete")
         finally:
             engine.close()
-        self.assertIsNotNone(engine.child_pid)
+        self.assertIsNotNone(process.poll())
 
     def test_cancel_is_received_while_search_is_active(self) -> None:
         engine = PersistentMockEngine()
@@ -96,12 +164,42 @@ class ContractTests(unittest.TestCase):
             time.sleep(0.04)
             started = time.monotonic()
             engine.cancel(ticket)
+            with self.assertRaisesRegex(EngineError, "already requested"):
+                engine.cancel(ticket)
             result = engine.wait_result(
                 ticket, 1.0, current_connection_generation=1, current_job_generation=1
             )
             elapsed = time.monotonic() - started
             self.assertEqual(result["status"], "cancelled")
+            self.assertEqual(result["candidates"], [])
             self.assertLess(elapsed, 0.5)
+        finally:
+            engine.close()
+
+    def test_late_response_after_cancellation_is_discarded_before_next_result(self) -> None:
+        engine = PersistentMockEngine()
+        try:
+            work = snapshot()
+            first = engine.start_search(work, 30, 1, mock_duration_ms=3000)
+            engine.cancel(first)
+            cancelled = engine.wait_result(
+                first, 1.0, current_connection_generation=1, current_job_generation=1
+            )
+            self.assertEqual(cancelled["status"], "cancelled")
+            self.assertEqual(cancelled["candidates"], [])
+
+            late = self._response(
+                first,
+                candidates=[{"nonce": 30, "digest_hex": "11" * 32}],
+            )
+            engine._events.put(("frame", late))
+            second = engine.start_search(work, 31, 1, mock_duration_ms=10)
+            result = engine.wait_result(
+                second, 2.0, current_connection_generation=1, current_job_generation=1
+            )
+            self.assertEqual(result["request_id"], second.request_id)
+            self.assertEqual(result["candidates"][0]["nonce"], 31)
+            self.assertEqual(engine.late_responses_discarded, 1)
         finally:
             engine.close()
 
@@ -111,6 +209,7 @@ class ContractTests(unittest.TestCase):
         process = engine._process
         engine.close()
         self.assertIsNotNone(process.poll())
+        engine.close()
 
     def test_old_generation_result_is_discarded(self) -> None:
         engine = PersistentMockEngine()
@@ -121,6 +220,67 @@ class ContractTests(unittest.TestCase):
             )
             self.assertTrue(result["stale"])
             self.assertEqual(result["candidates"], [])
+        finally:
+            engine.close()
+
+    def test_engine_instance_and_future_request_mismatches_fail_closed(self) -> None:
+        for field, value in (
+            ("engine_instance_id", "different-engine-instance"),
+            ("request_id", 2),
+        ):
+            with self.subTest(field=field):
+                engine = PersistentMockEngine()
+                ticket = engine.start_search(snapshot(), 40, 1, mock_duration_ms=5000)
+                forged = self._response(ticket, **{field: value})
+                engine._events.put(("frame", forged))
+                try:
+                    with self.assertRaises(EngineError):
+                        engine.wait_result(
+                            ticket, 1.0, current_connection_generation=1, current_job_generation=1
+                        )
+                    with self.assertRaises(EngineError):
+                        engine.start_search(snapshot(), 41, 1)
+                finally:
+                    engine.close()
+
+    def test_child_crash_during_request_is_not_empty_success(self) -> None:
+        engine = PersistentMockEngine()
+        ticket = engine.start_search(snapshot(), 50, 1, mock_duration_ms=5000)
+        engine.kill_for_test()
+        try:
+            with self.assertRaises(EngineError):
+                engine.wait_result(
+                    ticket, 2.0, current_connection_generation=1, current_job_generation=1
+                )
+            with self.assertRaises(EngineError):
+                engine.start_search(snapshot(), 51, 1)
+        finally:
+            engine.close()
+
+    def test_repeated_start_stop_reaps_each_child(self) -> None:
+        instance_ids = set()
+        for _ in range(4):
+            engine = PersistentMockEngine()
+            instance_ids.add(engine.engine_instance_id)
+            process = engine._process
+            engine.close()
+            self.assertIsNotNone(process.poll())
+        self.assertEqual(len(instance_ids), 4)
+
+    def test_stderr_history_and_lines_are_bounded(self) -> None:
+        engine = PersistentMockEngine()
+        try:
+            engine._send({"type": "diagnostic_flood_test", "count": 40, "width": 3000})
+            deadline = time.monotonic() + 2.0
+            while (
+                not any("flood 39" in line for line in engine.stderr_tail)
+                and time.monotonic() < deadline
+            ):
+                time.sleep(0.01)
+            tail = engine.stderr_tail
+            self.assertEqual(len(tail), 32)
+            self.assertLessEqual(max(map(len, tail)), 2048)
+            self.assertTrue(any(line.endswith("...[truncated]") for line in tail))
         finally:
             engine.close()
 
@@ -142,14 +302,14 @@ class ContractTests(unittest.TestCase):
     def test_child_death_restart_budget_and_cleanup(self) -> None:
         supervisor = MockEngineSupervisor(max_restarts=1)
         engine = supervisor.start()
-        first_pid = engine.child_pid
+        first_engine_id = engine.engine_instance_id
         engine.kill_for_test()
         self.assertIsNotNone(engine._process.poll())
         replacement = supervisor.restart_after_exit()
         try:
-            self.assertNotEqual(replacement.child_pid, first_pid)
+            self.assertNotEqual(replacement.engine_instance_id, first_engine_id)
             replacement.kill_for_test()
-            with self.assertRaises(EngineError):
+            with self.assertRaisesRegex(EngineError, "restart limit"):
                 supervisor.restart_after_exit()
         finally:
             supervisor.close()
@@ -182,28 +342,89 @@ class ContractTests(unittest.TestCase):
             recheck_full_digest(work, 123, 200, 1, digest, lambda _header, _nonce: digest,
                                 lambda _digest, _target: True)
 
+    def test_cpu_recheck_callback_failure_propagates_without_admission(self) -> None:
+        work = snapshot()
+        digest = bytes(range(32))
+
+        def failed_cpu_digest(_header: bytes, _nonce: int) -> bytes:
+            raise RuntimeError("CPU oracle failed")
+
+        def failed_target(_digest: bytes, _target: bytes) -> bool:
+            raise RuntimeError("target comparison failed")
+
+        with self.assertRaisesRegex(RuntimeError, "CPU oracle failed"):
+            recheck_full_digest(work, 123, 120, 10, digest, failed_cpu_digest, lambda _d, _t: True)
+        with self.assertRaisesRegex(RuntimeError, "target comparison failed"):
+            recheck_full_digest(work, 123, 120, 10, digest, lambda _h, _n: digest, failed_target)
+        with self.assertRaisesRegex(TypeError, "byte buffer"):
+            recheck_full_digest(work, 123, 120, 10, digest, lambda _h, _n: 32, lambda _d, _t: True)
+        with self.assertRaisesRegex(TypeError, "must return bool"):
+            recheck_full_digest(work, 123, 120, 10, digest, lambda _h, _n: digest, lambda _d, _t: None)
+
+    def test_child_rejects_invalid_search_without_empty_success(self) -> None:
+        engine = PersistentMockEngine()
+        try:
+            engine._send({
+                "type": "search",
+                "engine_instance_id": engine.engine_instance_id,
+                "request_id": 1,
+                "connection_generation": 1,
+                "job_generation": 1,
+                "job_id": "job-alpha",
+                "header80_hex": bytes(80).hex(),
+                "target32_hex": bytes(32).hex(),
+                "nonce_start": 0,
+                "nonce_count": 0,
+                "mock_duration_ms": 1,
+            })
+            response = engine._take_event(1.0)
+            self.assertEqual(response["type"], "protocol_error")
+            self.assertEqual(response["code"], "invalid_request")
+        finally:
+            engine.close()
+
+    def test_protocol_error_is_not_reported_as_zero_candidate_success(self) -> None:
+        engine = PersistentMockEngine()
+        ticket = engine.start_search(snapshot(), 60, 1, mock_duration_ms=5000)
+        engine._events.put(("frame", {
+            "protocol_version": PROTOCOL_VERSION,
+            "type": "protocol_error",
+            "engine_instance_id": ticket.engine_instance_id,
+            "request_id": ticket.request_id,
+            "code": "invalid_request",
+        }))
+        try:
+            with self.assertRaisesRegex(EngineError, "rejected the request"):
+                engine.wait_result(
+                    ticket, 1.0, current_connection_generation=1, current_job_generation=1
+                )
+        finally:
+            engine.close()
+
     def test_child_rejects_malformed_frame_and_exits(self) -> None:
         child = ROOT / "tools" / "v014_mock_ipc" / "mock_child.py"
-        process = subprocess.Popen(
-            [sys.executable, "-u", str(child)],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        )
-        assert process.stdin and process.stdout and process.stderr
-        # Consume the framed ready message first, then send an oversized length.
-        from tools.v014_mock_ipc.protocol import read_frame
-
-        self.assertEqual(read_frame(process.stdout)["type"], "ready")
-        process.stdin.write((MAX_FRAME_BYTES + 1).to_bytes(4, "big"))
-        process.stdin.flush()
-        process.stdin.close()
-        code = process.wait(timeout=2)
-        stderr = process.stderr.read().decode("utf-8", errors="replace")
-        process.stdout.close()
-        process.stderr.close()
-        self.assertEqual(code, 2)
-        self.assertIn("protocol error", stderr)
+        for prefix in (
+            (0).to_bytes(4, "big"),
+            (MAX_FRAME_BYTES + 1).to_bytes(4, "big"),
+        ):
+            with self.subTest(prefix=prefix.hex()):
+                process = subprocess.Popen(
+                    [sys.executable, "-u", str(child)],
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                )
+                assert process.stdin and process.stdout and process.stderr
+                self.assertEqual(read_frame(process.stdout)["type"], "ready")
+                process.stdin.write(prefix)
+                process.stdin.flush()
+                process.stdin.close()
+                code = process.wait(timeout=2)
+                stderr = process.stderr.read().decode("utf-8", errors="replace")
+                process.stdout.close()
+                process.stderr.close()
+                self.assertEqual(code, 2)
+                self.assertIn("protocol error", stderr)
 
 
 if __name__ == "__main__":
