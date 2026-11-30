@@ -1,6 +1,6 @@
 # PEPEPOW Miner documentation index
 
-**Status snapshot: 2026-11-30 (Asia/Taipei), current `main` `395f3989c641ac26f34ef8088e78c5e3be38b6a2`.** PR #61 integrated Desktop Alpha v0.1.3 reliability and diagnostics from exact head `5ec451290fb8f48c896108a39a879acc47201d74`; all 19 exact-head checks succeeded and the Codex review summary reported no findings. Its local profiles are not public-pool samples and do not change formal G1–G5 acceptance. The separate 24-hour WSL localhost CPU soak remains pending its scheduled one-shot verification. The Owner's earlier GUI-filtered POOL CPU/CUDA and SOLO CPU/CUDA evidence remains separate historical evidence: 37/37 accepted, zero rejected events, and 22/22 CUDA CPU rechecks. The project remains pre-release and is not a supported miner.
+**Status snapshot: 2026-11-30 (Asia/Taipei), current `main` `dd3a88c65c0e48b06878bf22a426fa4f6ea1fc49`.** PR #61 integrated v0.1.3 reliability from exact head `5ec451290fb8f48c896108a39a879acc47201d74` with 19/19 exact-head checks and no Codex review findings. PR #62 added documentation-only v0.1.4 preparation. PR #63 integrated a Python mock IPC reference with 20/20 focused Windows tests, exact-head Windows/Ubuntu CI, and review reporting no major issues; it does not implement C++/CUDA or validate HooHash. These integrations do not change formal G0–G5 or Distribution License Compliance. The WSL 24-hour localhost CPU soak remains pending its scheduled one-shot verification. Historical Owner evidence of 37/37 Desktop Alpha shares and 22/22 CUDA CPU rechecks remains separate. The project remains pre-release and is not a supported miner.
 
 **Follow-up:** Desktop Alpha v0.1.2 telemetry and diagnostics were integrated in main [6b0d0c9](https://github.com/edisontw/pepepow-miner/commit/6b0d0c9572e44e0e232f50f2eaca3ae5a243b45c). The separate continuous RTX 3060 POOL run reported 258 accepted and 6 rejected responses; this does not change the gate status above.
 
@@ -27,7 +27,7 @@ Read these implementation references in order after the project README and befor
 | [G0 validation plan](G0_TECHNICAL_VALIDATION.md) | G0 Technical Validation acceptance and its separate distribution boundary |
 | [Source audit](G0_SOURCE_AUDIT.md) | Pinned sources, candidate provenance, and license review |
 | [Implementation notes](G0_IMPLEMENTATION_NOTES.md) | Historical G0 harness and test records |
-| [Research library (English / Traditional Chinese)](research/README.md) | Historical research and separate English translations |
+| [Research library](research/README.md) | Reports 01–03 with separate English translations; Phase II reports 04–07 in English |
 | [Research ledger](RESEARCH_LEDGER.md) | Source review and unresolved assumptions |
 | [Architecture decisions](ARCHITECTURE.md) | CPU/Stratum/GUI/GPU architecture |
 | [Desktop Alpha decision](GUI_ALPHA_DECISION.md) | Qt mock prototype selection, process boundary, licensing limits, and pending G2 acceptance |
