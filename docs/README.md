@@ -1,6 +1,6 @@
 # PEPEPOW Miner documentation index
 
-**Status snapshot: 2026-11-29 (Asia/Taipei), based on tested bundle main `5991c5b93ace6e7d91e28a2757b2d6e3708ce124` and follow-up Owner GUI events.** The Windows Desktop Alpha GUI Miner CLI backend now has POOL CPU/CUDA and SOLO CPU/CUDA results: 37/37 accepted, zero rejected events, and 22/22 CUDA CPU rechecks. These are bounded initial samples; G1, G2, and G4 remain unaccepted. The project remains pre-release and is not a supported miner.
+**Status snapshot: 2026-11-30 (Asia/Taipei), current `main` `3f0b6b1a3f141328694b0fad19ce9cfcb921130d`; Draft PR #61 head `5ec451290fb8f48c896108a39a879acc47201d74` remains open and unmerged.** The Windows Desktop Alpha GUI Miner CLI backend has separate Owner-reported POOL CPU/CUDA and SOLO CPU/CUDA samples: 37/37 accepted, zero rejected events, and 22/22 CUDA CPU rechecks. These bounded samples do not pass G1, G2, or G4. A localhost-only WSL CPU soak from the PR head is still in progress and is not formal G1–G5 acceptance. The project remains pre-release and is not a supported miner.
 
 **Follow-up:** Desktop Alpha v0.1.2 telemetry and diagnostics were integrated in main [6b0d0c9](https://github.com/edisontw/pepepow-miner/commit/6b0d0c9572e44e0e232f50f2eaca3ae5a243b45c). The separate continuous RTX 3060 POOL run reported 258 accepted and 6 rejected responses; this does not change the gate status above.
 
@@ -18,6 +18,7 @@
 | [Research ledger](RESEARCH_LEDGER.md) | Source review and unresolved assumptions |
 | [Architecture decisions](ARCHITECTURE.md) | CPU/Stratum/GUI/GPU architecture |
 | [Desktop Alpha decision](GUI_ALPHA_DECISION.md) | Qt mock prototype selection, process boundary, licensing limits, and pending G2 acceptance |
+| [v0.1.4 preparation index](v0.1.4/README.md) | Proposed persistent CUDA engine ADR, deterministic submit-latency fixture design, and v0.1.3 Owner checklist |
 | [Source manifest](sources/g0-source-manifest.json) | Source revision and blob inventory |
 | [OpenLibm Windows compile inventory](sources/openlibm-windows-compile-inventory.json) | Full pinned Windows portable-C translation-unit and header-signal records |
 | [Provenance and license assessment](sources/G0_PROVENANCE_LICENSE_ASSESSMENT.md) | Technical source evidence separated from unresolved redistribution review |
@@ -51,5 +52,6 @@
 - [PR #22](https://github.com/edisontw/pepepow-miner/pull/22), [#24](https://github.com/edisontw/pepepow-miner/pull/24), and [#25](https://github.com/edisontw/pepepow-miner/pull/25) are merged. [PR #23](https://github.com/edisontw/pepepow-miner/pull/23) was closed after its frame-deadline change was verified in #22.
 - [PR #21](https://github.com/edisontw/pepepow-miner/pull/21) carries the Core source reconciliation and OpenLibm source inventory. It does not approve redistribution or close Issue #1. [PR #19](https://github.com/edisontw/pepepow-miner/pull/19) added Windows-native parity CI. Earlier PRs #5, #7, #9, #10, #14, #16, #17, and #18 are also merged.
 - **G2–G5 — NOT ACCEPTED.** The Windows Desktop Alpha package now has bounded Owner evidence for GUI-to-real-CLI POOL and SOLO across CPU/CUDA, but full user workflows, Linux GUI/tray, sleep/recovery, and long-duration acceptance remain open. CUDA has 10 accepted POOL and 10 accepted SOLO shares with 22/22 CPU rechecks; the native RTX 3060 loopback remains separate from real-pool evidence. Cross-platform GPU acceptance and G4 sign-off remain open. Distribution License Compliance remains pending before public package distribution; AMD remains deferred.
+- **v0.1.3 follow-up:** PR #61 exact-head CI has 19/19 check runs succeeded and its latest Codex review reported no major issues; the PR remains draft. Merge authorization is still pending. The WSL 24-hour localhost soak remains in progress until its scheduled one-shot verification; it is independent of PR merge and does not change formal gate status.
 
 The original chronological handoff is retained in [Git history at the pre-cleanup main commit](https://github.com/edisontw/pepepow-miner/blob/ebe03bed5ced88c4e11070b2e87eca57c05fce7b/docs/DEVELOPMENT_STATUS.md). Research notes and citation tokens are not independent consensus evidence.
