@@ -116,7 +116,10 @@ def main() -> int:
         delay_ms = 100
         delay_started = time.monotonic_ns()
         time.sleep(delay_ms / 1000.0)
-        peer.sendall((json.dumps({"id": submit["id"], "result": True, "error": None}) + "\n").encode())
+        peer.sendall((json.dumps(
+            {"id": submit["id"], "result": True, "error": None},
+            separators=(",", ":"),
+        ) + "\n").encode())
         response = until(lambda item: item.get("event") == "submit_response" and
                           item.get("share_correlation_id") == sent.get("share_correlation_id"))
         metrics = until(lambda item: item.get("event") == "submit_metrics" and
