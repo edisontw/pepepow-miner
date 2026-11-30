@@ -1,12 +1,23 @@
 # PEPEPOW Miner documentation index
 
-**Status snapshot: 2026-11-30 (Asia/Taipei), main `3f0b6b1a3f141328694b0fad19ce9cfcb921130d`; Desktop Alpha v0.1.3 branch `codex/desktop-alpha-v0.1.3-reliability`, with implementation validated at `4f768af081e03da03ce031b1865faa771fd763f4`.** [Draft PR #61](https://github.com/edisontw/pepepow-miner/pull/61) adds bounded structured diagnostics, CPU/CUDA timing instrumentation, and reproducible localhost profiles. Windows 11 and WSL Ubuntu 24.04 Release regressions each pass 35/35; the WSL CPU loopback ran for 120 seconds. These are not public-pool samples and do not change G1–G5 acceptance. The earlier Owner GUI-filtered real POOL/SOLO events remain separate historical evidence. The project remains pre-release and is not a supported miner.
+**Status snapshot: 2026-11-30 (Asia/Taipei), current `main` `395f3989c641ac26f34ef8088e78c5e3be38b6a2`.** PR #61 integrated Desktop Alpha v0.1.3 reliability and diagnostics from exact head `5ec451290fb8f48c896108a39a879acc47201d74`; all 19 exact-head checks succeeded and the Codex review summary reported no findings. Its local profiles are not public-pool samples and do not change formal G1–G5 acceptance. The separate 24-hour WSL localhost CPU soak remains pending its scheduled one-shot verification. The Owner's earlier GUI-filtered POOL CPU/CUDA and SOLO CPU/CUDA evidence remains separate historical evidence: 37/37 accepted, zero rejected events, and 22/22 CUDA CPU rechecks. The project remains pre-release and is not a supported miner.
 
 **Follow-up:** Desktop Alpha v0.1.2 telemetry and diagnostics were integrated in main [6b0d0c9](https://github.com/edisontw/pepepow-miner/commit/6b0d0c9572e44e0e232f50f2eaca3ae5a243b45c). The separate continuous RTX 3060 POOL run reported 258 accepted and 6 rejected responses; this does not change the gate status above.
 
 **v0.1.3 profiles:** The [Windows localhost profiling record](VALIDATION_EVIDENCE/G4/desktop-alpha-v013-loopback-profiling-windows-2026-11-30.md) separates CPU/CUDA active and whole-session rates and reports CUDA child, kernel, transfer, and job-preparation timings. The [WSL Ubuntu 24.04 build and 120-second CPU loopback record](VALIDATION_EVIDENCE/G4/desktop-alpha-v013-linux-wsl-2026-11-30.md) adds Linux Release coverage. Neither diagnostic profile is an apples-to-apples comparison with the historical continuous POOL run or bare-metal Linux acceptance.
 
 ## Canonical reading order
+
+### Engineering sequence
+
+Read these implementation references in order after the project README and before changing code:
+
+1. [Agent workflow](../AGENTS.md)
+2. [Roadmap](ROADMAP.md) — canonical formal gate and release status.
+3. [Work sequence](WORK_SEQUENCE.md) — dependency-aware engineering queue.
+4. [Acceptance matrix](ACCEPTANCE_MATRIX.md) — evidence map and planned validation; it does not change roadmap status.
+5. [Benchmark protocol](BENCHMARK_PROTOCOL.md) and [event schema](EVENT_SCHEMA.md) when changing profiling or diagnostics.
+6. [ADR index](adr/README.md) and the applicable decision record before architecture work.
 
 | Document | Purpose |
 | --- | --- |
@@ -20,6 +31,7 @@
 | [Research ledger](RESEARCH_LEDGER.md) | Source review and unresolved assumptions |
 | [Architecture decisions](ARCHITECTURE.md) | CPU/Stratum/GUI/GPU architecture |
 | [Desktop Alpha decision](GUI_ALPHA_DECISION.md) | Qt mock prototype selection, process boundary, licensing limits, and pending G2 acceptance |
+| [v0.1.4 preparation index](v0.1.4/README.md) | Proposed persistent CUDA engine ADR, deterministic submit-latency fixture design, and v0.1.3 Owner checklist |
 | [Source manifest](sources/g0-source-manifest.json) | Source revision and blob inventory |
 | [OpenLibm Windows compile inventory](sources/openlibm-windows-compile-inventory.json) | Full pinned Windows portable-C translation-unit and header-signal records |
 | [Provenance and license assessment](sources/G0_PROVENANCE_LICENSE_ASSESSMENT.md) | Technical source evidence separated from unresolved redistribution review |
@@ -42,7 +54,6 @@
 | [CUDA Stratum process bridge](VALIDATION_EVIDENCE/G4/cuda-stratum-process-bridge-windows11-2026-11-28.md) | Bounded process bridge, cancellation, and full-digest CPU recheck contracts |
 | [Native CUDA Stratum loopback](VALIDATION_EVIDENCE/G4/cuda-stratum-loopback-windows11-2026-11-28.md) | Physical Windows 11 RTX 3060 loopback evidence; this is not a real-pool test |
 | [CUDA Stratum nonce cursor](VALIDATION_EVIDENCE/G4/cuda-stratum-nonce-cursor-windows11-2026-11-28.md) | Native Windows nonce coverage at UINT32_MAX and extranonce2 rollover |
-| [Desktop Alpha v0.1.3 localhost profile](VALIDATION_EVIDENCE/G4/desktop-alpha-v013-loopback-profiling-windows-2026-11-30.md) | Windows 11 CPU/CUDA short loopback timing distributions and 35-test regression evidence; no public pool |
 | [Native evidence archive](VALIDATION_EVIDENCE/G0/) | Archived focused validation evidence |
 | [Offline CLI usage](../tools/README.md) | KAT/search/replay build and test commands |
 | [Coding agent rules](../AGENTS.md) | Security, evidence, and English documentation policy |
@@ -54,7 +65,6 @@
 - [PR #22](https://github.com/edisontw/pepepow-miner/pull/22), [#24](https://github.com/edisontw/pepepow-miner/pull/24), and [#25](https://github.com/edisontw/pepepow-miner/pull/25) are merged. [PR #23](https://github.com/edisontw/pepepow-miner/pull/23) was closed after its frame-deadline change was verified in #22.
 - [PR #21](https://github.com/edisontw/pepepow-miner/pull/21) carries the Core source reconciliation and OpenLibm source inventory. It does not approve redistribution or close Issue #1. [PR #19](https://github.com/edisontw/pepepow-miner/pull/19) added Windows-native parity CI. Earlier PRs #5, #7, #9, #10, #14, #16, #17, and #18 are also merged.
 - **G2–G5 — NOT ACCEPTED.** The Windows Desktop Alpha package now has bounded Owner evidence for GUI-to-real-CLI POOL and SOLO across CPU/CUDA, but full user workflows, Linux GUI/tray, sleep/recovery, and long-duration acceptance remain open. CUDA has 10 accepted POOL and 10 accepted SOLO shares with 22/22 CPU rechecks; the native RTX 3060 loopback remains separate from real-pool evidence. Cross-platform GPU acceptance and G4 sign-off remain open. Distribution License Compliance remains pending before public package distribution; AMD remains deferred.
-
-- **Desktop Alpha v0.1.3 — IN PROGRESS.** Bounded diagnostics, local timing profiles, and Windows Release regression are recorded separately from owner/live-pool acceptance. The v0.1.3 private Owner package remains subject to the independent Distribution License Compliance gate and is not a public Release.
+- **v0.1.3 follow-up:** PR #61 merged into main as `395f3989c641ac26f34ef8088e78c5e3be38b6a2` from exact head `5ec451290fb8f48c896108a39a879acc47201d74`; all 19 exact-head checks passed and the Codex review summary reported no findings. The WSL 24-hour localhost soak remains pending its scheduled one-shot verification; it does not change formal gate status.
 
 The original chronological handoff is retained in [Git history at the pre-cleanup main commit](https://github.com/edisontw/pepepow-miner/blob/ebe03bed5ced88c4e11070b2e87eca57c05fce7b/docs/DEVELOPMENT_STATUS.md). Research notes and citation tokens are not independent consensus evidence.
