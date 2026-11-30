@@ -1,0 +1,223 @@
+{
+  "cpu_oracle_sha256": "0a7df285073a5b06934a44bbdce9c1feffb812bf57bf602955ee0cb7e0e8b877",
+  "cuda_batch_size": 128,
+  "cuda_engine_sha256": "68ffc5678ec4f5c4f42f0f678031ddb57a37d852c7dfbe9ac4a1c17d1a65b60a",
+  "device": "cuda",
+  "event_counts": {
+    "authorized": 1,
+    "connected": 1,
+    "difficulty_update": 1,
+    "job_transition": 1,
+    "nonce_batch_exhausted": 42,
+    "run_started": 1,
+    "search_metrics": 43,
+    "search_started": 43,
+    "summary": 1,
+    "work_received": 2
+  },
+  "host_os": "Windows-11-10.0.26300-SP0",
+  "miner_sha256": "167376f93e53c0c61797ad7bb8b6e3fd5bb4b848c97ebb5db054a2cc7b57cb6b",
+  "nonce_count_per_search": 512,
+  "process_exit_code": 130,
+  "process_lifetime_wall_seconds": 10.181640499999048,
+  "profile_version": 1,
+  "profile_window_wall_seconds": 10.147154899999805,
+  "requested_profile_seconds": 10.0,
+  "run_started_utc": "2026-11-29T18:35:43Z",
+  "scope": "localhost-only deterministic high-difficulty Stratum session; no public pool",
+  "search_metrics_samples": 43,
+  "session_setup_timing": {
+    "connection_setup_us": 20199,
+    "process_lifetime_wall_seconds": 10.181638300000486,
+    "process_startup_us": 1200,
+    "shutdown_measurement": "The external wall interval ends when the CLI process exits after a cooperative stop-file request. The GUI lifecycle separately emits process_teardown_us.",
+    "stop_file_to_process_exit_us": 77924
+  },
+  "source_head": "35cd08b36883bbdd576c2bcd605b72085dbb5416",
+  "summary": {
+    "accepted": 0,
+    "active_search_timing_status": "measured",
+    "average_active_search_rate_hps": 5011.295333,
+    "elapsed_seconds": 10.100589,
+    "hashes": 21888,
+    "invalid": 0,
+    "local_hashrate_hps": 5011.295333,
+    "pool_errors": 0,
+    "rejected": 0,
+    "stale_candidates": 0,
+    "stop_reason": "stop_file",
+    "whole_session_hashrate_hps": 2167.002297
+  },
+  "threads": 1,
+  "timing_distributions": {
+    "active_search_us": {
+      "max": 110612.0,
+      "median": 102091.0,
+      "min": 75969.0,
+      "p95_nearest_rank": 103274.0,
+      "samples": 43,
+      "unit": "microseconds"
+    },
+    "backend_wall_us": {
+      "max": 266811.0,
+      "median": 237158.0,
+      "min": 190133.0,
+      "p95_nearest_rank": 239065.0,
+      "samples": 43,
+      "unit": "microseconds"
+    },
+    "cuda_child_cleanup_us": {
+      "max": 130.0,
+      "median": 84.0,
+      "min": 72.0,
+      "p95_nearest_rank": 106.0,
+      "samples": 43,
+      "unit": "microseconds"
+    },
+    "cuda_child_startup_us": {
+      "max": 4064.0,
+      "median": 3480.0,
+      "min": 3373.0,
+      "p95_nearest_rank": 3863.0,
+      "samples": 43,
+      "unit": "microseconds"
+    },
+    "cuda_child_wait_us": {
+      "max": 246898.0,
+      "median": 217304.0,
+      "min": 185685.0,
+      "p95_nearest_rank": 218772.0,
+      "samples": 43,
+      "unit": "microseconds"
+    },
+    "cuda_job_prepare_us": {
+      "max": 2064.0,
+      "median": 1663.0,
+      "min": 1618.0,
+      "p95_nearest_rank": 1751.0,
+      "samples": 43,
+      "unit": "microseconds"
+    },
+    "cuda_process_wall_us": {
+      "max": 251798.0,
+      "median": 221854.0,
+      "min": 189967.0,
+      "p95_nearest_rank": 223637.0,
+      "samples": 43,
+      "unit": "microseconds"
+    },
+    "cuda_result_read_decode_us": {
+      "max": 162.0,
+      "median": 111.0,
+      "min": 97.0,
+      "p95_nearest_rank": 141.0,
+      "samples": 43,
+      "unit": "microseconds"
+    },
+    "device_to_host_us": {
+      "max": 110524.0,
+      "median": 102012.0,
+      "min": 75889.0,
+      "p95_nearest_rank": 103197.0,
+      "samples": 43,
+      "unit": "microseconds"
+    },
+    "engine_cpu_candidate_recheck_us": {
+      "max": 0.0,
+      "median": 0.0,
+      "min": 0.0,
+      "p95_nearest_rank": 0.0,
+      "samples": 43,
+      "unit": "microseconds"
+    },
+    "gpu_kernel_us": {
+      "max": 110612.0,
+      "median": 102091.0,
+      "min": 75969.0,
+      "p95_nearest_rank": 103274.0,
+      "samples": 43,
+      "unit": "microseconds"
+    },
+    "host_to_device_us": {
+      "max": 267.0,
+      "median": 229.0,
+      "min": 203.0,
+      "p95_nearest_rank": 257.0,
+      "samples": 43,
+      "unit": "microseconds"
+    },
+    "job_prepare_us": {
+      "max": 1161.0,
+      "median": 14.0,
+      "min": 12.0,
+      "p95_nearest_rank": 18.0,
+      "samples": 43,
+      "unit": "microseconds"
+    },
+    "job_wait_us": {
+      "max": 1245.0,
+      "median": 1245.0,
+      "min": 1245.0,
+      "p95_nearest_rank": 1245.0,
+      "samples": 43,
+      "unit": "microseconds"
+    },
+    "measured_overlap_us": {
+      "max": 251779.0,
+      "median": 221838.0,
+      "min": 142605.0,
+      "p95_nearest_rank": 223624.0,
+      "samples": 43,
+      "unit": "microseconds"
+    },
+    "parent_cpu_candidate_recheck_us": {
+      "max": 0.0,
+      "median": 0.0,
+      "min": 0.0,
+      "p95_nearest_rank": 0.0,
+      "samples": 43,
+      "unit": "microseconds"
+    },
+    "socket_poll_interval_samples": {
+      "max": 17.0,
+      "median": 15.0,
+      "min": 9.0,
+      "p95_nearest_rank": 15.0,
+      "samples": 43,
+      "unit": "microseconds"
+    },
+    "unclassified_search_window_us": {
+      "max": 581.0,
+      "median": 91.0,
+      "min": 77.0,
+      "p95_nearest_rank": 131.0,
+      "samples": 43,
+      "unit": "microseconds"
+    },
+    "worker_execution_us": {
+      "max": 251798.0,
+      "median": 221854.0,
+      "min": 189967.0,
+      "p95_nearest_rank": 223637.0,
+      "samples": 43,
+      "unit": "microseconds"
+    },
+    "worker_socket_poll_wait_us": {
+      "max": 266656.0,
+      "median": 237045.0,
+      "min": 142671.0,
+      "p95_nearest_rank": 238956.0,
+      "samples": 43,
+      "unit": "microseconds"
+    }
+  },
+  "timing_interpretation": {
+    "active_search_us": "CPU search time or GPU kernel time; unavailable values are omitted.",
+    "backend_wall_us": "One search call wall time, including cancellation/child process work.",
+    "device_to_host_us": "May include waiting for queued GPU kernels; compare with GPU kernel time as an overlapping interval.",
+    "job_wait_us": "Cumulative wait for Stratum frames outside search calls.",
+    "measured_overlap_us": "Overlap between worker execution and socket polling; do not add timing categories as if exclusive.",
+    "unclassified_search_window_us": "Search wall time outside the interval union of worker and socket waits.",
+    "worker_socket_poll_wait_us": "Wait intervals overlapping worker execution."
+  }
+}

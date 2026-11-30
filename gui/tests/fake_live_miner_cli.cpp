@@ -1,4 +1,5 @@
 #include <QCoreApplication>
+#include <QByteArray>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -100,9 +101,26 @@ int main(int argc, char** argv) {
                            {QStringLiteral("continuous"), true}});
   event("connected", {{QStringLiteral("transport"), QStringLiteral("tcp")}});
   event("authorized");
+  if (environment.value(QStringLiteral("PEPEPOW_FAKE_DIAGNOSTIC_STRESS")) ==
+      QStringLiteral("1")) {
+    const QByteArray oversized_jsonl(100 * 1024, 'x');
+    std::fwrite(oversized_jsonl.constData(), 1,
+                static_cast<std::size_t>(oversized_jsonl.size()), stdout);
+    std::fwrite("\n", 1, 1, stdout);
+    std::fflush(stdout);
+    event("post_oversized_line");
+    const QByteArray oversized_stderr(20 * 1024, 'x');
+    std::fwrite(oversized_stderr.constData(), 1,
+                static_cast<std::size_t>(oversized_stderr.size()), stderr);
+    std::fwrite("\n", 1, 1, stderr);
+    std::fflush(stderr);
+    std::fputs("post oversized stderr line\n", stderr);
+    std::fflush(stderr);
+  }
   event("search_started", {{QStringLiteral("job_id"), QStringLiteral("fixture-job")}});
-  event("search_metrics", {{QStringLiteral("local_hashrate"), 12.5},
-                            {QStringLiteral("average_local_hashrate"), 15.0},
+  event("search_metrics", {{QStringLiteral("active_search_rate_hps"), 12.5},
+                            {QStringLiteral("average_active_search_rate_hps"), 15.0},
+                            {QStringLiteral("active_search_timing_status"), QStringLiteral("measured")},
                             {QStringLiteral("hashes"), 25},
                             {QStringLiteral("total_hashes"), 25}});
   // Give the GUI's periodic history sampler time to observe a real metric
@@ -126,7 +144,8 @@ int main(int argc, char** argv) {
                      {QStringLiteral("rejected"), 1},
                      {QStringLiteral("stale_candidates"), 1},
                      {QStringLiteral("hashes"), 25},
-                     {QStringLiteral("local_hashrate_hps"), 15.0},
+                     {QStringLiteral("average_active_search_rate_hps"), 15.0},
+                     {QStringLiteral("active_search_timing_status"), QStringLiteral("measured")},
                      {QStringLiteral("elapsed_seconds"), 10.0},
                      {QStringLiteral("accepted_wire_difficulty_sum"), 40.0},
                      {QStringLiteral("difficulty_weighted_accepted_hashrate_hps"), 4.0},

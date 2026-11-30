@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QJsonObject>
+#include <QElapsedTimer>
 #include <QObject>
 #include <QProcess>
 #include <QTemporaryDir>
@@ -60,4 +61,8 @@ class LiveCliBackend final : public QObject {
   QString login_for_redaction_;
   QString stop_file_path_;
   bool finished_callback_sent_ = false;
+  bool discarding_stdout_line_ = false;
+  bool discarding_stderr_line_ = false;
+  QElapsedTimer process_lifetime_timer_;
+  qint64 stop_request_elapsed_us_ = -1;
 };

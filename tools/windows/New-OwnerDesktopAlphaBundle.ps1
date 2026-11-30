@@ -1,7 +1,7 @@
 param(
-  [string]$BuildDirectory = "desktop-alpha-v01",
-  [string]$CudaBuildDirectory = "cuda-gui-loopback",
-  [string]$BundleVersion = "0.1.2",
+  [string]$BuildDirectory = "v013-windows-release",
+  [string]$CudaBuildDirectory = "cuda-v013-release",
+  [string]$BundleVersion = "0.1.3",
   [string]$OutputDirectory = "",
   [string]$QtBin = "D:\Dev\msys64\ucrt64\bin",
   [string]$Msys2Root = "D:\Dev\msys64",
@@ -336,9 +336,30 @@ CUDA Toolkit installation or Toolkit PATH entry is required to run the bundle.
 Source commit at packaging: $sourceSha
 "@
 Set-Content -LiteralPath (Join-Path $outputPath "OWNER-TESTING.txt") -Value $bundleGuide -Encoding UTF8
+$bundleReadme = @"
+PEPEPOW Miner Desktop Alpha v$BundleVersion - private Owner testing package
+
+This is a local acceptance package, not an official release. Do not publish or
+redistribute it. Distribution License Compliance remains a separate gate.
+
+Setup: extract the complete folder to any writable location and keep its contents
+together. Start with Start-OwnerDesktopAlpha.cmd. The GUI opens without starting
+mining. Choose POOL or SOLO, CPU or NVIDIA CUDA, configure a public payout address,
+then press Start mining explicitly. Mock simulation is a local UI test mode and
+never contacts a pool. CUDA results are checked by the pinned-Core CPU full-digest
+path before they can be submitted.
+
+Contents include the Desktop Alpha GUI, CPU and CUDA CLI programs, CUDA search
+engine, CPU digest oracle, required application DLLs, third-party DLL provenance,
+and per-file SHA-256 checksums. CUDA needs a compatible installed NVIDIA driver.
+The local test guide is OWNER-TESTING.txt.
+
+Build source commit: $sourceSha
+"@
+Set-Content -LiteralPath (Join-Path $outputPath "README.txt") -Value $bundleReadme -Encoding UTF8
 
 $requiredRelativePaths = @(
-  "pepepow-desktop-alpha.exe", "Qt6Core.dll", "Qt6Gui.dll", "Qt6Widgets.dll",
+  "README.txt", "pepepow-desktop-alpha.exe", "Qt6Core.dll", "Qt6Gui.dll", "Qt6Widgets.dll",
   "platforms\qwindows.dll", "libgcc_s_seh-1.dll", "libstdc++-6.dll",
   "bin\pepepow-live-cpu-miner.exe", "bin\pepepow-live-miner.exe",
   "bin\libcrypto-4-x64.dll", "cuda\pepepow-cuda-hoohash-search.exe",
@@ -391,4 +412,4 @@ Write-Output "Owner Desktop Alpha bundle created: $outputPath"
 Write-Output "Source commit: $sourceSha"
 Write-Output "Files: $((Get-ChildItem -LiteralPath $outputPath -File -Recurse).Count)"
 & (Join-Path $PSScriptRoot "Test-OwnerDesktopAlphaBundle.ps1") `
-  -BundleDirectory $outputPath -Objdump $objdump
+  -BundleDirectory $outputPath -Objdump $objdump -RelocationSmoke

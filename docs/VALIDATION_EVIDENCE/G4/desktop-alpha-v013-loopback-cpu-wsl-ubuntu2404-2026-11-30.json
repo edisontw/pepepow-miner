@@ -1,0 +1,135 @@
+{
+  "cpu_oracle_sha256": null,
+  "cuda_batch_size": null,
+  "cuda_engine_sha256": null,
+  "device": "cpu",
+  "event_counts": {
+    "authorized": 1,
+    "connected": 1,
+    "difficulty_update": 1,
+    "job_transition": 1,
+    "nonce_batch_exhausted": 7904,
+    "run_started": 1,
+    "search_metrics": 7905,
+    "search_started": 7905,
+    "summary": 1,
+    "work_received": 2
+  },
+  "host_os": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+  "miner_sha256": "b53a5c4e646285b4df5d96ff273290c6884e31630e8639dfa42a71925eb84350",
+  "nonce_count_per_search": 512,
+  "process_exit_code": 130,
+  "process_lifetime_wall_seconds": 120.20272358400007,
+  "profile_version": 1,
+  "profile_window_wall_seconds": 120.14728074699997,
+  "requested_profile_seconds": 120.0,
+  "run_started_utc": "2026-11-29T19:10:08Z",
+  "scope": "localhost-only deterministic high-difficulty Stratum session; no public pool",
+  "search_metrics_samples": 7905,
+  "session_setup_timing": {
+    "connection_setup_us": 231,
+    "process_lifetime_wall_seconds": 120.20272000500006,
+    "process_startup_us": 1292,
+    "shutdown_measurement": "The external wall interval ends when the CLI process exits after a cooperative stop-file request. The GUI lifecycle separately emits process_teardown_us.",
+    "stop_file_to_process_exit_us": 16203
+  },
+  "source_head": "4f768af081e03da03ce031b1865faa771fd763f4",
+  "summary": {
+    "accepted": 0,
+    "active_search_timing_status": "measured",
+    "average_active_search_rate_hps": 35458.806393,
+    "elapsed_seconds": 120.061946,
+    "hashes": 4047360,
+    "invalid": 0,
+    "local_hashrate_hps": 35458.806393,
+    "pool_errors": 0,
+    "rejected": 0,
+    "stale_candidates": 0,
+    "stop_reason": "stop_file",
+    "whole_session_hashrate_hps": 33710.597966
+  },
+  "threads": 1,
+  "timing_distributions": {
+    "active_search_us": {
+      "max": 19379.0,
+      "median": 14375.0,
+      "min": 13110.0,
+      "p95_nearest_rank": 15466.0,
+      "samples": 7905,
+      "unit": "microseconds"
+    },
+    "backend_wall_us": {
+      "max": 19769.0,
+      "median": 15328.0,
+      "min": 13957.0,
+      "p95_nearest_rank": 16324.0,
+      "samples": 7905,
+      "unit": "microseconds"
+    },
+    "job_prepare_us": {
+      "max": 787.0,
+      "median": 6.0,
+      "min": 5.0,
+      "p95_nearest_rank": 10.0,
+      "samples": 7905,
+      "unit": "microseconds"
+    },
+    "job_wait_us": {
+      "max": 48309.0,
+      "median": 48309.0,
+      "min": 48309.0,
+      "p95_nearest_rank": 48309.0,
+      "samples": 7905,
+      "unit": "microseconds"
+    },
+    "measured_overlap_us": {
+      "max": 19367.0,
+      "median": 14364.0,
+      "min": 13092.0,
+      "p95_nearest_rank": 15456.0,
+      "samples": 7905,
+      "unit": "microseconds"
+    },
+    "socket_poll_interval_samples": {
+      "max": 18.0,
+      "median": 14.0,
+      "min": 12.0,
+      "p95_nearest_rank": 14.0,
+      "samples": 7905,
+      "unit": "microseconds"
+    },
+    "unclassified_search_window_us": {
+      "max": 271.0,
+      "median": 60.0,
+      "min": 26.0,
+      "p95_nearest_rank": 83.0,
+      "samples": 7905,
+      "unit": "microseconds"
+    },
+    "worker_execution_us": {
+      "max": 19379.0,
+      "median": 14375.0,
+      "min": 13110.0,
+      "p95_nearest_rank": 15466.0,
+      "samples": 7905,
+      "unit": "microseconds"
+    },
+    "worker_socket_poll_wait_us": {
+      "max": 19697.0,
+      "median": 15259.0,
+      "min": 13884.0,
+      "p95_nearest_rank": 16249.0,
+      "samples": 7905,
+      "unit": "microseconds"
+    }
+  },
+  "timing_interpretation": {
+    "active_search_us": "CPU search time or GPU kernel time; unavailable values are omitted.",
+    "backend_wall_us": "One search call wall time, including cancellation/child process work.",
+    "device_to_host_us": "May include waiting for queued GPU kernels; compare with GPU kernel time as an overlapping interval.",
+    "job_wait_us": "Cumulative wait for Stratum frames outside search calls.",
+    "measured_overlap_us": "Overlap between worker execution and socket polling; do not add timing categories as if exclusive.",
+    "unclassified_search_window_us": "Search wall time outside the interval union of worker and socket waits.",
+    "worker_socket_poll_wait_us": "Wait intervals overlapping worker execution."
+  }
+}
