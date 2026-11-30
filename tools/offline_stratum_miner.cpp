@@ -2,7 +2,7 @@
 #include "pepepow/cpu_benchmark.hpp"
 #include "pepepow/cpu_worker_pool.hpp"
 #ifdef PEPEPOW_ENABLE_CUDA_PROCESS_SEARCH
-#include "pepepow/cuda_search_process.hpp"
+#include "pepepow/cuda_search_engine.hpp"
 #endif
 #include "pepepow/offline_stratum_search.hpp"
 #include "pepepow/stratum_nonce_cursor.hpp"
@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -835,17 +836,32 @@ int mine_session(Socket socket, OfflineStratumController& controller,
     const auto search_started = Clock::now();
     const auto search_deadline = options.live_pool ? runtime_deadline :
         (std::min)(search_started + std::chrono::milliseconds(options.timeout_ms), runtime_deadline);
+#ifdef PEPEPOW_ENABLE_CUDA_PROCESS_SEARCH
+    std::unique_ptr<pepepow::ICudaSearchEngine> cuda_search_engine;
+    if (options.live_pool && options.cuda_device) {
+      pepepow::CudaSearchProcessOptions cuda_options;
+      cuda_options.engine = options.cuda_engine;
+      cuda_options.cpu_oracle = options.cuda_cpu_oracle;
+      cuda_options.batch_size = options.cuda_batch_size;
+      cuda_search_engine = std::make_unique<pepepow::OneShotCudaSearchEngine>(cpu, std::move(cuda_options));
+    }
+    const auto work_connection_generation = generation;
+    const auto work_job_generation = job->generation;
+#endif
     std::thread worker([&] {
       search_status = work->search_with([&](const auto& header, const auto& target) {
 #ifdef PEPEPOW_ENABLE_CUDA_PROCESS_SEARCH
         if (options.live_pool && options.cuda_device) {
-          pepepow::CudaSearchProcessOptions cuda_options;
-          cuda_options.engine = options.cuda_engine;
-          cuda_options.cpu_oracle = options.cuda_cpu_oracle;
-          cuda_options.batch_size = options.cuda_batch_size;
+          if (!cuda_search_engine) {
+            cuda_diagnostic = "CUDA one-shot engine adapter is unavailable";
+            return pepepow::SearchResult{SearchStatus::Invalid, std::nullopt};
+          }
+          const pepepow::CudaSearchWorkSnapshot snapshot{
+              header, target, batch_start, batch_count,
+              work_connection_generation, work_job_generation};
           const auto cuda_process_started = Clock::now();
-          auto result = pepepow::search_cuda_with_process(
-              cpu, cuda_options, header, target, batch_start, batch_count,
+          auto result = cuda_search_engine->search(
+              snapshot,
               search_deadline, &cancel, &cuda_diagnostic, &cuda_timings);
           worker_search_intervals.emplace_back(cuda_process_started, Clock::now());
           return result;

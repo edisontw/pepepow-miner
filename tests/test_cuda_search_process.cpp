@@ -1,4 +1,4 @@
-#include "pepepow/cuda_search_process.hpp"
+#include "pepepow/cuda_search_engine.hpp"
 
 #include <array>
 #include <atomic>
@@ -277,8 +277,16 @@ int run_contract_tests(const char* executable) {
   easy_target.fill(0xffU);
   const auto before = temporary_entries();
   pepepow::CudaSearchProcessTimings process_timings;
-  auto result = pepepow::search_cuda_with_process(cpu, options, header, easy_target,
-      UINT32_MAX, 1, pepepow::SearchClock::now() + std::chrono::seconds(3),
+  pepepow::OneShotCudaSearchEngine one_shot_engine(cpu, options);
+  const pepepow::CudaSearchWorkSnapshot snapshot{
+      header, easy_target, UINT32_MAX, 1, 4, 9};
+  pepepow::ICudaSearchEngine& engine = one_shot_engine;
+  if (engine.engine_kind() != "cuda-one-shot-process") {
+    std::cerr << "one-shot CUDA engine identity was not stable\n";
+    return 1;
+  }
+  auto result = engine.search(snapshot,
+      pepepow::SearchClock::now() + std::chrono::seconds(3),
       nullptr, nullptr, &process_timings);
   if (result.status != pepepow::SearchStatus::Found || !result.candidate ||
       result.candidate->nonce != UINT32_MAX || result.hashes != 1) {
