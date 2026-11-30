@@ -211,6 +211,15 @@ class ContractTests(unittest.TestCase):
         self.assertIsNotNone(process.poll())
         engine.close()
 
+    def test_normal_shutdown_exits_cleanly_without_forced_termination(self) -> None:
+        engine = PersistentMockEngine()
+        process = engine._process
+        started = time.monotonic()
+        engine.close(timeout=1.0)
+        elapsed = time.monotonic() - started
+        self.assertEqual(process.returncode, 0)
+        self.assertLess(elapsed, 0.75)
+
     def test_old_generation_result_is_discarded(self) -> None:
         engine = PersistentMockEngine()
         try:
@@ -264,7 +273,7 @@ class ContractTests(unittest.TestCase):
             instance_ids.add(engine.engine_instance_id)
             process = engine._process
             engine.close()
-            self.assertIsNotNone(process.poll())
+            self.assertEqual(process.returncode, 0)
         self.assertEqual(len(instance_ids), 4)
 
     def test_stderr_history_and_lines_are_bounded(self) -> None:

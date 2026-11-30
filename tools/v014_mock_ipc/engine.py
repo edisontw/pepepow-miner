@@ -425,6 +425,11 @@ class PersistentMockEngine:
                     ):
                         self.cancel(self._in_flight)
                     self._send({"type": "shutdown"})
+                    # EOF unblocks the child's dedicated command-reader thread;
+                    # otherwise it can remain stuck in a pipe read while the
+                    # child interpreter shuts down.
+                    if self._process.stdin and not self._process.stdin.closed:
+                        self._process.stdin.close()
                     self._process.wait(timeout=timeout)
                 except (OSError, EngineError, ProtocolError, subprocess.TimeoutExpired):
                     self._process.terminate()
