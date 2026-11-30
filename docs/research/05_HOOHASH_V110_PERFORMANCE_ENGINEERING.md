@@ -2,9 +2,11 @@
 
 **Target path:** `docs/research/05_HOOHASH_V110_PERFORMANCE_ENGINEERING.md`  
 **Research date:** 2026-11-30 (Asia/Taipei)  
-**Scope:** Phase II document 05 only. No production code, acceptance-gate, release-policy, or license-status changes. This scope follows the attached Phase II brief. fileciteturn0file0
+**Scope:** Phase II document 05 only. No production code, acceptance-gate, release-policy, or license-status changes. This scope follows the attached Phase II brief. [source gap: the Owner-supplied research brief is not included in this repository]
 
-**UTF-8 Markdown attachment:** [05_HOOHASH_V110_PERFORMANCE_ENGINEERING.md](sandbox:/mnt/data/05_HOOHASH_V110_PERFORMANCE_ENGINEERING.md)
+**Citation traceability note:** The originating report contains source identifiers that do not resolve on GitHub, and its References section did not retain clickable source URLs. The identifiers have been removed rather than replaced with guessed citations. Treat source-dependent claims as provisional until independently verified; see the [research integration ledger](../RESEARCH_LEDGER.md#phase-ii-research-04-07-integration-review).
+
+**Integration update (2026-11-30):** The examined miner revisions remain the historical main SHA `3f0b6b1a3f141328694b0fad19ce9cfcb921130d` and PR #61 HEAD `5ec451290fb8f48c896108a39a879acc47201d74`. PR #61 is now merged as `395f3989c641ac26f34ef8088e78c5e3be38b6a2`; current main is `dd3a88c65c0e48b06878bf22a426fa4f6ea1fc49`. The report’s research-time claims and missing-reference limitation are preserved; no unavailable source has been guessed. See the [research integration ledger](../RESEARCH_LEDGER.md#phase-ii-research-04-07-integration-review).
 
 ## Executive summary
 
@@ -20,23 +22,23 @@ This report uses the following labels throughout:
 
 ### Examined baselines
 
-The immediately preceding Phase II document 04 examined miner `main` at `3f0b6b1a3f141328694b0fad19ce9cfcb921130d`. That commit remains directly accessible, and the current public repository still describes PEPEPOW Miner as a native CPU/GPU HooHash V110 miner with experimental NVIDIA CUDA support. The GitHub web surface used in this run, however, did not expose a stronger immutable proof that `3f0b6b1...` remained the branch-tip SHA at every instant of this research run. It is therefore treated here as the **examined main baseline**, not as a claim about any later push. citeturn163555view0turn848921view0
+The immediately preceding Phase II document 04 examined miner `main` at `3f0b6b1a3f141328694b0fad19ce9cfcb921130d`. That commit remains directly accessible, and the current public repository still describes PEPEPOW Miner as a native CPU/GPU HooHash V110 miner with experimental NVIDIA CUDA support. The GitHub web surface used in this run, however, did not expose a stronger immutable proof that `3f0b6b1...` remained the branch-tip SHA at every instant of this research run. It is therefore treated here as the **examined main baseline**, not as a claim about any later push.
 
-PR #61 remains a draft reliability/diagnostics PR, and its examined HEAD is `5ec451290fb8f48c896108a39a879acc47201d74`. The PR explicitly states that it preserves CUDA candidate CPU digest rechecks and does not include a consensus algorithm or kernel rewrite. citeturn848921view1turn163555view1
+PR #61 remains a draft reliability/diagnostics PR, and its examined HEAD is `5ec451290fb8f48c896108a39a879acc47201d74`. The PR explicitly states that it preserves CUDA candidate CPU digest rechecks and does not include a consensus algorithm or kernel rewrite.
 
-The Core baseline carried forward from document 04 is `bc08108ceccd957c79040dc7fedc1d56d8d47f97`; that commit is directly verifiable in the PEPEPOW Core repository. The OpenLibm baseline carried forward is `9fbeafcd4f1b6ef6aa3946c1c8faead50f38a94d`, likewise directly verifiable upstream. citeturn163555view2turn163555view3
+The Core baseline carried forward from document 04 is `bc08108ceccd957c79040dc7fedc1d56d8d47f97`; that commit is directly verifiable in the PEPEPOW Core repository. The OpenLibm baseline carried forward is `9fbeafcd4f1b6ef6aa3946c1c8faead50f38a94d`, likewise directly verifiable upstream.
 
 ### Primary conclusions
 
-**VERIFIED SOURCE.** PEPEPOW transitioned to HooHash V110 at mainnet height 4,354,200. The project's research ledger records the consensus-relevant 80-byte header, little-endian nonce at offsets 76–79, Core `hoohashv110` behavior, conditional OpenLibm use, and full-digest validation requirements. The existing architecture research identifies a 64×64 `double` matrix, BLAKE3 stages, and nonlinear FP64 operations as central HooHash characteristics. citeturn756673search2turn217819view3turn217819view4
+**VERIFIED SOURCE.** PEPEPOW transitioned to HooHash V110 at mainnet height 4,354,200. The project's research ledger records the consensus-relevant 80-byte header, little-endian nonce at offsets 76–79, Core `hoohashv110` behavior, conditional OpenLibm use, and full-digest validation requirements. The existing architecture research identifies a 64×64 `double` matrix, BLAKE3 stages, and nonlinear FP64 operations as central HooHash characteristics.
 
-**VERIFIED SOURCE.** The current miner design keeps GPU candidates behind a mandatory full 32-byte CPU digest recheck. PR #61 explicitly says this invariant is preserved. No optimization in this report weakens or removes that safeguard. citeturn848921view1
+**VERIFIED SOURCE.** The current miner design keeps GPU candidates behind a mandatory full 32-byte CPU digest recheck. PR #61 explicitly says this invariant is preserved. No optimization in this report weakens or removes that safeguard.
 
-**VERIFIED SOURCE.** NVIDIA's current CUDA Programming Guide lists compute capability 8.6 with a **64:1 FP32:FP64 non-Tensor throughput ratio**, up to 48 resident warps per SM, 1,536 resident threads per SM, 64K 32-bit registers per SM, and no FP64 Tensor Core support for CC 8.6. Those facts make FP64 issue throughput, dependency latency, register pressure, occupancy, and divergence credible profiling targets for an RTX 3060; they do not establish which one currently dominates HooHash. citeturn756673search4
+**VERIFIED SOURCE.** NVIDIA's current CUDA Programming Guide lists compute capability 8.6 with a **64:1 FP32:FP64 non-Tensor throughput ratio**, up to 48 resident warps per SM, 1,536 resident threads per SM, 64K 32-bit registers per SM, and no FP64 Tensor Core support for CC 8.6. Those facts make FP64 issue throughput, dependency latency, register pressure, occupancy, and divergence credible profiling targets for an RTX 3060; they do not establish which one currently dominates HooHash.
 
 **ENGINEERING INFERENCE.** The highest-value first optimization work is measurement rather than arithmetic rewriting: verify job-invariant matrix reuse, quantify per-stage kernel time, inspect register spills and achieved occupancy, sweep block and batch geometry, measure nonlinear branch distribution, separate BLAKE3 time from matrix/nonlinear time, and compare cold versus warm CUDA execution.
 
-**VERIFIED SOURCE.** `nvcc` enables multiply-add contraction by default through `--fmad=true`. NVIDIA documents that FMA performs one rounding whereas separate multiplication and addition perform two, so fused and unfused execution can yield different bits. NVIDIA also documents that `--use_fast_math` changes precision-related compiler behavior and substitutes selected math intrinsics. Those transformations are consensus-sensitive when their results feed a proof-of-work digest. citeturn536431search0turn536431search1turn536431search2
+**VERIFIED SOURCE.** `nvcc` enables multiply-add contraction by default through `--fmad=true`. NVIDIA documents that FMA performs one rounding whereas separate multiplication and addition perform two, so fused and unfused execution can yield different bits. NVIDIA also documents that `--use_fast_math` changes precision-related compiler behavior and substitutes selected math intrinsics. Those transformations are consensus-sensitive when their results feed a proof-of-work digest.
 
 **PROPOSED DESIGN.** HooHash performance work should proceed as a gated ladder: establish a reproducible benchmark manifest; collect CPU/CUDA stage profiles; implement only semantics-preserving structural changes; rerun complete 32-byte differential parity after each change; and then perform physical RTX 3060 A/B testing with power, clocks, thermals, active/whole throughput, stop/job-transition latency, stale counts, and resource stability. Persistent CUDA execution should be one controlled A/B variable, not an assumed optimization.
 
@@ -44,7 +46,7 @@ The Core baseline carried forward from document 04 is `bc08108ceccd957c79040dc7f
 
 ### HooHash V110 dataflow
 
-The project's verification ledger records that PEPEPOW Core hashes an 80-byte header and that the nonce occupies bytes 76–79 in little-endian order. The same ledger records that `hoohashv110` performs a final reversal, conditionally selects OpenLibm, and has explicit invalid-length behavior. These details are consensus behavior; changing serialization, nonce ordering, final digest ordering, or special-case semantics is not an optimization. citeturn217819view3
+The project's verification ledger records that PEPEPOW Core hashes an 80-byte header and that the nonce occupies bytes 76–79 in little-endian order. The same ledger records that `hoohashv110` performs a final reversal, conditionally selects OpenLibm, and has explicit invalid-length behavior. These details are consensus behavior; changing serialization, nonce ordering, final digest ordering, or special-case semantics is not an optimization.
 
 At a useful engineering level, the examined algorithm lineage is:
 
@@ -63,9 +65,9 @@ header fields
   -> target comparison
 ```
 
-The existing project architecture research describes HooHash as using a 64×64 `double` matrix, a 64-element nibble/state vector, BLAKE3, and FP64 nonlinear functions including operations such as `sin`, `cos`, `exp`, `sqrt`, and `floor` selected from accumulated state. It explicitly notes that this is not an ordinary GEMM problem. citeturn217819view4
+The existing project architecture research describes HooHash as using a 64×64 `double` matrix, a 64-element nibble/state vector, BLAKE3, and FP64 nonlinear functions including operations such as `sin`, `cos`, `exp`, `sqrt`, and `floor` selected from accumulated state. It explicitly notes that this is not an ordinary GEMM problem.
 
-A 64×64 binary64 matrix contains 4,096 doubles and occupies 32 KiB. This is small relative to RTX 3060 VRAM but large enough that placement among global/read-only/constant/shared paths can materially alter cache/resource behavior; placement therefore needs profiling rather than assumption. NVIDIA documents 64 KiB of constant memory but a smaller per-SM constant-cache working set for CC 8.6. citeturn756673search4
+A 64×64 binary64 matrix contains 4,096 doubles and occupies 32 KiB. This is small relative to RTX 3060 VRAM but large enough that placement among global/read-only/constant/shared paths can materially alter cache/resource behavior; placement therefore needs profiling rather than assumption. NVIDIA documents 64 KiB of constant memory but a smaller per-SM constant-cache working set for CC 8.6.
 
 ### Job-invariant versus nonce-dependent work
 
@@ -88,13 +90,13 @@ A 64×64 binary64 matrix contains 4,096 doubles and occupies 32 KiB. This is sma
 
 ### CPU path
 
-The official BLAKE3 C implementation supports dynamic x86 dispatch and selects among portable C, SSE2, SSE4.1, AVX2, and AVX-512 implementations according to CPU capabilities. That makes it unnecessary to assume a scalar BLAKE3 bottleneck before verifying which backend the actual PEPEPOW build selects. citeturn536431search3turn536431search5
+The official BLAKE3 C implementation supports dynamic x86 dispatch and selects among portable C, SSE2, SSE4.1, AVX2, and AVX-512 implementations according to CPU capabilities. That makes it unnecessary to assume a scalar BLAKE3 bottleneck before verifying which backend the actual PEPEPOW build selects.
 
 **ENGINEERING INFERENCE.** On the Ryzen 5 7600X, CPU HooHash performance may be a mixture of BLAKE3 throughput, scalar or partially vectorized FP64 nonlinear work, cache behavior, synchronization, and nonce scheduling. Established BLAKE3 dispatch is a much lower-risk SIMD target than manually vectorizing the consensus-sensitive nonlinear FP64 path.
 
 ### CUDA path
 
-NVIDIA's CC 8.6 limits establish the hardware envelope but not the application bottleneck. The architecture allows 48 resident warps and 1,536 threads per SM, but achieved occupancy depends on block geometry, registers, shared memory, and other resources. The 64:1 FP32:FP64 throughput ratio is especially relevant to a binary64-heavy workload. citeturn756673search4
+NVIDIA's CC 8.6 limits establish the hardware envelope but not the application bottleneck. The architecture allows 48 resident warps and 1,536 threads per SM, but achieved occupancy depends on block geometry, registers, shared memory, and other resources. The 64:1 FP32:FP64 throughput ratio is especially relevant to a binary64-heavy workload.
 
 **ENGINEERING INFERENCE.** HooHash can plausibly operate in several limiting regimes:
 
@@ -111,7 +113,7 @@ These are not mutually exclusive, and only profiling can distinguish them.
 
 #### FP64 throughput
 
-**VERIFIED SOURCE.** NVIDIA lists the non-Tensor FP32:FP64 throughput ratio for CC 8.6 as 64:1. This is a hardware characteristic rather than a miner implementation defect. citeturn756673search4
+**VERIFIED SOURCE.** NVIDIA lists the non-Tensor FP32:FP64 throughput ratio for CC 8.6 as 64:1. This is a hardware characteristic rather than a miner implementation defect.
 
 If Nsight Compute shows high FP64 utilization, low memory pressure, and dependency-related warp stalls, memory-layout changes may offer little. If FP64 utilization is low while occupancy, branch divergence, or spill traffic is poor, implementation-level headroom is more likely. This is an **ENGINEERING INFERENCE** to be tested.
 
@@ -130,11 +132,11 @@ L1/L2/global memory behavior
 kernel duration distribution
 ```
 
-Nsight Compute supports section-based and metric-based collection and provides an occupancy query facility; exact metric names should be queried on the installed tool version rather than hard-coded from another release. citeturn756673search5turn756673search6
+Nsight Compute supports section-based and metric-based collection and provides an occupancy query facility; exact metric names should be queried on the installed tool version rather than hard-coded from another release.
 
 #### Register pressure and spills
 
-NVIDIA documents 64K 32-bit registers per SM and a maximum of 255 32-bit registers per thread for CC 8.6. Binary64 state therefore consumes register capacity quickly relative to an FP32-heavy kernel. citeturn756673search4
+NVIDIA documents 64K 32-bit registers per SM and a maximum of 255 32-bit registers per thread for CC 8.6. Binary64 state therefore consumes register capacity quickly relative to an FP32-heavy kernel.
 
 **ENGINEERING INFERENCE.** A 64-element working vector plus accumulators and nonlinear-function temporaries can generate substantial live state. If the compiler spills, those values move through the local-memory/cache hierarchy and can significantly change performance.
 
@@ -189,7 +191,7 @@ Choose the fastest parity-preserving configuration, not the configuration with t
 
 #### Branch divergence and nonlinear functions
 
-The current research record identifies state-dependent nonlinear operations in HooHash, so different threads can plausibly choose different paths. A warp that executes several distinct nonlinear branches can lose parallel efficiency even before transcendental latency itself is considered. citeturn217819view4
+The current research record identifies state-dependent nonlinear operations in HooHash, so different threads can plausibly choose different paths. A warp that executes several distinct nonlinear branches can lose parallel efficiency even before transcendental latency itself is considered.
 
 **PROPOSED DESIGN.** Use profiling-only branch counters or a deterministic corpus to characterize path frequency by job and nonce range.
 
@@ -214,7 +216,7 @@ FMA introduction/removal without parity proof
 
 #### Matrix placement
 
-NVIDIA documents 64 KiB of constant memory, but the effective constant-cache working set per SM is smaller. Constant memory performs best when warp lanes access common addresses; divergent addresses can serialize accesses. citeturn756673search4
+NVIDIA documents 64 KiB of constant memory, but the effective constant-cache working set per SM is smaller. Constant memory performs best when warp lanes access common addresses; divergent addresses can serialize accesses.
 
 **ENGINEERING INFERENCE.** If HooHash matrix traversal is data-dependent, constant memory is not automatically superior. Benchmark candidates should include:
 
@@ -225,7 +227,7 @@ constant memory if access coherence is favorable
 partial shared-memory tiling only if block-level reuse is demonstrated
 ```
 
-Copying the entire 32 KiB matrix to shared memory for every block would consume a substantial fraction of the CC 8.6 shared-memory budget and add copy/synchronization cost, so it should not be adopted without evidence. citeturn756673search4
+Copying the entire 32 KiB matrix to shared memory for every block would consume a substantial fraction of the CC 8.6 shared-memory budget and add copy/synchronization cost, so it should not be adopted without evidence.
 
 #### Block, grid, and nonce batch size
 
@@ -280,13 +282,13 @@ Cold first-run results and warm steady-state results must be reported independen
 
 A 32 KiB per-job matrix is small relative to VRAM capacity, but transfer overhead can still matter if repeated too frequently or if inner batches are very short.
 
-Pinned memory and asynchronous copies should only be introduced after demonstrating useful overlap. NVIDIA's CUDA model requires page-locked host memory for the standard genuinely asynchronous host/device copy path, and overlap benefits still depend on stream scheduling and hardware capability. citeturn536431search1
+Pinned memory and asynchronous copies should only be introduced after demonstrating useful overlap. NVIDIA's CUDA model requires page-locked host memory for the standard genuinely asynchronous host/device copy path, and overlap benefits still depend on stream scheduling and hardware capability.
 
 ### CPU performance
 
 #### BLAKE3 dispatch
 
-The official BLAKE3 C implementation detects x86 CPU features at runtime and can use SSE2, SSE4.1, AVX2, or AVX-512. citeturn536431search3turn536431search5
+The official BLAKE3 C implementation detects x86 CPU features at runtime and can use SSE2, SSE4.1, AVX2, or AVX-512.
 
 **PROPOSED DESIGN.** Record the selected BLAKE3 backend in benchmark evidence and compare:
 
@@ -300,7 +302,7 @@ This helps determine whether BLAKE3 or FP64 transformation dominates CPU time.
 
 #### Threading and nonce partitioning
 
-The research ledger already treats wire nonce width and nonce-wrap avoidance as an architectural correctness concern. citeturn217819view3
+The research ledger already treats wire nonce width and nonce-wrap avoidance as an architectural correctness concern.
 
 **PROPOSED DESIGN.** Give each CPU worker a non-overlapping contiguous nonce range and an immutable job snapshot. Workers should observe cancellation/generation changes without taking a global inner-loop lock.
 
@@ -338,7 +340,7 @@ SMT-inclusive pinning
 
 #### Mixed CPU/GPU operation
 
-The existing architecture research already warns that mixed CPU/GPU mining should be evaluated using total efficiency and GPU interference, rather than simply summing nominal CPU and GPU H/s. citeturn217819view4
+The existing architecture research already warns that mixed CPU/GPU mining should be evaluated using total efficiency and GPU interference, rather than simply summing nominal CPU and GPU H/s.
 
 A controlled experiment should compare:
 
@@ -395,7 +397,7 @@ GUI/network responsiveness
 
 ### FMA contraction
 
-NVIDIA documents `--fmad=true` as the NVCC default and defines it as contraction of multiply and add/subtract into FMAD, FFMA, or DFMA. NVIDIA's IEEE-754 material explains that an FMA has one rounding while separate multiply and add have two, so results can differ at the bit level. citeturn536431search0turn536431search2
+NVIDIA documents `--fmad=true` as the NVCC default and defines it as contraction of multiply and add/subtract into FMAD, FFMA, or DFMA. NVIDIA's IEEE-754 material explains that an FMA has one rounding while separate multiply and add have two, so results can differ at the bit level.
 
 Therefore:
 
@@ -409,7 +411,7 @@ does not, by source spelling alone, guarantee identical fused/unfused execution 
 
 ### Fast math
 
-NVIDIA documents that `--use_fast_math` implies settings including `--fmad=true`, `--ftz=true`, reduced-precision single-precision division/square root, and substitution of selected functions by fast intrinsics. citeturn536431search0turn536431search1
+NVIDIA documents that `--use_fast_math` implies settings including `--fmad=true`, `--ftz=true`, reduced-precision single-precision division/square root, and substitution of selected functions by fast intrinsics.
 
 Even if the main HooHash path is binary64, enabling broad fast-math is inappropriate for consensus code because it reduces the explicitness and stability of the arithmetic contract.
 
@@ -426,17 +428,17 @@ x / y          versus    x * reciprocal(y)
 serial reduction versus reordered/vector reduction
 ```
 
-NVIDIA's FMA documentation directly demonstrates the difference in rounding behavior between fused and separate operations. citeturn536431search2
+NVIDIA's FMA documentation directly demonstrates the difference in rounding behavior between fused and separate operations.
 
 Any transformation of this kind should be treated as **HIGH CONSENSUS RISK** unless the exact Core contract and complete digest differential testing prove equivalence.
 
 ### Transcendental functions and cross-platform libm
 
-OpenLibm describes itself as a portable standalone `libm` intended to work consistently across compilers and operating systems. citeturn536431search4
+OpenLibm describes itself as a portable standalone `libm` intended to work consistently across compilers and operating systems.
 
-The PEPEPOW project research trail records OpenLibm and strict FP behavior as important to cross-platform HooHash consistency. citeturn217819view4turn217819view3
+The PEPEPOW project research trail records OpenLibm and strict FP behavior as important to cross-platform HooHash consistency.
 
-CUDA device math is a separate implementation. NVIDIA specifies error characteristics/ULP bounds for device math rather than promising bit identity with a specific host libm. citeturn536431search1
+CUDA device math is a separate implementation. NVIDIA specifies error characteristics/ULP bounds for device math rather than promising bit identity with a specific host libm.
 
 Therefore a CUDA `sin`, `cos`, `exp`, or related call cannot be assumed to match OpenLibm bit-for-bit simply because both use `double`.
 
@@ -530,7 +532,7 @@ wall-clock time from mining-session start through completed stop
 
 **Difficulty-weighted accepted work rate**
 
-Use the PEPEPOW-specific target/difficulty relationship verified from the miner/pool implementation. Do not assume Bitcoin-style `difficulty × 2^32` semantics without source confirmation. This requirement is explicitly part of the Phase II brief. fileciteturn0file0
+Use the PEPEPOW-specific target/difficulty relationship verified from the miner/pool implementation. Do not assume Bitcoin-style `difficulty × 2^32` semantics without source confirmation. This requirement is explicitly part of the Phase II brief. [source gap: the Owner-supplied research brief is not included in this repository]
 
 **Hash/Watt**
 
@@ -619,7 +621,7 @@ full 32-byte digest comparison
 mandatory CPU recheck for every physical GPU candidate
 ```
 
-The repository currently describes G0 as having full 32-byte parity and a 10,000-case corpus, so that corpus should remain part of the regression floor unless superseded by stronger evidence. citeturn848921view0
+The repository currently describes G0 as having full 32-byte parity and a 10,000-case corpus, so that corpus should remain part of the regression floor unless superseded by stronger evidence.
 
 ### Statistical reporting
 
@@ -691,7 +693,7 @@ shutdown
 
 ### Nsight Compute
 
-NVIDIA recommends querying available sets, sections, and metrics because the available metric surface depends on tool/device version. citeturn756673search5
+NVIDIA recommends querying available sets, sections, and metrics because the available metric surface depends on tool/device version.
 
 Start with:
 
@@ -726,7 +728,7 @@ ncu \
   <cuda-helper> <deterministic-offline-args>
 ```
 
-Modern Nsight Compute versions expose explicit register-spill-related metrics; the installed tool should be queried for the exact metric name. citeturn756673search6
+Modern Nsight Compute versions expose explicit register-spill-related metrics; the installed tool should be queried for the exact metric name.
 
 ### Compiler resource report
 
@@ -799,13 +801,13 @@ Do not combine several unmeasured changes in the first experiment because causal
 
 ### Historical versus local measurements
 
-The Phase II brief requires these evidence sets to remain separate: historical CPU POOL `992 accepted / 8 rejected`; four historical bounded CPU/CUDA POOL/SOLO sessions `37 accepted / 0 rejected` with `22/22` CUDA CPU rechecks; historical continuous RTX 3060 POOL `258 accepted / 6 rejected`, `46` stale candidates, `55,552` hashes over `792.952061 s`, with `863.809201 H/s` active, `70.057199 H/s` whole-session, and `31.984824 H/s` difficulty-weighted accepted work. fileciteturn0file0
+The Phase II brief requires these evidence sets to remain separate: historical CPU POOL `992 accepted / 8 rejected`; four historical bounded CPU/CUDA POOL/SOLO sessions `37 accepted / 0 rejected` with `22/22` CUDA CPU rechecks; historical continuous RTX 3060 POOL `258 accepted / 6 rejected`, `46` stale candidates, `55,552` hashes over `792.952061 s`, with `863.809201 H/s` active, `70.057199 H/s` whole-session, and `31.984824 H/s` difficulty-weighted accepted work. [source gap: the Owner-supplied research brief is not included in this repository]
 
-The brief separately records later localhost results of roughly `39.9 kH/s` active / `32.2 kH/s` whole-session for Windows CPU, `5.0 kH/s` active / `1.9 kH/s` whole-session for Windows RTX 3060, and `37,281.7 H/s` active / `37,034.9 H/s` whole-session for the 600-second WSL CPU soak. These runs used different conditions and must not be interpreted as causal improvements over the live-pool evidence. fileciteturn0file0
+The brief separately records later localhost results of roughly `39.9 kH/s` active / `32.2 kH/s` whole-session for Windows CPU, `5.0 kH/s` active / `1.9 kH/s` whole-session for Windows RTX 3060, and `37,281.7 H/s` active / `37,034.9 H/s` whole-session for the 600-second WSL CPU soak. These runs used different conditions and must not be interpreted as causal improvements over the live-pool evidence. [source gap: the Owner-supplied research brief is not included in this repository]
 
-PR #61 independently confirms the WSL 10-minute result: 22,230,948 hashes at `37,281.7 H/s` active and `37,034.9 H/s` whole-session, with zero accepted/rejected/stale/error events, and explicitly states that no live pool was contacted during that PR. citeturn848921view1
+PR #61 independently confirms the WSL 10-minute result: 22,230,948 hashes at `37,281.7 H/s` active and `37,034.9 H/s` whole-session, with zero accepted/rejected/stale/error events, and explicitly states that no live pool was contacted during that PR.
 
-The same PR explicitly states that its local loopback profiles do not explain or replace the historical continuous-pool rejection evidence. citeturn848921view1
+The same PR explicitly states that its local loopback profiles do not explain or replace the historical continuous-pool rejection evidence.
 
 ## Validation, acceptance, rollback, and backlog
 
@@ -863,7 +865,7 @@ baseline
 
 Keep the previous known-good CUDA path until a replacement has complete parity, reproducible performance data, cancellation/job-transition evidence, and resource-stability evidence.
 
-Persistent execution should retain the one-shot engine as an experimental fallback, consistent with the Phase II architecture requirement. fileciteturn0file0
+Persistent execution should retain the one-shot engine as an experimental fallback, consistent with the Phase II architecture requirement. [source gap: the Owner-supplied research brief is not included in this repository]
 
 ### Prioritized backlog
 
@@ -932,20 +934,20 @@ Persistent execution should retain the one-shot engine as an experimental fallba
 
 ### References
 
-Primary project sources include the current PEPEPOW Miner repository, examined main commit `3f0b6b1a3f141328694b0fad19ce9cfcb921130d`, PR #61 and its examined HEAD `5ec451290fb8f48c896108a39a879acc47201d74`, the research ledger, and the existing architecture/performance report. citeturn848921view0turn163555view0turn848921view1turn163555view1turn217819view3turn217819view4
+Primary project sources include the current PEPEPOW Miner repository, examined main commit `3f0b6b1a3f141328694b0fad19ce9cfcb921130d`, PR #61 and its examined HEAD `5ec451290fb8f48c896108a39a879acc47201d74`, the research ledger, and the existing architecture/performance report.
 
-PEPEPOW Core was examined at `bc08108ceccd957c79040dc7fedc1d56d8d47f97`; the Core release record documents the HooHash V110 hard fork. citeturn163555view2turn756673search2
+PEPEPOW Core was examined at `bc08108ceccd957c79040dc7fedc1d56d8d47f97`; the Core release record documents the HooHash V110 hard fork.
 
-OpenLibm was examined at `9fbeafcd4f1b6ef6aa3946c1c8faead50f38a94d`; upstream describes OpenLibm as a portable standalone math library intended for consistency across systems. citeturn163555view3turn536431search4
+OpenLibm was examined at `9fbeafcd4f1b6ef6aa3946c1c8faead50f38a94d`; upstream describes OpenLibm as a portable standalone math library intended for consistency across systems.
 
-The official BLAKE3 repository and C implementation documentation establish x86 SIMD runtime dispatch behavior. citeturn536431search3turn536431search5
+The official BLAKE3 repository and C implementation documentation establish x86 SIMD runtime dispatch behavior.
 
-NVIDIA primary references used here are the CUDA Programming Guide compute-capability tables, CUDA floating-point/math documentation, the NVCC compiler-driver documentation, the IEEE-754/FMA technical note, and Nsight Compute CLI documentation. citeturn756673search4turn536431search0turn536431search1turn536431search2turn756673search5
+NVIDIA primary references used here are the CUDA Programming Guide compute-capability tables, CUDA floating-point/math documentation, the NVCC compiler-driver documentation, the IEEE-754/FMA technical note, and Nsight Compute CLI documentation.
 
 ### Final engineering disposition
 
 The next implementation step should **not** be a speculative HooHash kernel rewrite. The highest-value immediate work is a measurement branch that captures deterministic RTX 3060 stage timing, compiler register/spill data, Nsight profiles, exact compiler flags, and a complete cold/warm benchmark manifest while retaining full 32-byte parity and mandatory parent CPU rechecking.
 
-The first optimization candidates should be confirmed job-invariant work reuse, allocation/context reuse experiments, block/batch tuning, register-lifetime cleanup, and CPU scheduling studies. Arithmetic reassociation, fast math, approximate transcendental functions, reduced precision, or altered FMA behavior should remain deferred because their consensus risk is disproportionate to the presently unmeasured benefit. NVIDIA's documentation confirms both the weak FP64 ratio of CC 8.6 and the bit-level significance of FMA/fast-math behavior, while the PEPEPOW project evidence requires exact full-digest parity. citeturn756673search4turn536431search0turn536431search2turn217819view3
+The first optimization candidates should be confirmed job-invariant work reuse, allocation/context reuse experiments, block/batch tuning, register-lifetime cleanup, and CPU scheduling studies. Arithmetic reassociation, fast math, approximate transcendental functions, reduced precision, or altered FMA behavior should remain deferred because their consensus risk is disproportionate to the presently unmeasured benefit. NVIDIA's documentation confirms both the weak FP64 ratio of CC 8.6 and the bit-level significance of FMA/fast-math behavior, while the PEPEPOW project evidence requires exact full-digest parity.
 
 No specific speedup is claimed by this report.

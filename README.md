@@ -10,7 +10,7 @@ PEPEPOW Miner aims to make mining on everyday Windows and Linux computers easier
 
 [PEPEPOW website](https://pepepow.net/) · [Development status](docs/DEVELOPMENT_STATUS.md) · [Research (English / Traditional Chinese)](docs/research/README.md) · [Issues](https://github.com/edisontw/pepepow-miner/issues)
 
-> **Desktop Alpha v0.1.2 — pre-release source only.** There is no supported public binary, installer or production release. Experimental real-pool operation has been demonstrated on an Owner's Windows machine, but formal pool, desktop, GPU and distribution acceptance remains open.
+> **Desktop Alpha v0.1.3 reliability integration — pre-release source only.** There is no supported public binary, installer or production release. Experimental real-pool operation has been demonstrated on an Owner's Windows machine, but formal pool, desktop, GPU and distribution acceptance remains open.
 
 ## For users
 
@@ -79,13 +79,19 @@ The contract-only build is synthetic and does not establish HooHash correctness 
 
 ### Research library
 
-Historical research is available in both languages. Read the adopted architecture, ledger and roadmap before applying historical recommendations.
+Reports 01–03 are available in Traditional Chinese and separate English translations. Reports 04–06 are English Phase II research snapshots; report 07 is an explicitly reconstructed working report. Consult the research ledger and current architecture before applying any recommendation.
 
-| Research topic | English | Traditional Chinese |
+| Research topic | English report | Traditional Chinese |
 | --- | --- | --- |
 | Core HooHash and Stratum technical research | [English](docs/research/01_CORE_TECHNICAL_RESEARCH.en.md) | [繁體中文](docs/research/01_CORE_TECHNICAL_RESEARCH.md) |
 | Architecture, GPU performance and QA | [English](docs/research/02_ARCHITECTURE_PERFORMANCE.en.md) | [繁體中文](docs/research/02_ARCHITECTURE_PERFORMANCE.md) |
 | Product development plan | [English](docs/research/03_PRODUCT_DEVELOPMENT_PLAN.en.md) | [繁體中文](docs/research/03_PRODUCT_DEVELOPMENT_PLAN.md) |
+| Persistent CUDA engine architecture | [Research 04](docs/research/04_PERSISTENT_CUDA_ENGINE.md) | — |
+| HooHash V110 performance engineering | [Research 05](docs/research/05_HOOHASH_V110_PERFORMANCE_ENGINEERING.md) | — |
+| Stratum scheduling and share quality | [Research 06](docs/research/06_STRATUM_SCHEDULING_AND_SHARE_QUALITY.md) | — |
+| Cross-platform lifecycle, security and distribution | [Reconstructed Research 07](docs/research/07_CROSS_PLATFORM_LIFECYCLE_SECURITY_DISTRIBUTION.md) | — |
+
+See the [research-to-implementation decision matrix](docs/RESEARCH_LEDGER.md#research-to-implementation-decision-matrix) for current disposition and evidence limits.
 
 ## Safety, privacy and licensing
 
