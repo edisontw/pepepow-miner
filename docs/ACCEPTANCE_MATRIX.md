@@ -18,7 +18,7 @@ This document maps current evidence and planned tests. **Formal status is author
 
 | Area | Required focused evidence | Current boundary |
 | --- | --- | --- |
-| PR #61 exact head | Exact-head CI, review findings, mergeability, authorization | Checks/review are PR-specific; Owner authorization is independent. Do not merge without it. |
+| PR #61 exact head | Exact-head CI, review findings, mergeability, authorization | Integrated into main `395f3989c641ac26f34ef8088e78c5e3be38b6a2` from head `5ec451290fb8f48c896108a39a879acc47201d74`; 19/19 exact-head checks succeeded and Codex review reported no findings. This integration does not pass formal gates. |
 | 24-hour localhost soak | Source/binary/profiler hashes, actual elapsed time, complete event counts, rate definitions, RSS distribution, stop latency, cooperative exit, localhost-only evidence | Independent pending stability observation. One scheduled verifier only; no restart and no G1–G5 promotion. |
 | GUI child cleanup | Windows fake CLI + fake grandchild forced-GUI-exit containment; fake CLI exit while GUI remains open; cooperative Stop/Exit; setup failure; handle inheritance; nested jobs; startup/cancel races; no unrelated PID termination | Candidate remains unaccepted until focused native Windows build and tests pass. Linux path needs regression coverage. |
 | GUI behavior | Start/Stop, exit, failure messaging, tray, mode/device selection, telemetry N/A, diagnostic export, English/Traditional Chinese, 100–200% DPI and resize | Owner real-machine checklist; mock behavior is not physical acceptance. |

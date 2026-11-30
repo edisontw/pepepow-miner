@@ -1,10 +1,10 @@
 # Diagnostics Event Schema
 
-This document separates the **current v0.1.3 candidate event stream** from **proposed persistent-engine events**. It is a field map, not a promise of compatibility or a new formal schema version. The current implementation and tests remain authoritative for emitted field names. Missing causes remain `unknown`.
+This document separates the **current v0.1.3 implementation event stream** from **proposed persistent-engine events**. It is a field map, not a promise of compatibility or a new formal schema version. The current implementation and tests remain authoritative for emitted field names. Missing causes remain `unknown`.
 
-## Current v0.1.3 candidate (PR #61 exact head)
+## Current v0.1.3 implementation (PR #61 merged head)
 
-The candidate uses newline-delimited JSON CLI events and does not declare a top-level schema version. The common event envelope includes `event`, `session_id`, and `event_time_us` where emitted. Event-specific fields are conditional; do not assume every event contains every correlation value.
+The current implementation uses newline-delimited JSON CLI events and does not declare a top-level schema version. The common event envelope includes `event`, `session_id`, and `event_time_us` where emitted. Event-specific fields are conditional; do not assume every event contains every correlation value.
 
 | Event family | Current observed names | Correlation/meaning |
 | --- | --- | --- |

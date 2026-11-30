@@ -21,7 +21,7 @@ If research claims conflict, record the source text, source reference, commit, v
 
 For the architecture resulting from the research review, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): C/C++ with CMake is the adopted planned core; Qt is a conditional first choice pending packaging/licensing investigation, Rust/Tauri is an alternative, and AMD requires a real-hardware ADR. Also read [docs/RESEARCH_LEDGER.md](docs/RESEARCH_LEDGER.md). Follow the G0 → G1 → G2 → G3 acceptance order in `docs/ROADMAP.md`. Research-style citation markers are not resolvable on GitHub; add verifiable source URLs, commits, file paths, or test evidence.
 
-`docs/ACCEPTANCE_MATRIX.md` maps evidence and planned tests; it is not a second authority for formal gate status. `docs/BENCHMARK_PROTOCOL.md` defines timing boundaries and overlap; do not sum overlapping intervals as exclusive costs. `docs/EVENT_SCHEMA.md` distinguishes current candidate events from proposals and must not imply that proposed events have shipped.
+`docs/ACCEPTANCE_MATRIX.md` maps evidence and planned tests; it is not a second authority for formal gate status. `docs/BENCHMARK_PROTOCOL.md` defines timing boundaries and overlap; do not sum overlapping intervals as exclusive costs. `docs/EVENT_SCHEMA.md` distinguishes current implementation events from proposals and must not imply that proposed events have shipped.
 
 ## Current development gate
 
