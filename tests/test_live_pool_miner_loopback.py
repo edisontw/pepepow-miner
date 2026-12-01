@@ -533,9 +533,16 @@ def run_cuda_reconnect_failover(binary: str, cancel_engine: str) -> None:
     errors: list[BaseException] = []
     stdout = ""
     stderr = ""
+    stdout_lines: list[str] = []
+    stderr_lines: list[str] = []
     markers: list[str] = []
     process: subprocess.Popen[str] | None = None
     servers: list[threading.Thread] = []
+
+    def drain_stream(stream, destination: list[str]) -> None:
+        for line in stream:
+            destination.append(line)
+
     with tempfile.TemporaryDirectory(prefix="pepepow-cuda-failover-") as directory:
         ready_file = Path(directory) / "engine-ready.txt"
         servers = [
@@ -561,11 +568,19 @@ def run_cuda_reconnect_failover(binary: str, cancel_engine: str) -> None:
         ]
         process = subprocess.Popen(command, stdout=subprocess.PIPE,
                                    stderr=subprocess.PIPE, text=True, env=environment)
+        assert process.stdout is not None and process.stderr is not None
+        stdout_reader = threading.Thread(target=drain_stream,
+                                         args=(process.stdout, stdout_lines), daemon=True)
+        stderr_reader = threading.Thread(target=drain_stream,
+                                         args=(process.stderr, stderr_lines), daemon=True)
+        stdout_reader.start()
+        stderr_reader.start()
         try:
             if not wait_for_ready_lines(ready_file, 1, process, 8):
                 if process.poll() is None:
                     raise AssertionError("CUDA engine did not start on the primary endpoint before timeout")
-                stdout, stderr = process.communicate()
+                process.wait()
+                stdout, stderr = "".join(stdout_lines), "".join(stderr_lines)
                 raise AssertionError(
                     "CUDA primary session exited before engine startup: "
                     f"code={process.returncode}; stdout={stdout}; stderr={stderr}")
@@ -573,23 +588,28 @@ def run_cuda_reconnect_failover(binary: str, cancel_engine: str) -> None:
             if not wait_for_ready_lines(ready_file, 2, process, 8):
                 if process.poll() is None:
                     raise AssertionError("CUDA engine did not restart on the fallback endpoint before timeout")
-                stdout, stderr = process.communicate()
+                process.wait()
+                stdout, stderr = "".join(stdout_lines), "".join(stderr_lines)
                 raise AssertionError(
                     "CUDA run exited before fallback engine startup: "
                     f"code={process.returncode}; stdout={stdout}; stderr={stderr}")
             fallback_engine_ready.set()
             try:
-                stdout, stderr = process.communicate(timeout=8)
+                process.wait(timeout=8)
             except subprocess.TimeoutExpired:
                 process.kill()
-                stdout, stderr = process.communicate()
+                process.wait()
                 raise AssertionError("CUDA reconnect/failover loopback did not stop") from None
+            stdout, stderr = "".join(stdout_lines), "".join(stderr_lines)
             markers = read_marker_lines(ready_file)
         finally:
             abort.set()
             if process.poll() is None:
                 process.kill()
-                process.communicate()
+                process.wait()
+            stdout_reader.join(timeout=2)
+            stderr_reader.join(timeout=2)
+            stdout, stderr = "".join(stdout_lines), "".join(stderr_lines)
             for server in servers:
                 server.join(timeout=2)
             for listener in (primary, fallback):
@@ -608,6 +628,30 @@ def run_cuda_reconnect_failover(binary: str, cancel_engine: str) -> None:
         raise AssertionError(f"both CUDA session children must observe cancellation: {markers}")
 
     events = [json.loads(line) for line in stdout.splitlines() if line.startswith("{")]
+    lifecycle_timing_fields = (
+        "cuda_device_discovery_wall_us",
+        "cuda_context_init_wall_us",
+        "device_buffer_allocation_wall_us",
+        "cuda_event_creation_wall_us",
+        "job_prepare_wall_us",
+        "matrix_prepare_cuda_event_us",
+        "gpu_kernel_cuda_event_us",
+        "host_to_device_wall_us",
+        "device_to_host_wall_us",
+        "helper_cpu_candidate_recheck_wall_us",
+        "device_buffer_cleanup_wall_us",
+        "cuda_event_cleanup_wall_us",
+    )
+    search_metrics = [item for item in events if item.get("event") == "search_metrics"]
+    if len(search_metrics) != 2 or any(
+        item.get("engine_lifecycle_timings_available") is not False or
+        type(item.get("cuda_request_prepare_us")) is not int or
+        item["cuda_request_prepare_us"] < 0 or
+        any(item.get(name, "missing") is not None for name in lifecycle_timing_fields)
+        for item in search_metrics
+    ):
+        raise AssertionError(
+            "legacy CUDA helpers must emit lifecycle timing fields as unavailable, not zero")
     connected = [item for item in events if item.get("event") == "connected"]
     expected_transports = [
         f"stratum+tcp://127.0.0.1:{primary_port}",
@@ -698,6 +742,29 @@ def run_cuda_candidate_submission(binary: str, candidate_engine: str) -> None:
     events = [json.loads(line) for line in result.stdout.splitlines()
               if line.startswith("{")]
     candidates = [item for item in events if item.get("event") == "candidate"]
+    metrics = [item for item in events if item.get("event") == "search_metrics"]
+    expected_lifecycle_timings = {
+        "cuda_device_discovery_wall_us": 31,
+        "cuda_context_init_wall_us": 32,
+        "device_buffer_allocation_wall_us": 33,
+        "cuda_event_creation_wall_us": 34,
+        "job_prepare_wall_us": 11,
+        "matrix_prepare_cuda_event_us": 12,
+        "gpu_kernel_cuda_event_us": 22,
+        "host_to_device_wall_us": 3,
+        "device_to_host_wall_us": 4,
+        "helper_cpu_candidate_recheck_wall_us": 5,
+        "device_buffer_cleanup_wall_us": 35,
+        "cuda_event_cleanup_wall_us": 36,
+    }
+    if len(metrics) != 1 or \
+            type(metrics[0].get("cuda_request_prepare_us")) is not int or \
+            metrics[0]["cuda_request_prepare_us"] < 0 or \
+            metrics[0].get("engine_lifecycle_timings_available") is not True or \
+            any(metrics[0].get(name) != value
+                for name, value in expected_lifecycle_timings.items()):
+        raise AssertionError(
+            f"complete CUDA lifecycle timings were not surfaced in search_metrics: {metrics}")
     if len(candidates) != 1:
         raise AssertionError(f"expected one CPU-rechecked CUDA candidate: {events}")
     candidate = candidates[0]

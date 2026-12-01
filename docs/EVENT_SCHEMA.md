@@ -14,6 +14,14 @@ The current implementation uses newline-delimited JSON CLI events and does not d
 | Submission | `submit_request`, `submit_sent`, `submit_response`, `submit_outcome_unknown`, `submit_metrics` | `share_correlation_id`, job/connection generation, job ID, and timing fields where emitted. A response is conclusive only when matched to the request. |
 | Accounting | `share_accepted`, `share_rejected`, `share_pool_error`, `share_classification` | Pool reply/accounting result. Unknown reject code/reason must remain `unknown`; no cause should be inferred from the aggregate. |
 
+### CUDA `search_metrics` timing fields
+
+The one-shot CUDA path retains its existing `cuda_child_startup_us`, `cuda_child_wait_us`, `cuda_child_cleanup_us`, `cuda_result_read_decode_us`, `cuda_job_prepare_us`, `gpu_kernel_us`, transfer, and helper/parent CPU recheck fields. It also reports parent-side `cuda_request_prepare_us` separately from child startup and result read/decode. The helper's additive lifecycle fields are emitted with `engine_lifecycle_timings_available`; unsupported/older helpers produce `null` values for these fields rather than implying that a measurement was zero:
+
+- Host `steady_clock` wall: `cuda_device_discovery_wall_us`, `cuda_context_init_wall_us`, `device_buffer_allocation_wall_us`, `cuda_event_creation_wall_us`, `job_prepare_wall_us`, `host_to_device_wall_us`, `device_to_host_wall_us`, `helper_cpu_candidate_recheck_wall_us`, `device_buffer_cleanup_wall_us`, `cuda_event_cleanup_wall_us`.
+- CUDA event elapsed: `matrix_prepare_cuda_event_us`, `gpu_kernel_cuda_event_us`.
+- The helper wall intervals enclose CUDA event intervals where noted in [BENCHMARK_PROTOCOL.md](BENCHMARK_PROTOCOL.md). They are not exclusive duration buckets. Parent process startup/wait/result decode also overlap or enclose helper work.
+
 ### Current event interpretation limits
 
 - The current stream is not a guarantee that the GUI captured every raw CLI event; historical GUI-filtered evidence must retain that label.

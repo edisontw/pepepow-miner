@@ -191,6 +191,28 @@ def validate_success(completed, payload, start, requested_count):
     require(isinstance(cache, dict) and cache.get("builds") == 1 and
             cache.get("reuses") == max(0, batch_count - 1),
             "job matrix was rebuilt or its cache accounting is invalid")
+    timing = payload.get("timing")
+    required_wall_timings = (
+        "cuda_device_discovery_wall_us",
+        "cuda_context_init_wall_us",
+        "device_buffer_allocation_wall_us",
+        "cuda_event_creation_wall_us",
+        "job_prepare_wall_us",
+        "host_to_device_wall_us",
+        "device_to_host_wall_us",
+        "helper_cpu_candidate_recheck_wall_us",
+        "device_buffer_cleanup_wall_us",
+        "cuda_event_cleanup_wall_us",
+    )
+    required_event_timings = (
+        "matrix_prepare_cuda_event_us",
+        "gpu_kernel_cuda_event_us",
+    )
+    require(isinstance(timing, dict) and
+            timing.get("host_clock") == "steady_clock_wall_us" and
+            all(type(timing.get(name)) is int and timing[name] >= 0
+                for name in required_wall_timings + required_event_timings),
+            "CUDA lifecycle timings are incomplete or use an undeclared clock")
     candidates = payload.get("candidates")
     require(isinstance(candidates, list), "candidate list is missing")
     seen = set()

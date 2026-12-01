@@ -101,7 +101,20 @@ int mock_child(int argc, char** argv, bool wait_for_cancel, bool corrupt_digest,
               << (omit_timing ? "" :
                   ",\"timing\":{\"job_prepare_us\":11,\"gpu_kernel_us\":22,"
                   "\"host_to_device_us\":3,\"device_to_host_us\":4,"
-                  "\"cpu_candidate_recheck_us\":5}")
+                  "\"cpu_candidate_recheck_us\":5,"
+                  "\"host_clock\":\"steady_clock_wall_us\","
+                  "\"cuda_device_discovery_wall_us\":31,"
+                  "\"cuda_context_init_wall_us\":32,"
+                  "\"device_buffer_allocation_wall_us\":33,"
+                  "\"cuda_event_creation_wall_us\":34,"
+                  "\"job_prepare_wall_us\":11,"
+                  "\"matrix_prepare_cuda_event_us\":12,"
+                  "\"gpu_kernel_cuda_event_us\":22,"
+                  "\"host_to_device_wall_us\":3,"
+                  "\"device_to_host_wall_us\":4,"
+                  "\"helper_cpu_candidate_recheck_wall_us\":5,"
+                  "\"device_buffer_cleanup_wall_us\":35,"
+                  "\"cuda_event_cleanup_wall_us\":36}")
               << ",\"target_encoding\":\"little_endian_uint256\","
               << "\"cpu_recheck\":\"pinned_core_full_digest_and_target\","
               << "\"candidates\":" << candidates
@@ -294,9 +307,17 @@ int run_contract_tests(const char* executable) {
     return 1;
   }
   if (!process_timings.engine_timings_available ||
+      !process_timings.engine_lifecycle_timings_available ||
       process_timings.job_prepare_us != 11 || process_timings.gpu_kernel_us != 22 ||
       process_timings.host_to_device_us != 3 || process_timings.device_to_host_us != 4 ||
       process_timings.cpu_candidate_recheck_us != 5 ||
+      process_timings.cuda_device_discovery_wall_us != 31 ||
+      process_timings.cuda_context_init_wall_us != 32 ||
+      process_timings.device_buffer_allocation_wall_us != 33 ||
+      process_timings.cuda_event_creation_wall_us != 34 ||
+      process_timings.matrix_prepare_cuda_event_us != 12 ||
+      process_timings.device_buffer_cleanup_wall_us != 35 ||
+      process_timings.cuda_event_cleanup_wall_us != 36 ||
       process_timings.parent_cpu_candidate_recheck_us == 0 ||
       process_timings.cuda_child_startup_us == 0 || process_timings.cuda_child_wait_us == 0) {
     std::cerr << "CUDA process or candidate verification timings were not captured\n";
@@ -314,7 +335,8 @@ int run_contract_tests(const char* executable) {
       21, 1, pepepow::SearchClock::now() + std::chrono::seconds(3),
       nullptr, nullptr, &legacy_timings);
   if (result.status != pepepow::SearchStatus::Exhausted || result.hashes != 1 ||
-      legacy_timings.engine_timings_available) {
+      legacy_timings.engine_timings_available ||
+      legacy_timings.engine_lifecycle_timings_available) {
     std::cerr << "legacy CUDA engine without timing was not marked unavailable\n";
     return 1;
   }
