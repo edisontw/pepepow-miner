@@ -12,6 +12,139 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
+#include <new>
+#include <vector>
+
+#ifdef Q_OS_WIN
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
+#ifdef Q_OS_WIN
+struct WindowsProcessJobState final {
+  HANDLE job = nullptr;
+  bool job_configured = false;
+  STARTUPINFOEXW startup_info{};
+  std::vector<std::byte> attribute_storage;
+  LPPROC_THREAD_ATTRIBUTE_LIST attribute_list = nullptr;
+
+  bool create_job() {
+#ifdef PEPEPOW_PROCESS_TEST_HOOKS
+    wchar_t fault_value[2]{};
+    if (GetEnvironmentVariableW(L"PEPEPOW_TEST_FAIL_JOB_CREATE", fault_value,
+                                static_cast<DWORD>(std::size(fault_value))) > 0)
+      return false;
+#endif
+    if (job && job_configured) return true;
+    if (job) {
+      if (!CloseHandle(job)) return false;
+      job = nullptr;
+    }
+    job_configured = false;
+    job = CreateJobObjectW(nullptr, nullptr);
+    if (!job) return false;
+    DWORD handle_flags = 0;
+    if (!GetHandleInformation(job, &handle_flags) ||
+        (handle_flags & HANDLE_FLAG_INHERIT) != 0) {
+      CloseHandle(job);
+      job = nullptr;
+      return false;
+    }
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation,
+                                 &limits, sizeof(limits))) {
+      CloseHandle(job);
+      job = nullptr;
+      return false;
+    }
+    job_configured = true;
+    return true;
+  }
+
+  bool prepare_creation_attributes() {
+#ifdef PEPEPOW_PROCESS_TEST_HOOKS
+    wchar_t fault_value[2]{};
+    if (GetEnvironmentVariableW(L"PEPEPOW_TEST_FAIL_JOB_ATTRIBUTE", fault_value,
+                                static_cast<DWORD>(std::size(fault_value))) > 0)
+      return false;
+#endif
+    if ((!job_configured || !job) && !create_job()) return false;
+    if (attribute_list) return false;
+    SIZE_T attribute_bytes = 0;
+    SetLastError(ERROR_SUCCESS);
+    const BOOL queried = InitializeProcThreadAttributeList(
+        nullptr, 1, 0, &attribute_bytes);
+    if (queried || GetLastError() != ERROR_INSUFFICIENT_BUFFER ||
+        attribute_bytes == 0)
+      return false;
+    try {
+      attribute_storage.resize(attribute_bytes);
+    } catch (const std::bad_alloc&) {
+      attribute_storage.clear();
+      return false;
+    }
+    attribute_list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(
+        attribute_storage.data());
+    if (!InitializeProcThreadAttributeList(attribute_list, 1, 0,
+                                           &attribute_bytes)) {
+      attribute_list = nullptr;
+      attribute_storage.clear();
+      return false;
+    }
+    if (!UpdateProcThreadAttribute(attribute_list, 0,
+            PROC_THREAD_ATTRIBUTE_JOB_LIST, &job, sizeof(job), nullptr, nullptr)) {
+      DeleteProcThreadAttributeList(attribute_list);
+      attribute_list = nullptr;
+      attribute_storage.clear();
+      return false;
+    }
+    return true;
+  }
+
+  void set_create_process_arguments(
+      QProcess::CreateProcessArguments* arguments) {
+    startup_info = {};
+    startup_info.StartupInfo = *arguments->startupInfo;
+    startup_info.StartupInfo.cb = sizeof(STARTUPINFOEXW);
+    startup_info.lpAttributeList = attribute_list;
+    arguments->startupInfo = &startup_info.StartupInfo;
+    arguments->flags |= EXTENDED_STARTUPINFO_PRESENT;
+  }
+
+  void release_creation_attributes() {
+    if (attribute_list) DeleteProcThreadAttributeList(attribute_list);
+    attribute_list = nullptr;
+    attribute_storage.clear();
+    startup_info = {};
+  }
+
+  bool close_job() {
+    if (!job) {
+      job_configured = false;
+      return true;
+    }
+    if (!CloseHandle(job)) {
+      job_configured = false;
+      return false;
+    }
+    job = nullptr;
+    job_configured = false;
+    return true;
+  }
+
+  ~WindowsProcessJobState() {
+    release_creation_attributes();
+    close_job();
+  }
+};
+#endif
 
 namespace {
 constexpr auto login_environment_name = "PEPEPOW_GUI_LOGIN";
@@ -75,6 +208,7 @@ QStringList safe_event_fields() {
       QStringLiteral("backoff_ms"), QStringLiteral("device"),
       QStringLiteral("simulated")};
 }
+
 }  // namespace
 
 LiveCliBackend::LiveCliBackend(EventHandler event_handler,
@@ -86,68 +220,33 @@ LiveCliBackend::LiveCliBackend(EventHandler event_handler,
       diagnostic_handler_(std::move(diagnostic_handler)),
       started_handler_(std::move(started_handler)),
       finished_handler_(std::move(finished_handler)), process_(this) {
-  QObject::connect(&process_, &QProcess::readyReadStandardOutput, this,
-                   [this] { consume_stdout(); });
-  QObject::connect(&process_, &QProcess::readyReadStandardError, this,
-                   [this] { consume_stderr(); });
-  QObject::connect(&process_, &QProcess::started, this, [this] {
-    finished_callback_sent_ = false;
-    if (event_handler_) event_handler_(QJsonObject{
-        {QStringLiteral("event"), QStringLiteral("process_lifecycle")},
-        {QStringLiteral("process_spawn_us"),
-         process_lifetime_timer_.nsecsElapsed() / 1000}});
-    if (started_handler_) started_handler_();
-  });
-  QObject::connect(&process_, &QProcess::finished, this,
-                   [this](int exit_code, QProcess::ExitStatus exit_status) {
-    process_.setReadChannel(QProcess::StandardOutput);
-    while (process_.bytesAvailable() > 0) consume_stdout();
-    while (true) {
-      process_.setReadChannel(QProcess::StandardError);
-      if (process_.bytesAvailable() <= 0) break;
-      consume_stderr();
-    }
-    process_.setReadChannel(QProcess::StandardOutput);
-    if (!discarding_stdout_line_ && !stdout_buffer_.trimmed().isEmpty())
-      process_jsonl_line(stdout_buffer_);
-    if (!discarding_stderr_line_ && !stderr_buffer_.trimmed().isEmpty())
-      emit_diagnostic(QString::fromUtf8(stderr_buffer_).trimmed());
-    stdout_buffer_.clear();
-    stderr_buffer_.clear();
-    discarding_stdout_line_ = false;
-    discarding_stderr_line_ = false;
-    if (event_handler_) {
-      QJsonObject lifecycle{
-          {QStringLiteral("event"), QStringLiteral("process_lifecycle")},
-          {QStringLiteral("process_runtime_us"),
-           process_lifetime_timer_.nsecsElapsed() / 1000},
-          {QStringLiteral("process_exit_code"), exit_code},
-          {QStringLiteral("process_exit_status"), static_cast<int>(exit_status)}};
-      if (stop_request_elapsed_us_ >= 0)
-        lifecycle.insert(QStringLiteral("process_teardown_us"),
-            process_lifetime_timer_.nsecsElapsed() / 1000 - stop_request_elapsed_us_);
-      event_handler_(lifecycle);
-    }
-    if (finished_callback_sent_) return;
-    finished_callback_sent_ = true;
-    login_for_redaction_.clear();
-    if (finished_handler_) finished_handler_(exit_code, exit_status);
-  });
-  QObject::connect(&process_, &QProcess::errorOccurred, this,
-                   [this](QProcess::ProcessError error) {
-    if (error != QProcess::FailedToStart || finished_callback_sent_) return;
-    emit_diagnostic(QCoreApplication::translate(
-                        "LiveCliBackend",
-                        "Miner process failed to start: %1. Check that bundled runtime DLLs are present and the Microsoft Visual C++ runtime is installed.")
-                        .arg(process_.errorString()));
-    finished_callback_sent_ = true;
-    login_for_redaction_.clear();
-    if (finished_handler_) finished_handler_(-1, QProcess::CrashExit);
-  });
+#ifdef Q_OS_WIN
+  windows_process_job_ = std::make_unique<WindowsProcessJobState>();
+  (void)windows_process_job_->create_job();
+  process_.setCreateProcessArgumentsModifier(
+      [this](QProcess::CreateProcessArguments* arguments) {
+        windows_process_job_->set_create_process_arguments(arguments);
+      });
+#endif
+}
+
+LiveCliBackend::~LiveCliBackend() {
+  disconnect_session_connections();
+#ifdef Q_OS_WIN
+  // Close containment while QProcess is still alive, but detach callbacks first
+  // so teardown cannot dispatch a stale session signal into a dying backend.
+  if (windows_process_job_) (void)windows_process_job_->close_job();
+#endif
+}
+
+void LiveCliBackend::disconnect_session_connections() {
+  for (const auto& connection : session_connections_)
+    QObject::disconnect(connection);
+  session_connections_.clear();
 }
 
 bool LiveCliBackend::start(const LiveCliSettings& settings) {
-  if (is_running()) {
+  if (is_running() || session_finishing_) {
     emit_diagnostic(QCoreApplication::translate("LiveCliBackend", "A miner process is already running."));
     return false;
   }
@@ -155,7 +254,6 @@ bool LiveCliBackend::start(const LiveCliSettings& settings) {
     emit_diagnostic(QCoreApplication::translate("LiveCliBackend", "Cannot create a private stop-file directory."));
     return false;
   }
-
   const QString program = settings.device == QStringLiteral("cuda")
                               ? settings.cuda_executable : settings.cpu_executable;
   const QFileInfo executable(program);
@@ -217,6 +315,7 @@ bool LiveCliBackend::start(const LiveCliSettings& settings) {
   stderr_buffer_.clear();
   discarding_stdout_line_ = false;
   discarding_stderr_line_ = false;
+  disconnect_session_connections();
   process_lifetime_timer_.start();
   stop_request_elapsed_us_ = -1;
   login_for_redaction_ = settings.login;
@@ -227,8 +326,127 @@ bool LiveCliBackend::start(const LiveCliSettings& settings) {
   auto environment = QProcessEnvironment::systemEnvironment();
   environment.insert(QString::fromLatin1(login_environment_name), settings.login);
   process_.setProcessEnvironment(environment);
+#ifdef Q_OS_WIN
+  if (!windows_process_job_ || !windows_process_job_->create_job()) {
+    emit_diagnostic(QCoreApplication::translate(
+        "LiveCliBackend",
+        "Could not create a miner process containment job."));
+    login_for_redaction_.clear();
+    return false;
+  }
+  if (!windows_process_job_->prepare_creation_attributes()) {
+    emit_diagnostic(QCoreApplication::translate(
+        "LiveCliBackend",
+        "Could not prepare miner process containment."));
+    login_for_redaction_.clear();
+    return false;
+  }
+#endif
+
+  ++session_generation_;
+  if (session_generation_ == 0) ++session_generation_;
+  const auto generation = session_generation_;
+  finished_callback_sent_ = false;
+  process_started_ = false;
+  session_connections_.push_back(QObject::connect(
+      &process_, &QProcess::readyReadStandardOutput, this,
+      [this, generation] {
+        if (generation == session_generation_) consume_stdout();
+      }));
+  session_connections_.push_back(QObject::connect(
+      &process_, &QProcess::readyReadStandardError, this,
+      [this, generation] {
+        if (generation == session_generation_) consume_stderr();
+      }));
+  session_connections_.push_back(QObject::connect(
+      &process_, &QProcess::started, this, [this, generation] {
+        if (generation != session_generation_) return;
+        process_started_ = true;
+#ifdef Q_OS_WIN
+        windows_process_job_->release_creation_attributes();
+#endif
+        if (event_handler_) event_handler_(QJsonObject{
+            {QStringLiteral("event"), QStringLiteral("process_lifecycle")},
+            {QStringLiteral("process_spawn_us"),
+             process_lifetime_timer_.nsecsElapsed() / 1000}});
+        if (generation == session_generation_ && started_handler_)
+          started_handler_();
+      }));
+  session_connections_.push_back(QObject::connect(
+      &process_, &QProcess::finished, this,
+      [this, generation](int exit_code, QProcess::ExitStatus exit_status) {
+        if (generation != session_generation_ || finished_callback_sent_) return;
+        session_finishing_ = true;
+        finished_callback_sent_ = true;
+#ifdef Q_OS_WIN
+        // The CLI may exit while a child (for example the CUDA engine) survives.
+        // Closing this kill-on-close job handle cleans up only this miner process tree.
+        if (!windows_process_job_->close_job())
+          emit_diagnostic(QCoreApplication::translate(
+              "LiveCliBackend",
+              "Could not close miner containment job; child cleanup may be incomplete."));
+#endif
+        process_.setReadChannel(QProcess::StandardOutput);
+        while (process_.bytesAvailable() > 0) consume_stdout();
+        while (true) {
+          process_.setReadChannel(QProcess::StandardError);
+          if (process_.bytesAvailable() <= 0) break;
+          consume_stderr();
+        }
+        process_.setReadChannel(QProcess::StandardOutput);
+        if (!discarding_stdout_line_ && !stdout_buffer_.trimmed().isEmpty())
+          process_jsonl_line(stdout_buffer_);
+        if (!discarding_stderr_line_ && !stderr_buffer_.trimmed().isEmpty())
+          emit_diagnostic(QString::fromUtf8(stderr_buffer_).trimmed());
+        stdout_buffer_.clear();
+        stderr_buffer_.clear();
+        discarding_stdout_line_ = false;
+        discarding_stderr_line_ = false;
+        if (event_handler_) {
+          QJsonObject lifecycle{
+              {QStringLiteral("event"), QStringLiteral("process_lifecycle")},
+              {QStringLiteral("process_runtime_us"),
+               process_lifetime_timer_.nsecsElapsed() / 1000},
+              {QStringLiteral("process_exit_code"), exit_code},
+              {QStringLiteral("process_exit_status"), static_cast<int>(exit_status)}};
+          if (stop_request_elapsed_us_ >= 0)
+            lifecycle.insert(QStringLiteral("process_teardown_us"),
+                process_lifetime_timer_.nsecsElapsed() / 1000 - stop_request_elapsed_us_);
+          event_handler_(lifecycle);
+        }
+        login_for_redaction_.clear();
+        disconnect_session_connections();
+        session_finishing_ = false;
+        if (generation == session_generation_ && finished_handler_)
+          finished_handler_(exit_code, exit_status);
+      }));
+  session_connections_.push_back(QObject::connect(
+      &process_, &QProcess::errorOccurred, this,
+      [this, generation](QProcess::ProcessError error) {
+        if (generation != session_generation_ ||
+            error != QProcess::FailedToStart || finished_callback_sent_)
+          return;
+        session_finishing_ = true;
+        finished_callback_sent_ = true;
+#ifdef Q_OS_WIN
+        windows_process_job_->release_creation_attributes();
+        if (!windows_process_job_->close_job())
+          emit_diagnostic(QCoreApplication::translate(
+              "LiveCliBackend",
+              "Could not close miner containment job; child cleanup may be incomplete."));
+#endif
+        emit_diagnostic(QCoreApplication::translate(
+                            "LiveCliBackend",
+                            "Miner process failed to start: %1")
+                            .arg(process_.errorString()));
+        login_for_redaction_.clear();
+        disconnect_session_connections();
+        session_finishing_ = false;
+        if (generation == session_generation_ && finished_handler_)
+          finished_handler_(-1, QProcess::CrashExit);
+      }));
   process_.start();
-  return true;
+  return process_started_ || process_.state() != QProcess::NotRunning;
 }
 
 void LiveCliBackend::request_stop() {

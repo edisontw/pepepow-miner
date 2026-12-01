@@ -52,3 +52,42 @@ jobs:
 
       - name: Run the mock and CLI process smoke tests
         run: ctest --test-dir build/desktop-alpha --output-on-failure -R '^desktop_alpha_(mock(_traditional_chinese)?|cli_process)_smoke$'
+
+  windows-qt-process-tests:
+    name: Windows UCRT64 process containment tests
+    runs-on: windows-2022
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install MSYS2 UCRT64 Qt and build tools
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-qt6-base
+            mingw-w64-ucrt-x86_64-python
+
+      - name: Configure native Windows process tests
+        run: |
+          cmake -S . -B build/desktop-alpha -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DHARNESS_CONTRACT_TESTS_ONLY=ON \
+            -DPEPEPOW_ENABLE_DESKTOP_ALPHA=ON \
+            -DBUILD_TESTING=ON \
+            -DPEPEPOW_ENABLE_PROCESS_TEST_HOOKS=ON
+
+      - name: Build Desktop Alpha and fake CLI
+        run: cmake --build build/desktop-alpha --target pepepow-desktop-alpha desktop-alpha-fake-cli --parallel 2
+
+      - name: Run Windows process lifecycle tests
+        run: ctest --test-dir build/desktop-alpha --output-on-failure -R '^desktop_alpha_(cli_|gui_crash_cleans_cli|process_containment_fail_closed|nested_job_process_tree)'
