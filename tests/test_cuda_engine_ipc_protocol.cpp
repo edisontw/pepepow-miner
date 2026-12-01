@@ -1,0 +1,284 @@
+#include "pepepow/cuda_engine_ipc_protocol.hpp"
+
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <variant>
+#include <vector>
+
+namespace {
+
+using namespace pepepow::cuda_engine_ipc;
+
+void require(bool condition, const char* message) {
+  if (!condition) throw std::runtime_error(message);
+}
+
+template <typename Function>
+void require_protocol_error(Function&& action, const char* message) {
+  bool threw = false;
+  try {
+    action();
+  } catch (const ProtocolError&) {
+    threw = true;
+  }
+  require(threw, message);
+}
+
+SearchRequest request(std::uint64_t id = 1, std::uint64_t connection = 4,
+                      std::uint64_t generation = 9, std::uint32_t nonce_start = 40,
+                      std::uint64_t nonce_count = 4) {
+  std::array<std::uint8_t, 80> header{};
+  std::array<std::uint8_t, 32> target{};
+  header[0] = 0x12;
+  target[31] = 0x34;
+  return SearchRequest(
+      "engine-a", id,
+      ImmutableWorkSnapshot("job-λ", connection, generation, header, target,
+                            nonce_start, nonce_count));
+}
+
+SearchResponse complete_for(const SearchRequest& request_value) {
+  SearchResponse response;
+  response.engine_instance_id = request_value.engine_instance_id();
+  response.request_id = request_value.request_id();
+  response.connection_generation = request_value.work().connection_generation();
+  response.job_generation = request_value.work().job_generation();
+  response.job_id = request_value.work().job_id();
+  response.status = TerminalStatus::Complete;
+  response.processed_nonce_count = request_value.work().nonce_count();
+  response.candidates.push_back(Candidate{request_value.work().nonce_start() + 1, {}});
+  return response;
+}
+
+void test_search_message_round_trip_and_strict_schema() {
+  const auto original = request();
+  const auto encoded = encode_search_request(original);
+  const auto decoded = parse_client_message(encoded);
+  const auto* parsed = std::get_if<SearchRequest>(&decoded);
+  require(parsed != nullptr, "search request parsed as the wrong message type");
+  require(parsed->engine_instance_id() == original.engine_instance_id(),
+          "engine instance identity changed in the round trip");
+  require(parsed->request_id() == original.request_id(),
+          "request correlation changed in the round trip");
+  require(parsed->work().job_id() == original.work().job_id(),
+          "job identity changed in the round trip");
+  require(parsed->work().header() == original.work().header(),
+          "immutable header changed in the round trip");
+  require(parsed->work().target() == original.work().target(),
+          "immutable target changed in the round trip");
+  require(parsed->work().nonce_start() == original.work().nonce_start() &&
+              parsed->work().nonce_count() == original.work().nonce_count(),
+          "nonce range changed in the round trip");
+
+  auto unknown_field = encoded;
+  unknown_field.insert(unknown_field.size() - 1, ",\"extra\":1");
+  require_protocol_error([&] { (void)parse_client_message(unknown_field); },
+                         "unknown protocol field was accepted");
+
+  auto fractional_integer = encoded;
+  const auto request_id = fractional_integer.find("\"request_id\":1");
+  require(request_id != std::string::npos, "request fixture lacks request ID");
+  fractional_integer.replace(request_id, std::string("\"request_id\":1").size(),
+                             "\"request_id\":1.0");
+  require_protocol_error([&] { (void)parse_client_message(fractional_integer); },
+                         "fractional request ID was accepted");
+
+  auto duplicate_key = encoded;
+  duplicate_key.insert(1, "\"protocol_version\":1,");
+  require_protocol_error([&] { (void)parse_client_message(duplicate_key); },
+                         "duplicate JSON key was accepted");
+
+  auto invalid_utf8 = encoded;
+  const auto job = invalid_utf8.find("job-\xce\xbb");
+  require(job != std::string::npos, "UTF-8 fixture lacks its multibyte job ID");
+  invalid_utf8[job + 4] = static_cast<char>(0xff);
+  require_protocol_error([&] { (void)parse_client_message(invalid_utf8); },
+                         "invalid UTF-8 protocol body was accepted");
+
+  require_protocol_error(
+      [] { (void)parse_client_message(std::string(kMaxFrameBytes + 1, 'x')); },
+      "oversized JSON body was accepted");
+}
+
+void test_nonce_range_full_space_and_boundaries() {
+  const auto full_space = request(1, 0, 0, 0, kNonceSpace);
+  const auto full_response = complete_for(full_space);
+  const auto full_decoded = parse_engine_message(encode_search_response(full_response));
+  const auto* parsed_full = std::get_if<SearchResponse>(&full_decoded);
+  require(parsed_full != nullptr, "full nonce-space result parsed as the wrong type");
+  validate_response_for_request(full_space, *parsed_full);
+  (void)request(1, 0, 0, UINT32_MAX, 1);
+  require_protocol_error(
+      [] { (void)request(1, 0, 0, UINT32_MAX, 2); },
+      "nonce range wrapping beyond uint32 space was accepted");
+  require_protocol_error(
+      [] { (void)request(1, 0, 0, 0, 0); },
+      "empty nonce range was accepted");
+}
+
+void test_response_correlation_and_candidate_bounds() {
+  const auto sent = request(7);
+  const auto original = complete_for(sent);
+  const auto encoded = encode_search_response(original);
+  const auto decoded = parse_engine_message(encoded);
+  const auto* parsed = std::get_if<SearchResponse>(&decoded);
+  require(parsed != nullptr, "search response parsed as the wrong message type");
+  validate_response_for_request(sent, *parsed);
+
+  auto wrong_request = original;
+  ++wrong_request.request_id;
+  require_protocol_error([&] { validate_response_for_request(sent, wrong_request); },
+                         "mismatched request ID was accepted");
+
+  auto duplicate_candidate = original;
+  duplicate_candidate.candidates.push_back(duplicate_candidate.candidates.front());
+  require_protocol_error(
+      [&] { validate_response_for_request(sent, duplicate_candidate); },
+      "duplicate candidate nonce was accepted");
+
+  auto candidate_outside_processed = original;
+  candidate_outside_processed.processed_nonce_count = 1;
+  require_protocol_error(
+      [&] { validate_response_for_request(sent, candidate_outside_processed); },
+      "candidate outside processed nonce prefix was accepted");
+
+  auto incomplete_complete = original;
+  incomplete_complete.processed_nonce_count -= 1;
+  require_protocol_error(
+      [&] { validate_response_for_request(sent, incomplete_complete); },
+      "partial nonce range was reported as complete");
+}
+
+void test_strict_terminal_and_error_semantics() {
+  auto response = complete_for(request(1));
+  response.status = TerminalStatus::Error;
+  response.candidates.clear();
+  response.error_code = EngineErrorCode::CudaRuntime;
+  const auto encoded = encode_search_response(response);
+  const auto decoded = parse_engine_message(encoded);
+  const auto* parsed = std::get_if<SearchResponse>(&decoded);
+  require(parsed && parsed->status == TerminalStatus::Error &&
+              parsed->error_code == EngineErrorCode::CudaRuntime,
+          "engine error lost its terminal error semantics");
+
+  response.error_code.reset();
+  require_protocol_error([&] { (void)encode_search_response(response); },
+                         "error terminal without an error code was serialized");
+
+  response.status = TerminalStatus::Cancelled;
+  response.candidates.clear();
+  response.error_code.reset();
+  response.processed_nonce_count = 0;
+  (void)encode_search_response(response);
+
+  response.candidates.push_back(Candidate{40, {}});
+  require_protocol_error([&] { (void)encode_search_response(response); },
+                         "cancelled terminal carrying candidates was serialized");
+}
+
+void test_one_in_flight_cancel_and_late_result_fencing() {
+  OneInFlightSearch supervisor("engine-a");
+  const auto first = request(10, 4, 9);
+  supervisor.begin(first);
+  bool blocked = false;
+  try {
+    supervisor.begin(request(11));
+  } catch (const BackpressureError&) {
+    blocked = true;
+  }
+  require(blocked, "a second in-flight search bypassed backpressure");
+
+  const auto cancel = supervisor.request_cancel();
+  require(cancel.engine_instance_id == "engine-a" && cancel.request_id == 10,
+          "cancel request did not correlate to the active search");
+  bool cancel_blocked = false;
+  try {
+    (void)supervisor.request_cancel();
+  } catch (const BackpressureError&) {
+    cancel_blocked = true;
+  }
+  require(cancel_blocked, "duplicate cancellation request was accepted");
+  require(supervisor.accept_cancel_ack(CancelAck{"engine-a", 10}),
+          "matching cancellation acknowledgement was ignored");
+  require(!supervisor.accept_cancel_ack(CancelAck{"engine-a", 10}),
+          "duplicate cancellation acknowledgement was counted twice");
+  const auto cancelled_result = supervisor.finish(complete_for(first), 4, 9);
+  require(cancelled_result.kind == CompletionKind::CancelledResultDiscarded &&
+              cancelled_result.candidates.empty(),
+          "late successful result after cancellation was not discarded");
+
+  const auto second = request(11, 4, 10);
+  supervisor.begin(second);
+  require(!supervisor.accept_cancel_ack(CancelAck{"engine-a", 10}),
+          "late cancellation acknowledgement failed after the next request began");
+  const auto stale = supervisor.finish(complete_for(second), 4, 11);
+  require(stale.kind == CompletionKind::StaleDiscarded && stale.candidates.empty(),
+          "result from an old job generation was not discarded");
+  require_protocol_error(
+      [&] { (void)supervisor.accept_cancel_ack(CancelAck{"engine-a", 11}); },
+      "unsolicited cancel acknowledgement after normal completion was accepted");
+}
+
+void test_protocol_error_is_terminal_engine_failure() {
+  OneInFlightSearch supervisor("engine-a");
+  const auto active = request(22);
+  supervisor.begin(active);
+  require_protocol_error(
+      [&] { (void)supervisor.fail(ProtocolErrorMessage{"other-engine", 22,
+                                                       EngineErrorCode::Busy}); },
+      "protocol error with mismatched engine identity was accepted");
+  require(supervisor.has_in_flight_request(),
+          "correlation failure incorrectly cleared the active request");
+  const auto failed = supervisor.fail(ProtocolErrorMessage{"engine-a", 22,
+                                                             EngineErrorCode::Busy});
+  require(failed.kind == CompletionKind::EngineError &&
+              failed.error_code == EngineErrorCode::Busy && failed.candidates.empty(),
+          "protocol error was reported as successful empty search");
+  require(!supervisor.has_in_flight_request(),
+          "terminal protocol error did not clear the in-flight request");
+}
+
+void test_control_message_schema_and_serialization() {
+  const auto cancel_body = encode_cancel_request(CancelRequest{"engine-a", 8});
+  const auto cancel = parse_client_message(cancel_body);
+  const auto* parsed_cancel = std::get_if<CancelRequest>(&cancel);
+  require(parsed_cancel && parsed_cancel->request_id == 8,
+          "cancel message did not round-trip");
+
+  const auto shutdown_body = encode_shutdown_request(ShutdownRequest{"engine-a"});
+  const auto shutdown = parse_client_message(shutdown_body);
+  require(std::holds_alternative<ShutdownRequest>(shutdown),
+          "shutdown message did not round-trip");
+  validate_shutdown_ack(ShutdownRequest{"engine-a"}, ShutdownAck{"engine-a"});
+  require_protocol_error(
+      [] { validate_shutdown_ack(ShutdownRequest{"engine-a"}, ShutdownAck{"engine-b"}); },
+      "shutdown acknowledgement with the wrong engine ID was accepted");
+
+  require_protocol_error(
+      [] { (void)encode_cancel_request(CancelRequest{"bad\nengine", 8}); },
+      "control-message serializer accepted an invalid engine ID");
+}
+
+}  // namespace
+
+int main() {
+  try {
+    test_search_message_round_trip_and_strict_schema();
+    test_nonce_range_full_space_and_boundaries();
+    test_response_correlation_and_candidate_bounds();
+    test_strict_terminal_and_error_semantics();
+    test_one_in_flight_cancel_and_late_result_fencing();
+    test_protocol_error_is_terminal_engine_failure();
+    test_control_message_schema_and_serialization();
+    std::cout << "C++ IPC message protocol contract passed\n";
+    return 0;
+  } catch (const std::exception& error) {
+    std::cerr << "C++ IPC message protocol contract failed: " << error.what() << '\n';
+    return 1;
+  }
+}
