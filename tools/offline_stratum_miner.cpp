@@ -1,8 +1,9 @@
 #include "pepepow/local_handshake.hpp"
 #include "pepepow/cpu_benchmark.hpp"
 #include "pepepow/cpu_worker_pool.hpp"
+#include "pepepow/json_number.hpp"
 #ifdef PEPEPOW_ENABLE_CUDA_PROCESS_SEARCH
-#include "pepepow/cuda_search_process.hpp"
+#include "pepepow/cuda_search_engine.hpp"
 #endif
 #include "pepepow/offline_stratum_search.hpp"
 #include "pepepow/stratum_nonce_cursor.hpp"
@@ -18,6 +19,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -835,17 +837,32 @@ int mine_session(Socket socket, OfflineStratumController& controller,
     const auto search_started = Clock::now();
     const auto search_deadline = options.live_pool ? runtime_deadline :
         (std::min)(search_started + std::chrono::milliseconds(options.timeout_ms), runtime_deadline);
+#ifdef PEPEPOW_ENABLE_CUDA_PROCESS_SEARCH
+    std::unique_ptr<pepepow::ICudaSearchEngine> cuda_search_engine;
+    if (options.live_pool && options.cuda_device) {
+      pepepow::CudaSearchProcessOptions cuda_options;
+      cuda_options.engine = options.cuda_engine;
+      cuda_options.cpu_oracle = options.cuda_cpu_oracle;
+      cuda_options.batch_size = options.cuda_batch_size;
+      cuda_search_engine = std::make_unique<pepepow::OneShotCudaSearchEngine>(cpu, std::move(cuda_options));
+    }
+    const auto work_connection_generation = generation;
+    const auto work_job_generation = job->generation;
+#endif
     std::thread worker([&] {
       search_status = work->search_with([&](const auto& header, const auto& target) {
 #ifdef PEPEPOW_ENABLE_CUDA_PROCESS_SEARCH
         if (options.live_pool && options.cuda_device) {
-          pepepow::CudaSearchProcessOptions cuda_options;
-          cuda_options.engine = options.cuda_engine;
-          cuda_options.cpu_oracle = options.cuda_cpu_oracle;
-          cuda_options.batch_size = options.cuda_batch_size;
+          if (!cuda_search_engine) {
+            cuda_diagnostic = "CUDA one-shot engine adapter is unavailable";
+            return pepepow::SearchResult{SearchStatus::Invalid, std::nullopt};
+          }
+          const pepepow::CudaSearchWorkSnapshot snapshot{
+              header, target, batch_start, batch_count,
+              work_connection_generation, work_job_generation};
           const auto cuda_process_started = Clock::now();
-          auto result = pepepow::search_cuda_with_process(
-              cpu, cuda_options, header, target, batch_start, batch_count,
+          auto result = cuda_search_engine->search(
+              snapshot,
               search_deadline, &cancel, &cuda_diagnostic, &cuda_timings);
           worker_search_intervals.emplace_back(cuda_process_started, Clock::now());
           return result;
@@ -1523,19 +1540,19 @@ int run(const Options& options) {
                        ",\"hashes\":" + std::to_string(totals.hashes) +
                        ",\"local_hashrate_hps\":" +
                        (totals.active_search_fully_measured && active_search_seconds > 0
-                           ? std::to_string(totals.hashes / active_search_seconds) : "null") +
+                           ? pepepow::json_number(totals.hashes / active_search_seconds) : "null") +
                        ",\"average_active_search_rate_hps\":" +
                        (totals.active_search_fully_measured && active_search_seconds > 0
-                           ? std::to_string(totals.hashes / active_search_seconds) : "null") +
+                           ? pepepow::json_number(totals.hashes / active_search_seconds) : "null") +
                        ",\"whole_session_hashrate_hps\":" +
-                       std::to_string(elapsed > 0 ? totals.hashes / elapsed : 0) +
+                       pepepow::json_number(elapsed > 0 ? totals.hashes / elapsed : 0) +
                        ",\"active_search_timing_status\":\"" +
                        (totals.active_search_fully_measured ? "measured" : "unavailable") + "\"" +
                        ",\"accepted_wire_difficulty_sum\":" +
                        std::to_string(totals.accepted_wire_difficulty) +
                        ",\"difficulty_weighted_accepted_hashrate_hps\":" +
-                       std::to_string(elapsed > 0 ? totals.accepted_wire_difficulty / elapsed : 0) +
-                       ",\"elapsed_seconds\":" + std::to_string(elapsed) +
+                       pepepow::json_number(elapsed > 0 ? totals.accepted_wire_difficulty / elapsed : 0) +
+                       ",\"elapsed_seconds\":" + pepepow::json_number(elapsed) +
                        ",\"stop_reason\":\"" + stop_reason + "\"");
     } else {
       event("summary", "\"accepted\":" + std::to_string(totals.accepted) +

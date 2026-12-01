@@ -9,15 +9,19 @@ These instructions apply to the entire repository. Base every change on the curr
 ## Required reading at the start of each work session
 
 1. `README.md` — product scope and safety principles.
-2. `docs/README.md` — documentation index and existing or unconfirmed research files.
-3. `docs/ROADMAP.md` — canonical source of milestone status.
-4. `docs/G0_TECHNICAL_VALIDATION.md` — acceptance criteria for the current first gate.
-5. `docs/research/03_PRODUCT_DEVELOPMENT_PLAN.md` — product and engineering plan.
-6. `docs/research/01_CORE_TECHNICAL_RESEARCH.md` and `docs/research/02_ARCHITECTURE_PERFORMANCE.md` — both research documents are already on `main`; read them and independently check their sources before beginning relevant work.
+2. `AGENTS.md` — repository workflow and safety constraints.
+3. `docs/README.md` — documentation index, current research status, and canonical reading order.
+4. `docs/ROADMAP.md` — canonical source of formal milestone and release-gate status.
+5. `docs/WORK_SEQUENCE.md` — current dependency-aware engineering sequence; it does not override formal gates.
+6. Read the relevant sections of `docs/ACCEPTANCE_MATRIX.md`, `docs/BENCHMARK_PROTOCOL.md`, and `docs/EVENT_SCHEMA.md` for acceptance, measurement, or diagnostics work.
+7. `docs/G0_TECHNICAL_VALIDATION.md` and the relevant English research documents under `docs/research/` before making claims about consensus, protocol behavior, architecture, or performance. Independently verify primary sources for the change at hand.
+8. `docs/ARCHITECTURE.md`, `docs/RESEARCH_LEDGER.md`, and the applicable ADR under `docs/adr/` before changing an architecture boundary. Proposed ADRs are not adopted decisions.
 
 If research claims conflict, record the source text, source reference, commit, verification approach, and unresolved questions first. Never change the consensus algorithm directly based on research assertions. Research documents are not protocol authorities; use traceable Core/pool sources and reproducible tests.
 
-For the architecture resulting from the research review, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): C/C++ with CMake is the adopted planned core; Qt is a conditional first choice pending packaging/licensing investigation, Rust/Tauri is an alternative, and AMD requires a real-hardware ADR. Also read [docs/RESEARCH_LEDGER.md](docs/RESEARCH_LEDGER.md). Follow the G0 → G1 → G2 → G3 acceptance order in `docs/ROADMAP.md`. Research-style citation markers are not resolvable on GitHub; add verifiable source URLs, commits, file paths, or test evidence.
+For the architecture resulting from the research review, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): C/C++ with CMake is the adopted planned core; Qt is a conditional first choice pending packaging/licensing investigation, Rust/Tauri is an alternative, and AMD requires a real-hardware ADR. Also read [docs/RESEARCH_LEDGER.md](docs/RESEARCH_LEDGER.md). Follow the G0 → G1 → G2 → G3 acceptance order in `docs/ROADMAP.md`. The Research 04–07 decision matrix in docs/RESEARCH_LEDGER.md records implementation dispositions and required tests. Treat generated chat citation, filecite, and sandbox tokens as unverified pointers: map them only to existing traceable sources, or state the citation gap without guessing.
+
+`docs/ACCEPTANCE_MATRIX.md` maps evidence and planned tests; it is not a second authority for formal gate status. `docs/BENCHMARK_PROTOCOL.md` defines timing boundaries and overlap; do not sum overlapping intervals as exclusive costs. `docs/EVENT_SCHEMA.md` distinguishes current implementation events from proposals and must not imply that proposed events have shipped.
 
 ## Current development gate
 

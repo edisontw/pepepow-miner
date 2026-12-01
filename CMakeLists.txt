@@ -184,6 +184,16 @@ if(PEPEPOW_NATIVE_STRATUM_SEARCH)
       pepepow_core_reference OpenSSL::Crypto Threads::Threads)
     add_test(NAME native_stratum_search COMMAND test_native_stratum_search)
     set_tests_properties(native_stratum_search PROPERTIES TIMEOUT 10)
+    add_executable(test_stratum_share_target tests/test_stratum_share_target.cpp)
+    target_compile_features(test_stratum_share_target PRIVATE cxx_std_20)
+    target_include_directories(test_stratum_share_target PRIVATE include)
+    if(MSVC)
+      target_compile_options(test_stratum_share_target PRIVATE /W4 /WX)
+    else()
+      target_compile_options(test_stratum_share_target PRIVATE -Wall -Wextra -Werror -pedantic)
+    endif()
+    add_test(NAME stratum_share_target_contract COMMAND test_stratum_share_target)
+    set_tests_properties(stratum_share_target_contract PROPERTIES TIMEOUT 5)
 
     add_executable(test_cuda_search_result_decoder tests/test_cuda_search_result_decoder.cpp)
     target_compile_features(test_cuda_search_result_decoder PRIVATE cxx_std_20)
@@ -271,6 +281,11 @@ if(PEPEPOW_NATIVE_STRATUM_SEARCH)
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_live_pool_miner_loopback.py"
                 "$<TARGET_FILE:pepepow-live-cpu-miner>")
       set_tests_properties(live_pool_miner_loopback PROPERTIES TIMEOUT 30)
+      add_test(NAME submit_latency_loopback
+        COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_submit_latency_loopback.py"
+                "$<TARGET_FILE:pepepow-live-cpu-miner>")
+      set_tests_properties(submit_latency_loopback PROPERTIES TIMEOUT 20)
       add_test(NAME live_pool_miner_cuda_product_loopback
         COMMAND "${Python3_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_live_pool_miner_loopback.py"

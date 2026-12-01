@@ -1,6 +1,7 @@
 #pragma once
 #include "pepepow/bounded_cpu_search.hpp"
 #include "pepepow/offline_stratum_controller.hpp"
+#include "pepepow/stratum_share_target.hpp"
 
 #include <openssl/sha.h>
 
@@ -31,7 +32,8 @@ class OfflineStratumSearch {
 
     if (!std::isfinite(wire_difficulty_scale) || wire_difficulty_scale < 1.0)
       return std::nullopt;
-    const auto target = share_target(job->difficulty / wire_difficulty_scale);
+    const auto target = pool_share_target_from_difficulty(
+        job->difficulty / wire_difficulty_scale);
     if (!target) return std::nullopt;
     const auto coinbase = decode_hex(notify->coinb1 + subscription->extranonce1 +
                                      std::string(extranonce2) + notify->coinb2);
@@ -123,25 +125,6 @@ class OfflineStratumSearch {
     if (!SHA256(bytes, size, first.data()) ||
         !SHA256(first.data(), first.size(), second.data())) return std::nullopt;
     return second;
-  }
-
-  static std::optional<Digest> share_target(double difficulty) {
-    // Match the pinned pool's binary64 D1 / difficulty, then truncate and clamp.
-    // The pool cannot convert an infinite quotient to an integer.
-    constexpr double diff1 = 0xffffp224;
-    auto value = diff1 / difficulty;
-    if (!std::isfinite(value)) return std::nullopt;
-    Digest target{};
-    if (value >= 0x1p256) {
-      target.fill(0xff);
-    } else {
-      value = std::floor(std::max(1.0, value));
-      for (auto& byte : target) {
-        byte = static_cast<std::uint8_t>(std::fmod(value, 256.0));
-        value = std::floor(value / 256.0);
-      }
-    }
-    return target;
   }
 
   const OfflineStratumController* owner_;
