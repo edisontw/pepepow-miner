@@ -105,14 +105,16 @@ if(BUILD_TESTING)
 
   if(WIN32)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
-    add_test(NAME desktop_alpha_process_containment_fail_closed
-      COMMAND "${Python3_EXECUTABLE}"
-              "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_process_containment_fail_closed.py"
-              "$<TARGET_FILE:pepepow-desktop-alpha>"
-              "$<TARGET_FILE:desktop-alpha-fake-cli>")
-    set_tests_properties(desktop_alpha_process_containment_fail_closed PROPERTIES
-      TIMEOUT 12
-      ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    if(PEPEPOW_ENABLE_PROCESS_TEST_HOOKS)
+      add_test(NAME desktop_alpha_process_containment_fail_closed
+        COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_process_containment_fail_closed.py"
+                "$<TARGET_FILE:pepepow-desktop-alpha>"
+                "$<TARGET_FILE:desktop-alpha-fake-cli>")
+      set_tests_properties(desktop_alpha_process_containment_fail_closed PROPERTIES
+        TIMEOUT 12
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
     add_test(NAME desktop_alpha_gui_crash_cleans_cli
       COMMAND "${Python3_EXECUTABLE}"
               "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_gui_crash_cleans_cli.py"
