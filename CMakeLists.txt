@@ -279,6 +279,11 @@ if(PEPEPOW_NATIVE_STRATUM_SEARCH)
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_live_pool_miner_loopback.py"
                 "$<TARGET_FILE:pepepow-live-cpu-miner>")
       set_tests_properties(live_pool_miner_loopback PROPERTIES TIMEOUT 30)
+      add_test(NAME submit_latency_loopback
+        COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_submit_latency_loopback.py"
+                "$<TARGET_FILE:pepepow-live-cpu-miner>")
+      set_tests_properties(submit_latency_loopback PROPERTIES TIMEOUT 20)
       add_test(NAME live_pool_miner_cuda_product_loopback
         COMMAND "${Python3_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_live_pool_miner_loopback.py"
