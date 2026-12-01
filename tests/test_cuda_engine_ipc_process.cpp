@@ -10,6 +10,14 @@
 #include <thread>
 #include <vector>
 
+#ifdef __linux__
+#include <cerrno>
+#include <csignal>
+#include <fcntl.h>
+#include <fstream>
+#include <unistd.h>
+#endif
+
 namespace {
 
 using namespace pepepow::cuda_engine_ipc;
@@ -22,6 +30,41 @@ void require(bool condition, const char* message) {
 IpcChildProcess::Deadline after(std::chrono::milliseconds duration) {
   return IpcChildProcess::Clock::now() + duration;
 }
+
+#ifdef __linux__
+class ScopedClosedStdin final {
+ public:
+  ScopedClosedStdin() {
+    saved_ = fcntl(STDIN_FILENO, F_DUPFD_CLOEXEC, STDERR_FILENO + 1);
+    if (saved_ < 0 && errno != EBADF) {
+      throw std::runtime_error("could not preserve stdin for descriptor collision test");
+    }
+    (void)close(STDIN_FILENO);
+  }
+  ~ScopedClosedStdin() {
+    if (saved_ >= 0) {
+      (void)dup2(saved_, STDIN_FILENO);
+      (void)close(saved_);
+    }
+  }
+
+  ScopedClosedStdin(const ScopedClosedStdin&) = delete;
+  ScopedClosedStdin& operator=(const ScopedClosedStdin&) = delete;
+
+ private:
+  int saved_ = -1;
+};
+
+bool process_is_running(pid_t process_id) {
+  std::ifstream input("/proc/" + std::to_string(process_id) + "/stat");
+  std::string stat;
+  if (!std::getline(input, stat)) return false;
+  const auto closing_name = stat.rfind(')');
+  if (closing_name == std::string::npos || closing_name + 2 >= stat.size()) return true;
+  const char state = stat[closing_name + 2];
+  return state != 'Z' && state != 'X';
+}
+#endif
 
 ChildProcessConfig config_for(const std::string& child, const std::string& guard,
                               std::vector<std::string> arguments = {},
@@ -79,6 +122,53 @@ void test_launcher_thread_exit_does_not_kill_child(const std::string& child,
       "{\"protocol_version\":1,\"type\":\"shutdown_ack\"}",
       after(3s), 100ms);
 }
+
+#ifdef __linux__
+void test_closed_stdin_does_not_clobber_child_pipes(const std::string& child,
+                                                    const std::string& guard) {
+  std::unique_ptr<IpcChildProcess> process;
+  {
+    ScopedClosedStdin closed_stdin;
+    process = IpcChildProcess::launch(config_for(child, guard));
+  }
+  process->send_frame("standard-descriptor-collision", after(2s));
+  require(process->receive_frame(after(2s)) == "standard-descriptor-collision",
+          "closed parent stdin clobbered the child's remapped standard descriptors");
+  process->graceful_shutdown(
+      "{\"protocol_version\":1,\"type\":\"shutdown\"}",
+      "{\"protocol_version\":1,\"type\":\"shutdown_ack\"}",
+      after(3s), 100ms);
+}
+
+void test_guard_exit_does_not_skip_descendant_cleanup(const std::string& child,
+                                                     const std::string& guard) {
+  auto process = IpcChildProcess::launch(
+      config_for(child, guard, {"--grandchild", "--ignore-shutdown"}));
+  for (int attempt = 0; attempt < 200; ++attempt) {
+    if (process->stderr_snapshot().find("grandchild_pid=") != std::string::npos) break;
+    std::this_thread::sleep_for(5ms);
+  }
+  const auto diagnostics = process->stderr_snapshot();
+  const auto marker = diagnostics.find("grandchild_pid=");
+  require(marker != std::string::npos, "fake engine did not start its test grandchild");
+  const auto grandchild = static_cast<pid_t>(
+      std::stol(diagnostics.substr(marker + std::string("grandchild_pid=").size())));
+
+  require(kill(static_cast<pid_t>(process->child_process_id()), SIGKILL) == 0,
+          "could not terminate only the process guard in the fault-injection test");
+  int exit_code = -1;
+  require(process->wait_for_exit(after(2s), exit_code),
+          "parent did not observe the process guard exit");
+  process->terminate_tree(50ms);
+  require(process->tree_cleared(),
+          "guard exit caused process-tree cleanup to be skipped");
+  for (int attempt = 0; attempt < 200 && process_is_running(grandchild); ++attempt) {
+    std::this_thread::sleep_for(5ms);
+  }
+  require(!process_is_running(grandchild),
+          "descendant remained active after cleanup of an independently killed guard");
+}
+#endif
 
 void test_partial_frame_io(const std::string& child, const std::string& guard) {
   auto process = IpcChildProcess::launch(
@@ -269,6 +359,10 @@ int main(int argc, char** argv) {
     const std::string child = argv[1];
     const std::string guard = argc > 2 ? argv[2] : std::string{};
     test_launcher_thread_exit_does_not_kill_child(child, guard);
+#ifdef __linux__
+    test_closed_stdin_does_not_clobber_child_pipes(child, guard);
+    test_guard_exit_does_not_skip_descendant_cleanup(child, guard);
+#endif
     test_persistent_requests_and_normal_shutdown(child, guard);
     test_partial_frame_io(child, guard);
     test_cancel_during_search_and_late_terminal(child, guard);
