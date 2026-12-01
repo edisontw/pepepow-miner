@@ -177,7 +177,12 @@ def main():
             pid_file = os.path.join(directory, "fake-cli.pid")
             process = launch_suspended_in_job(gui, fake_cli, pid_file, job)
             deadline = time.monotonic() + 8.0
-            while time.monotonic() < deadline and not os.path.exists(pid_file + ".grandchild"):
+            # The grandchild publishes its PID before the fake CLI publishes its
+            # own. Wait for both files so the startup assertion cannot race the
+            # second write on a loaded Windows runner.
+            while time.monotonic() < deadline and not (
+                    os.path.exists(pid_file) and
+                    os.path.exists(pid_file + ".grandchild")):
                 if kernel32.WaitForSingleObject(process.hProcess, 0) == WAIT_OBJECT_0:
                     raise RuntimeError("GUI exited before nested-job process tree started")
                 time.sleep(0.05)
