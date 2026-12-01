@@ -1,0 +1,36 @@
+cmake_minimum_required(VERSION 3.20)
+project(pepepow_v014_ipc_contract LANGUAGES CXX)
+
+include(CTest)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+
+add_executable(test_cuda_engine_ipc_frame
+  ../test_cuda_engine_ipc_frame.cpp)
+target_compile_features(test_cuda_engine_ipc_frame PRIVATE cxx_std_20)
+target_include_directories(test_cuda_engine_ipc_frame PRIVATE ../../include)
+
+add_executable(fake_cuda_persistent_child
+  ../fake_cuda_persistent_child.cpp)
+target_compile_features(fake_cuda_persistent_child PRIVATE cxx_std_20)
+target_include_directories(fake_cuda_persistent_child PRIVATE ../../include)
+
+if(MSVC)
+  target_compile_options(test_cuda_engine_ipc_frame PRIVATE /W4 /WX)
+  target_compile_options(fake_cuda_persistent_child PRIVATE /W4 /WX)
+else()
+  target_compile_options(test_cuda_engine_ipc_frame PRIVATE
+    -Wall -Wextra -Werror -pedantic)
+  target_compile_options(fake_cuda_persistent_child PRIVATE
+    -Wall -Wextra -Werror -pedantic)
+endif()
+
+if(BUILD_TESTING)
+  add_test(NAME cuda_engine_ipc_frame_contract
+    COMMAND test_cuda_engine_ipc_frame)
+  set_tests_properties(cuda_engine_ipc_frame_contract PROPERTIES TIMEOUT 5)
+  add_test(NAME cuda_engine_fake_child_loopback
+    COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_LIST_DIR}/../test_cuda_engine_ipc_child.py"
+            "$<TARGET_FILE:fake_cuda_persistent_child>")
+  set_tests_properties(cuda_engine_fake_child_loopback PROPERTIES TIMEOUT 15)
+endif()
