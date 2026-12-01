@@ -1,0 +1,56 @@
+name: v0.1.4 C++ IPC transport contract
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/v014-cpp-ipc.yml'
+      - 'include/pepepow/cuda_engine_ipc_frame.hpp'
+      - 'tests/test_cuda_engine_ipc_frame.cpp'
+      - 'tests/fake_cuda_persistent_child.cpp'
+      - 'tests/test_cuda_engine_ipc_child.py'
+      - 'tests/v014_ipc/CMakeLists.txt'
+      - 'tools/v014_mock_ipc/protocol.py'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/v014-cpp-ipc.yml'
+      - 'include/pepepow/cuda_engine_ipc_frame.hpp'
+      - 'tests/test_cuda_engine_ipc_frame.cpp'
+      - 'tests/fake_cuda_persistent_child.cpp'
+      - 'tests/test_cuda_engine_ipc_child.py'
+      - 'tests/v014_ipc/CMakeLists.txt'
+      - 'tools/v014_mock_ipc/protocol.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  ipc-contract:
+    name: ${{ matrix.os }} C++ IPC framing and fake child
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Configure GPU-free IPC contract project
+        run: cmake -S tests/v014_ipc -B build/v014-ipc -DCMAKE_BUILD_TYPE=Debug
+
+      - name: Build frame codec and fake child
+        run: cmake --build build/v014-ipc --config Debug --parallel 2
+
+      - name: Run focused transport and child tests
+        run: ctest --test-dir build/v014-ipc -C Debug --output-on-failure
