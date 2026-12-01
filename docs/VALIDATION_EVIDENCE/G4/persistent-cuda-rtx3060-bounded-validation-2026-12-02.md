@@ -1,8 +1,8 @@
 # Persistent CUDA RTX 3060 bounded validation and paired profile
 
-**Recorded:** 2026-12-02 (Asia/Taipei)  
-**Main:** `4b825db66d44db60f998649e6e35776a00aadb92` (PR #78 merge commit)  
-**Candidate:** `f5ae27fee1fb22db0ab53630993eaac2bc93d8cd` on `codex/v014-persistent-cuda-child-20261201`  
+**Recorded:** 2026-12-02 (Asia/Taipei)
+**Main:** `4b825db66d44db60f998649e6e35776a00aadb92` (PR #78 merge commit)
+**Candidate:** `f5ae27fee1fb22db0ab53630993eaac2bc93d8cd` on `codex/v014-persistent-cuda-child-20261201`
 **Scope:** Local build, localhost-only fixtures, and owner-machine RTX 3060 checks. No public pool was contacted.
 
 ## Build environment and test results
