@@ -19,7 +19,15 @@ class PersistentEngineSession::Impl final {
         state_(engine_instance_id_),
         restart_budget_(config_.maximum_restarts,
                         config_.initial_restart_delay,
-                        config_.maximum_restart_delay) {}
+                        config_.maximum_restart_delay) {
+    if (config_.maximum_restarts != 0 &&
+        engine_instance_id_.size() + 2U +
+                std::to_string(config_.maximum_restarts).size() >
+            kMaxEngineInstanceIdBytes) {
+      throw ProtocolError(
+          "engine instance ID leaves insufficient room for bounded restart suffixes");
+    }
+  }
 
   void start(Deadline deadline) {
     std::shared_ptr<IpcChildProcess> child(IpcChildProcess::launch(config_.child_process));

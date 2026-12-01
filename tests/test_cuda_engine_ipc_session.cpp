@@ -295,6 +295,32 @@ void test_handshake_and_correlation_fail_closed(const std::string& engine,
   failed_engine->stop();
 }
 
+void test_restart_identity_capacity_is_validated_before_launch(
+    const std::string& engine, const std::string& guard) {
+  const auto counter = std::filesystem::temp_directory_path() /
+      ("pepepow-ipc-long-engine-id-" +
+       std::to_string(PersistentEngineSession::Clock::now().time_since_epoch().count()) +
+       ".txt");
+  std::filesystem::remove(counter);
+  auto config = config_for(engine, guard,
+                           {"--fail-second-ready", counter.string()}, 1);
+  config.engine_instance_id =
+      std::string(kMaxEngineInstanceIdBytes - 2U, 'x');
+  bool rejected = false;
+  std::unique_ptr<PersistentEngineSession> session;
+  try {
+    session = PersistentEngineSession::launch(std::move(config), after(2s));
+  } catch (const ProtocolError&) {
+    rejected = true;
+  }
+  if (session) session->stop();
+  require(rejected,
+          "restart configuration without suffix capacity was accepted at launch");
+  require(!std::filesystem::exists(counter),
+          "invalid restart identity launched a child before validation");
+  std::filesystem::remove(counter);
+}
+
 void test_child_crash_bounded_restart_and_budget(const std::string& engine,
                                                 const std::string& guard) {
   auto session = PersistentEngineSession::launch(
@@ -486,6 +512,8 @@ int main(int argc, char** argv) {
     test_stop_fences_candidate_after_generation_callback(engine, guard);
     std::cerr << "session test: handshake and correlation failures\n";
     test_handshake_and_correlation_fail_closed(engine, guard);
+    std::cerr << "session test: restart identity capacity\n";
+    test_restart_identity_capacity_is_validated_before_launch(engine, guard);
     std::cerr << "session test: crash recovery and restart budget\n";
     test_child_crash_bounded_restart_and_budget(engine, guard);
     std::cerr << "session test: retries after failed handshake\n";
