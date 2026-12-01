@@ -211,11 +211,11 @@ void test_one_in_flight_cancel_and_late_result_fencing() {
   require(cancelled_result.kind == CompletionKind::CancelledResultDiscarded &&
               cancelled_result.candidates.empty(),
           "late successful result after cancellation was not discarded");
-  require(!supervisor.accept_cancel_ack(CancelAck{"engine-a", 10}),
-          "late duplicate cancellation acknowledgement was not benign");
 
   const auto second = request(11, 4, 10);
   supervisor.begin(second);
+  require(!supervisor.accept_cancel_ack(CancelAck{"engine-a", 10}),
+          "late cancellation acknowledgement failed after the next request began");
   const auto stale = supervisor.finish(complete_for(second), 4, 11);
   require(stale.kind == CompletionKind::StaleDiscarded && stale.candidates.empty(),
           "result from an old job generation was not discarded");

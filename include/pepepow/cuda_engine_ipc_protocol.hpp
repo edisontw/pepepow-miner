@@ -943,8 +943,8 @@ class OneInFlightSearch final {
     if (ack.engine_instance_id != engine_instance_id_) {
       throw ProtocolError("cancel acknowledgement engine identity mismatch");
     }
+    if (last_terminal_had_cancel_ && ack.request_id == last_terminal_request_id_) return false;
     if (!active_) {
-      if (last_terminal_had_cancel_ && ack.request_id == last_terminal_request_id_) return false;
       throw ProtocolError("cancel acknowledgement has no matching request");
     }
     if (ack.request_id != active_->request_id() || !cancellation_requested_) {
