@@ -5,7 +5,9 @@ on:
     paths:
       - '.github/workflows/v014-cpp-ipc.yml'
       - 'include/pepepow/cuda_engine_ipc_frame.hpp'
+      - 'include/pepepow/cuda_engine_ipc_protocol.hpp'
       - 'tests/test_cuda_engine_ipc_frame.cpp'
+      - 'tests/test_cuda_engine_ipc_protocol.cpp'
       - 'tests/fake_cuda_persistent_child.cpp'
       - 'tests/test_cuda_engine_ipc_child.py'
       - 'tests/v014_ipc/CMakeLists.txt'
@@ -15,7 +17,9 @@ on:
     paths:
       - '.github/workflows/v014-cpp-ipc.yml'
       - 'include/pepepow/cuda_engine_ipc_frame.hpp'
+      - 'include/pepepow/cuda_engine_ipc_protocol.hpp'
       - 'tests/test_cuda_engine_ipc_frame.cpp'
+      - 'tests/test_cuda_engine_ipc_protocol.cpp'
       - 'tests/fake_cuda_persistent_child.cpp'
       - 'tests/test_cuda_engine_ipc_child.py'
       - 'tests/v014_ipc/CMakeLists.txt'
