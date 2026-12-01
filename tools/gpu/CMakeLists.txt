@@ -392,6 +392,24 @@ if(PEPEPOW_CUDA_TRANSFORM_DIAGNOSTICS)
       IMPORTED_LOCATION "${_pepepow_digest_oracle}")
 
     if(PEPEPOW_CUDA_BOUNDED_SEARCH_TESTS)
+      find_package(Git REQUIRED)
+      get_filename_component(_pepepow_miner_source_root
+        "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
+      execute_process(
+        COMMAND "${GIT_EXECUTABLE}" -C "${_pepepow_miner_source_root}"
+          rev-parse --verify HEAD
+        RESULT_VARIABLE _pepepow_miner_revision_status
+        OUTPUT_VARIABLE _pepepow_miner_revision
+        ERROR_VARIABLE _pepepow_miner_revision_error
+        OUTPUT_STRIP_TRAILING_WHITESPACE)
+      if(NOT _pepepow_miner_revision_status EQUAL 0 OR
+         NOT _pepepow_miner_revision MATCHES "^[0-9a-fA-F]+$")
+        message(FATAL_ERROR
+          "Could not identify the miner source revision for the CUDA cache identity: ${_pepepow_miner_revision_error}")
+      endif()
+      set(_pepepow_cuda_build_id
+        "${_pepepow_miner_revision}-cuda${PEPEPOW_CUDA_TOOLKIT_RELEASE}-sm${PEPEPOW_CUDA_TEST_ARCHITECTURE}")
+
       add_executable(pepepow-cuda-slow-oracle-proxy
         ../../tests/cuda_slow_oracle_proxy.cpp)
       target_compile_features(pepepow-cuda-slow-oracle-proxy PRIVATE cxx_std_17)
@@ -402,7 +420,8 @@ if(PEPEPOW_CUDA_TRANSFORM_DIAGNOSTICS)
       target_include_directories(pepepow-cuda-hoohash-search PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/../../include")
       target_compile_definitions(pepepow-cuda-hoohash-search PRIVATE
-        PEPEPOW_CUDA_BOUNDED_SEARCH_ENGINE=1)
+        PEPEPOW_CUDA_BOUNDED_SEARCH_ENGINE=1
+        "PEPEPOW_CUDA_BUILD_ID=\"${_pepepow_cuda_build_id}\"")
       target_compile_options(pepepow-cuda-hoohash-search PRIVATE
         "$<$<COMPILE_LANGUAGE:CUDA>:--fmad=false>"
         "$<$<COMPILE_LANGUAGE:CUDA>:--ftz=false>"
@@ -423,6 +442,19 @@ if(PEPEPOW_CUDA_TRANSFORM_DIAGNOSTICS)
                 --evidence-dir
                 "${CMAKE_CURRENT_BINARY_DIR}/cuda-bounded-search-evidence")
       set_tests_properties(cuda_hoohash_bounded_search_core_recheck
+        PROPERTIES
+          TIMEOUT 180
+          ENVIRONMENT_MODIFICATION
+            "PATH=path_list_prepend:${_pepepow_transform_compiler_dir};PATH=path_list_prepend:${CUDAToolkit_BIN_DIR}")
+
+      add_test(NAME cuda_hoohash_persistent_search_cache_contract
+        COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/test_cuda_persistent_search.py"
+                --engine "$<TARGET_FILE:pepepow-cuda-hoohash-search>"
+                --oracle "${_pepepow_digest_oracle}"
+                --evidence-dir
+                "${CMAKE_CURRENT_BINARY_DIR}/cuda-persistent-search-evidence")
+      set_tests_properties(cuda_hoohash_persistent_search_cache_contract
         PROPERTIES
           TIMEOUT 180
           ENVIRONMENT_MODIFICATION

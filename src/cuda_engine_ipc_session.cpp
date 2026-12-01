@@ -67,7 +67,16 @@ class PersistentEngineSession::Impl final {
     }
     if (send_failure) {
       terminate_noexcept(child);
-      std::rethrow_exception(send_failure);
+      try {
+        std::rethrow_exception(send_failure);
+      } catch (const std::exception& error) {
+        const auto child_diagnostics = child->stderr_snapshot();
+        if (!child_diagnostics.empty()) {
+          throw ProcessError(std::string(error.what()) +
+                             "; child stderr: " + child_diagnostics);
+        }
+        throw;
+      }
     }
 
     try {
@@ -108,6 +117,14 @@ class PersistentEngineSession::Impl final {
         }
         throw ProtocolError("unexpected engine message while search was in flight");
       }
+    } catch (const std::exception& error) {
+      terminate_noexcept(child);
+      const auto child_diagnostics = child->stderr_snapshot();
+      if (!child_diagnostics.empty()) {
+        throw ProcessError(std::string(error.what()) +
+                           "; child stderr: " + child_diagnostics);
+      }
+      throw;
     } catch (...) {
       terminate_noexcept(child);
       throw;

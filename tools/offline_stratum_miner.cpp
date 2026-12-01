@@ -4,6 +4,7 @@
 #include "pepepow/json_number.hpp"
 #ifdef PEPEPOW_ENABLE_CUDA_PROCESS_SEARCH
 #include "pepepow/cuda_search_engine.hpp"
+#include "pepepow/cuda_persistent_search_engine.hpp"
 #endif
 #include "pepepow/offline_stratum_search.hpp"
 #include "pepepow/stratum_nonce_cursor.hpp"
@@ -118,10 +119,12 @@ struct Options {
   bool live_pool = false;
   bool continuous = false;
   bool cuda_device = false;
+  std::string_view cuda_engine_mode = "one-shot";
   std::uint32_t max_runtime_seconds = 0;
   std::uint32_t submit_interval_ms = 250;
   std::filesystem::path cuda_engine;
   std::filesystem::path cuda_cpu_oracle;
+  std::filesystem::path cuda_process_guard;
   std::filesystem::path stop_file;
   std::optional<pepepow::socket_io::StratumTcpEndpoint> endpoint;
   std::optional<pepepow::socket_io::StratumTcpEndpoint> fallback_endpoint;
@@ -291,6 +294,8 @@ bool parse_live_options(int argc, char** argv, Options& options) {
   bool saw_cuda_engine = false;
   bool saw_cuda_oracle = false;
   bool saw_cuda_batch = false;
+  bool saw_cuda_engine_mode = false;
+  bool saw_cuda_process_guard = false;
 #endif
   bool saw_retries = false;
   bool saw_scale = false;
@@ -375,6 +380,15 @@ bool parse_live_options(int argc, char** argv, Options& options) {
       if (saw_cuda_batch || !decimal(value, options.cuda_batch_size) ||
           options.cuda_batch_size == 0 || options.cuda_batch_size > 256) return false;
       saw_cuda_batch = true;
+    } else if (name == "--cuda-engine-mode") {
+      if (saw_cuda_engine_mode || (value != "one-shot" && value != "persistent"))
+        return false;
+      options.cuda_engine_mode = value;
+      saw_cuda_engine_mode = true;
+    } else if (name == "--cuda-process-guard") {
+      if (saw_cuda_process_guard || value.empty()) return false;
+      options.cuda_process_guard = path_from_cli(value);
+      saw_cuda_process_guard = true;
 #endif
     } else if (name == "--threads") {
       if (saw_threads || !decimal(value, options.workers) || !options.workers ||
@@ -424,6 +438,16 @@ bool parse_live_options(int argc, char** argv, Options& options) {
     if (!std::filesystem::is_regular_file(options.cuda_engine, engine_error) ||
         !std::filesystem::is_regular_file(options.cuda_cpu_oracle, oracle_error))
       return false;
+#ifndef _WIN32
+    if (options.cuda_engine_mode == "persistent") {
+      std::error_code guard_error;
+      if (!saw_cuda_process_guard ||
+          !std::filesystem::is_regular_file(options.cuda_process_guard, guard_error))
+        return false;
+    }
+#endif
+  } else if (saw_cuda_engine_mode || saw_cuda_process_guard) {
+    return false;
   }
 #endif
   if (options.fallback_endpoint && options.endpoint &&
@@ -703,7 +727,33 @@ int mine_session(Socket socket, OfflineStratumController& controller,
                  const Options& options, Totals& totals, pepepow::CpuWorkerPool& cpu,
                  std::string_view transport, Clock::time_point runtime_deadline) {
   using namespace pepepow::socket_io;
+#ifdef PEPEPOW_ENABLE_CUDA_PROCESS_SEARCH
+  std::unique_ptr<pepepow::ICudaSearchEngine> cuda_search_engine;
+  if (options.live_pool && options.cuda_device) {
+    pepepow::CudaSearchProcessOptions cuda_options;
+    cuda_options.engine = options.cuda_engine;
+    cuda_options.cpu_oracle = options.cuda_cpu_oracle;
+    cuda_options.process_guard_executable = options.cuda_process_guard;
+    cuda_options.batch_size = options.cuda_batch_size;
+    if (options.cuda_engine_mode == "persistent") {
+      cuda_search_engine = std::make_unique<pepepow::PersistentCudaSearchEngine>(
+          cpu, std::move(cuda_options));
+    } else {
+      cuda_search_engine = std::make_unique<pepepow::OneShotCudaSearchEngine>(
+          cpu, std::move(cuda_options));
+    }
+  }
+#endif
   const auto generation = controller.session().session_generation();
+  std::atomic<std::uint64_t> current_connection_generation{generation};
+  const auto initial_job = controller.session().jobs().active();
+  std::atomic<std::uint64_t> current_job_generation{
+      initial_job ? initial_job->generation : 0U};
+  const auto publish_job_generation = [&] {
+    const auto active = controller.session().jobs().active();
+    current_job_generation.store(active ? active->generation : 0U,
+                                 std::memory_order_release);
+  };
   std::string_view failed_stage = "subscribe";
   if (!handshake(socket, controller, generation, options.login, transport,
                  runtime_deadline, failed_stage)) {
@@ -742,6 +792,7 @@ int mine_session(Socket socket, OfflineStratumController& controller,
       }
       job_wait_us += elapsed_microseconds(Clock::now() - job_wait_started);
       emit_work_received_events(incoming, controller, generation);
+      publish_job_generation();
       continue;
     }
     if (!options.live_pool && attempted_job_generation == job->generation) {
@@ -754,6 +805,7 @@ int mine_session(Socket socket, OfflineStratumController& controller,
       }
       job_wait_us += elapsed_microseconds(Clock::now() - job_wait_started);
       emit_work_received_events(incoming, controller, generation);
+      publish_job_generation();
       continue;
     }
 
@@ -838,14 +890,6 @@ int mine_session(Socket socket, OfflineStratumController& controller,
     const auto search_deadline = options.live_pool ? runtime_deadline :
         (std::min)(search_started + std::chrono::milliseconds(options.timeout_ms), runtime_deadline);
 #ifdef PEPEPOW_ENABLE_CUDA_PROCESS_SEARCH
-    std::unique_ptr<pepepow::ICudaSearchEngine> cuda_search_engine;
-    if (options.live_pool && options.cuda_device) {
-      pepepow::CudaSearchProcessOptions cuda_options;
-      cuda_options.engine = options.cuda_engine;
-      cuda_options.cpu_oracle = options.cuda_cpu_oracle;
-      cuda_options.batch_size = options.cuda_batch_size;
-      cuda_search_engine = std::make_unique<pepepow::OneShotCudaSearchEngine>(cpu, std::move(cuda_options));
-    }
     const auto work_connection_generation = generation;
     const auto work_job_generation = job->generation;
 #endif
@@ -859,7 +903,8 @@ int mine_session(Socket socket, OfflineStratumController& controller,
           }
           const pepepow::CudaSearchWorkSnapshot snapshot{
               header, target, batch_start, batch_count,
-              work_connection_generation, work_job_generation};
+              work_connection_generation, work_job_generation, job->id,
+              &current_connection_generation, &current_job_generation};
           const auto cuda_process_started = Clock::now();
           auto result = cuda_search_engine->search(
               snapshot,
@@ -914,6 +959,7 @@ int mine_session(Socket socket, OfflineStratumController& controller,
         break;
       }
       emit_work_received_events(incoming, controller, generation);
+      publish_job_generation();
       if (!controller.session().jobs().can_submit(*job)) {
         cancel.store(true, std::memory_order_release);
         event("search_cancel_requested", "\"job_id\":" + json_quote(job->id));
@@ -1071,6 +1117,7 @@ int mine_session(Socket socket, OfflineStratumController& controller,
         break;
       }
       emit_work_received_events(incoming, controller, generation);
+      publish_job_generation();
       if (!controller.session().jobs().can_submit(*job)) break;
     }
     if (stop_requested) break;
@@ -1193,6 +1240,7 @@ int mine_session(Socket socket, OfflineStratumController& controller,
           break;
         }
         emit_work_received_events(incoming, controller, generation);
+        publish_job_generation();
         if (!controller.session().jobs().can_submit(*job)) {
           candidate_stale = true;
           break;
@@ -1292,6 +1340,7 @@ int mine_session(Socket socket, OfflineStratumController& controller,
         break;
       }
       emit_work_received_events(incoming, controller, generation);
+      publish_job_generation();
       if (incoming.shares_accepted) {
         const auto response_wait_us = elapsed_microseconds(Clock::now() - response_wait_started);
         event("submit_response", "\"outcome\":\"accepted\",\"share_correlation_id\":\"" +
@@ -1633,6 +1682,7 @@ int main(int argc, char** argv) {
                  "      [--stop-file PATH]\n"
                  "      [--device cpu|cuda --cuda-engine PATH --cpu-oracle PATH]\n"
                  "      [--cuda-batch-size 1..256]\n"
+                 "      [--cuda-engine-mode one-shot|persistent] [--cuda-process-guard PATH]\n"
                  "Continuous mode runs until --stop-file, Ctrl+C, or an unrecoverable error; it has no share or time cap.\n"
                  "CUDA candidates are checked again by the pinned-Core CPU path.\n"
                  "--login-env reads the login from the named environment variable and never logs its value.\n"

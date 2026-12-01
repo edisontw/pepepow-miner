@@ -436,6 +436,7 @@ inline std::vector<std::string> make_cuda_search_arguments(
 struct CudaSearchProcessOptions {
   std::filesystem::path engine;
   std::filesystem::path cpu_oracle;
+  std::filesystem::path process_guard_executable;
   std::uint32_t batch_size = 128;
   std::uint32_t timeout_ms = max_search_timeout_ms;
   std::vector<std::string> engine_prefix_arguments;

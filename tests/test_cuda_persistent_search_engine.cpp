@@ -1,0 +1,207 @@
+#include "pepepow/cuda_persistent_search_engine.hpp"
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <thread>
+
+extern "C" void hoohashv110(const void*, std::size_t, std::uint8_t output[32]) {
+  std::fill_n(output, 32U, 0U);
+}
+
+namespace {
+
+using namespace std::chrono_literals;
+
+void require(bool condition, const char* message) {
+  if (!condition) throw std::runtime_error(message);
+}
+
+std::filesystem::path counter_path() {
+  return std::filesystem::temp_directory_path() /
+      ("pepepow-persistent-adapter-starts-" +
+       std::to_string(pepepow::SearchClock::now().time_since_epoch().count()) + ".txt");
+}
+
+pepepow::CudaSearchProcessOptions options_for(
+    const std::filesystem::path& engine,
+    const std::filesystem::path& counter,
+    int argc, char** argv,
+    bool mismatch_digest = false,
+    bool wait_for_cancel = true,
+    std::uint32_t delay_search_ms = 0U) {
+  pepepow::CudaSearchProcessOptions options;
+  options.engine = engine;
+  options.cpu_oracle = "synthetic-test-oracle";
+  options.batch_size = 8U;
+  options.cancellation_grace = 1s;
+  options.engine_prefix_arguments = {"--candidate-on-search"};
+  if (mismatch_digest)
+    options.engine_prefix_arguments.push_back("--mismatch-candidate-digest");
+  else if (wait_for_cancel)
+    options.engine_prefix_arguments.push_back("--wait-for-cancel");
+  if (delay_search_ms != 0U) {
+    options.engine_prefix_arguments.push_back("--delay-search-ms");
+    options.engine_prefix_arguments.push_back(std::to_string(delay_search_ms));
+  }
+  options.engine_prefix_arguments.push_back("--fail-second-ready");
+  options.engine_prefix_arguments.push_back(counter.string());
+#ifndef _WIN32
+  require(argc >= 3, "POSIX test requires the process guard argument");
+  options.process_guard_executable = argv[2];
+#else
+  (void)argc;
+  (void)argv;
+#endif
+  return options;
+}
+
+pepepow::CudaSearchWorkSnapshot work_for(std::uint32_t nonce) {
+  pepepow::Header header{};
+  header[0] = 0x71U;
+  pepepow::Digest target{};
+  target.fill(0xffU);
+  return pepepow::CudaSearchWorkSnapshot{
+      header, target, nonce, 1U, 4U, 9U, "persistent-adapter-job"};
+}
+
+void persistent_session_reuses_child_and_rechecks_candidates(
+    const std::filesystem::path& fake_engine,
+    const std::filesystem::path& counter, int argc, char** argv) {
+  pepepow::CpuWorkerPool cpu(1U);
+  {
+    pepepow::PersistentCudaSearchEngine engine(
+        cpu, options_for(fake_engine, counter, argc, argv));
+    require(engine.engine_kind() == "cuda-persistent-process",
+            "persistent engine identity must be stable");
+
+    std::atomic_bool cancel{false};
+    std::jthread cancel_after_delay([&](std::stop_token stop) {
+      std::this_thread::sleep_for(30ms);
+      if (!stop.stop_requested()) cancel.store(true, std::memory_order_release);
+    });
+    const auto cancelled = engine.search(
+        work_for(10U), pepepow::SearchClock::now() + 2s, &cancel);
+    cancel_after_delay.request_stop();
+    require(cancelled.status == pepepow::SearchStatus::Cancelled,
+            "a bounded cancel must return without publishing candidates");
+
+    const auto first = engine.search(
+        work_for(11U), pepepow::SearchClock::now() + 2s);
+    const auto second = engine.search(
+        work_for(12U), pepepow::SearchClock::time_point::max());
+    require(first.status == pepepow::SearchStatus::Found && first.candidate &&
+                first.candidate->nonce == 11U && first.candidate->digest[0] == 0U,
+            "first persistent candidate must pass the parent full-digest recheck");
+    require(second.status == pepepow::SearchStatus::Found && second.candidate &&
+                second.candidate->nonce == 12U,
+            "second persistent candidate must pass the parent full-digest recheck");
+  }
+  std::ifstream counter_input(counter);
+  unsigned starts = 0U;
+  counter_input >> starts;
+  require(starts == 1U,
+          "three requests must reuse one child instead of launching a second process");
+  std::error_code ignored;
+  std::filesystem::remove(counter, ignored);
+}
+
+void mismatched_candidate_digest_is_rejected(
+    const std::filesystem::path& fake_engine,
+    const std::filesystem::path& counter, int argc, char** argv) {
+  pepepow::CpuWorkerPool cpu(1U);
+  pepepow::PersistentCudaSearchEngine engine(
+      cpu, options_for(fake_engine, counter, argc, argv, true));
+  const auto result = engine.search(
+      work_for(33U), pepepow::SearchClock::now() + 2s);
+  require(result.status == pepepow::SearchStatus::Invalid && !result.candidate,
+          "parent full-digest mismatch must discard a persistent device candidate");
+  std::error_code ignored;
+  std::filesystem::remove(counter, ignored);
+}
+
+void changed_job_generation_discards_late_result(
+    const std::filesystem::path& fake_engine,
+    const std::filesystem::path& counter, int argc, char** argv) {
+  pepepow::CpuWorkerPool cpu(1U);
+  pepepow::PersistentCudaSearchEngine engine(
+      cpu, options_for(fake_engine, counter, argc, argv, false, false, 100U));
+  auto work = work_for(21U);
+  std::atomic<std::uint64_t> current_connection{4U};
+  std::atomic<std::uint64_t> current_job{9U};
+  const pepepow::CudaSearchWorkSnapshot fenced_work{
+      work.header, work.target_le, work.nonce_start, work.nonce_count,
+      work.connection_generation, work.job_generation, work.job_id,
+      &current_connection, &current_job};
+  std::jthread advance_generation([&](std::stop_token stop) {
+    std::this_thread::sleep_for(20ms);
+    if (!stop.stop_requested()) current_job.store(10U, std::memory_order_release);
+  });
+  const auto result = engine.search(
+      fenced_work, pepepow::SearchClock::now() + 2s);
+  advance_generation.request_stop();
+  require(result.status == pepepow::SearchStatus::Cancelled && !result.candidate,
+          "late candidates must be discarded after a job generation transition");
+  std::error_code ignored;
+  std::filesystem::remove(counter, ignored);
+}
+
+void native_cuda_child_adapter_roundtrip(
+    const std::filesystem::path& engine_path,
+    const std::filesystem::path& oracle_path) {
+  pepepow::CpuWorkerPool cpu(1U);
+  pepepow::CudaSearchProcessOptions options;
+  options.engine = engine_path;
+  options.cpu_oracle = oracle_path;
+  options.batch_size = 128U;
+  pepepow::PersistentCudaSearchEngine engine(cpu, std::move(options));
+
+  pepepow::Header header{};
+  pepepow::Digest target{};
+  for (std::uint32_t request = 0U; request < 8U; ++request) {
+    const pepepow::CudaSearchWorkSnapshot work{
+        header, target, 123U + request * 512U, 512U,
+        10U, 1U, "native-adapter-probe"};
+    std::string diagnostic;
+    pepepow::CudaSearchProcessTimings timings;
+    const auto result = engine.search(
+        work, pepepow::SearchClock::now() + 30s, nullptr, &diagnostic, &timings);
+    require(result.status == pepepow::SearchStatus::Exhausted && result.hashes == 512U,
+            diagnostic.empty() ?
+                "native CUDA child adapter did not complete a bounded nonce range" :
+                diagnostic.c_str());
+  }
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  try {
+    require(argc >= 2, "test requires the fake persistent engine path");
+    const std::filesystem::path fake_engine(argv[1]);
+    const auto reuse_counter = counter_path();
+    persistent_session_reuses_child_and_rechecks_candidates(
+        fake_engine, reuse_counter, argc, argv);
+    mismatched_candidate_digest_is_rejected(
+        fake_engine, counter_path(), argc, argv);
+    changed_job_generation_discards_late_result(
+        fake_engine, counter_path(), argc, argv);
+    if (argc >= 4) {
+      native_cuda_child_adapter_roundtrip(argv[2], argv[3]);
+      std::cout << "native CUDA child adapter roundtrip passed\n";
+    }
+    std::cout << "persistent CUDA search adapter contract passed\n";
+    return 0;
+  } catch (const std::exception& error) {
+    std::cerr << "persistent CUDA search adapter contract failed: "
+              << error.what() << '\n';
+    return 1;
+  }
+}

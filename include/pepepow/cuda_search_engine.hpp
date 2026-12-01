@@ -2,6 +2,7 @@
 
 #include "pepepow/cuda_search_process.hpp"
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -12,11 +13,11 @@
 
 namespace pepepow {
 
-// Foundation only: this interface currently has a one-shot adapter and does not
-// add persistent execution or change engine selection.
+// Common interface for the default one-shot process and the explicit
+// persistent-process follow-up. Engine selection remains opt-in at the caller.
 // An owned snapshot separates engine work from mutable Stratum/controller state.
-// Generations are carried for persistent engines; the one-shot adapter does not
-// need to interpret them because its result is synchronously joined by the caller.
+// Persistent engines use generations to fence stale results. The one-shot
+// adapter is synchronously joined by its caller and does not interpret them.
 struct CudaSearchWorkSnapshot final {
   const Header header{};
   const Digest target_le{};
@@ -24,6 +25,9 @@ struct CudaSearchWorkSnapshot final {
   const std::uint32_t nonce_count = 0;
   const std::uint64_t connection_generation = 0;
   const std::uint64_t job_generation = 0;
+  const std::string job_id{};
+  const std::atomic<std::uint64_t>* current_connection_generation = nullptr;
+  const std::atomic<std::uint64_t>* current_job_generation = nullptr;
 };
 
 class ICudaSearchEngine {

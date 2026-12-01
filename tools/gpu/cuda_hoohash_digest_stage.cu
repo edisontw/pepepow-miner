@@ -7,21 +7,34 @@
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <fcntl.h>
+#include <io.h>
 #else
 #include <fcntl.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
+#include <atomic>
 #include <algorithm>
 #include <array>
 #include <cerrno>
 #include <chrono>
 #include <csignal>
+#include <condition_variable>
 #include <cstdlib>
 #include <filesystem>
+#include <mutex>
+#include <optional>
+#include <sstream>
 #include <thread>
+#include <variant>
 #include <limits>
+#include "pepepow/cuda_matrix_cache_key.hpp"
+#include "pepepow/cuda_engine_ipc_frame.hpp"
+#include "pepepow/cuda_engine_ipc_protocol.hpp"
+#include "pepepow/bounded_cpu_search.hpp"
+#include "pepepow/cuda_search_result_decoder.hpp"
 #include "pepepow/uint256_target.h"
 #endif
 #include <charconv>
@@ -740,11 +753,14 @@ constexpr std::uint64_t kNonceSpaceSize = std::uint64_t{1} << 32U;
 constexpr std::uint32_t kMaximumSearchTimeoutMs = 60000U;
 volatile std::sig_atomic_t g_search_cancel_requested = 0;
 std::string g_search_cancel_file;
+std::atomic_bool *g_search_cancel_atomic = nullptr;
 
 void requestSearchCancellation(int) { g_search_cancel_requested = 1; }
 
 bool searchCancellationRequested() {
   if (g_search_cancel_requested != 0) return true;
+  if (g_search_cancel_atomic != nullptr &&
+      g_search_cancel_atomic->load(std::memory_order_acquire)) return true;
   if (g_search_cancel_file.empty()) return false;
   std::error_code error;
   const bool exists = std::filesystem::exists(g_search_cancel_file, error);
@@ -752,7 +768,10 @@ bool searchCancellationRequested() {
 }
 
 const char *searchCancellationReason() {
-  return g_search_cancel_requested != 0 ? "signal" : "cancel_file";
+  if (g_search_cancel_requested != 0) return "signal";
+  if (g_search_cancel_atomic != nullptr &&
+      g_search_cancel_atomic->load(std::memory_order_acquire)) return "cancelled";
+  return "cancel_file";
 }
 
 std::uint32_t readLittleEndian32Host(const std::uint8_t *data) {
@@ -897,6 +916,10 @@ struct SearchDeviceBuffers {
   std::uint32_t *candidate_nonces = nullptr;
   std::uint8_t *candidate_digests = nullptr;
 
+  SearchDeviceBuffers() = default;
+  SearchDeviceBuffers(const SearchDeviceBuffers &) = delete;
+  SearchDeviceBuffers &operator=(const SearchDeviceBuffers &) = delete;
+
   cudaError_t allocate(std::uint32_t batch_capacity) {
     const std::size_t digest_bytes = static_cast<std::size_t>(batch_capacity) * 32U;
     cudaError_t error = cudaMalloc(reinterpret_cast<void **>(&header), 80U);
@@ -951,6 +974,17 @@ struct SearchKernelEvents {
   cudaEvent_t started = nullptr;
   cudaEvent_t finished = nullptr;
 
+  SearchKernelEvents() = default;
+  SearchKernelEvents(const SearchKernelEvents &) = delete;
+  SearchKernelEvents &operator=(const SearchKernelEvents &) = delete;
+
+  cudaError_t create() {
+    cudaError_t error = cudaEventCreate(&started);
+    if (error == cudaSuccess) error = cudaEventCreate(&finished);
+    if (error != cudaSuccess) (void)release();
+    return error;
+  }
+
   cudaError_t release() {
     cudaError_t first_error = cudaSuccess;
     if (finished != nullptr) {
@@ -967,6 +1001,134 @@ struct SearchKernelEvents {
   }
 
   ~SearchKernelEvents() { (void)release(); }
+};
+
+#ifndef PEPEPOW_CUDA_BUILD_ID
+#define PEPEPOW_CUDA_BUILD_ID "unversioned-cuda-build"
+#endif
+
+// Owns all CUDA allocations and events used by bounded search. A one-shot
+// invocation keeps this object on its stack; the persistent child retains one
+// instance across requests with a fixed batch capacity.
+class SearchDeviceResources final {
+ public:
+  SearchDeviceResources() = default;
+  SearchDeviceResources(const SearchDeviceResources &) = delete;
+  SearchDeviceResources &operator=(const SearchDeviceResources &) = delete;
+  ~SearchDeviceResources() { (void)release(); }
+
+  cudaError_t initialize(std::uint32_t batch_capacity,
+                         SearchLifecycleTimings &timings) {
+    if (initialized_) {
+      if (batch_capacity != batch_capacity_) return cudaErrorInvalidValue;
+      return cudaSetDevice(device_);
+    }
+
+    const auto elapsed_us = [](const auto &start, const auto &end) {
+      return static_cast<std::uint64_t>(std::chrono::duration_cast<
+          std::chrono::microseconds>(end - start).count());
+    };
+    int device_count = 0;
+    const auto discovery_started = std::chrono::steady_clock::now();
+    cudaError_t error = cudaGetDeviceCount(&device_count);
+    timings.cuda_device_discovery_wall_us = elapsed_us(
+        discovery_started, std::chrono::steady_clock::now());
+    if (error == cudaSuccess && device_count <= 0) error = cudaErrorNoDevice;
+    if (error != cudaSuccess) return error;
+
+    device_ = 0;
+    const auto context_started = std::chrono::steady_clock::now();
+    error = cudaSetDevice(device_);
+    if (error == cudaSuccess) error = cudaFree(nullptr);
+    timings.cuda_context_init_wall_us = elapsed_us(
+        context_started, std::chrono::steady_clock::now());
+    if (error == cudaSuccess) error = cudaGetDeviceProperties(&properties_, device_);
+    if (error == cudaSuccess) device_uuid_ = properties_.uuid;
+    if (error != cudaSuccess) return error;
+
+    const auto allocation_started = std::chrono::steady_clock::now();
+    error = buffers_.allocate(batch_capacity);
+    timings.device_buffer_allocation_wall_us = elapsed_us(
+        allocation_started, std::chrono::steady_clock::now());
+    const auto event_creation_started = std::chrono::steady_clock::now();
+    if (error == cudaSuccess) error = events_.create();
+    timings.cuda_event_creation_wall_us = elapsed_us(
+        event_creation_started, std::chrono::steady_clock::now());
+    if (error != cudaSuccess) {
+      (void)release();
+      return error;
+    }
+
+    batch_capacity_ = batch_capacity;
+    initialized_ = true;
+    return cudaSuccess;
+  }
+
+  SearchDeviceBuffers &buffers() noexcept { return buffers_; }
+  SearchKernelEvents &events() noexcept { return events_; }
+  const cudaDeviceProp &properties() const noexcept { return properties_; }
+  int device() const noexcept { return device_; }
+
+  bool matrix_cache_matches(const std::uint8_t header[pepepow::kCudaHeaderBytes],
+                            std::uint64_t connection_generation,
+                            std::uint64_t job_generation) const {
+    if (!initialized_) return false;
+    std::array<std::uint8_t, pepepow::kCudaHeaderBytes> full_header{};
+    std::copy_n(header, full_header.size(), full_header.begin());
+    return matrix_cache_.matches(pepepow::make_cuda_matrix_cache_key(
+        full_header, "hoohash-v110-cuda-fp64-v1", PEPEPOW_CUDA_BUILD_ID,
+        device_identity(), connection_generation, job_generation));
+  }
+
+  void remember_matrix(const std::uint8_t header[pepepow::kCudaHeaderBytes],
+                       std::uint64_t connection_generation,
+                       std::uint64_t job_generation) {
+    std::array<std::uint8_t, pepepow::kCudaHeaderBytes> full_header{};
+    std::copy_n(header, full_header.size(), full_header.begin());
+    matrix_cache_.remember(pepepow::make_cuda_matrix_cache_key(
+        full_header, "hoohash-v110-cuda-fp64-v1", PEPEPOW_CUDA_BUILD_ID,
+        device_identity(), connection_generation, job_generation));
+  }
+
+  void invalidate_matrix() noexcept { matrix_cache_.invalidate(); }
+
+  cudaError_t release_buffers() { return buffers_.release(); }
+  cudaError_t release_events() { return events_.release(); }
+
+  void mark_released() noexcept {
+    initialized_ = false;
+    batch_capacity_ = 0;
+    invalidate_matrix();
+  }
+
+  cudaError_t release() {
+    cudaError_t first_error = events_.release();
+    const cudaError_t buffer_error = buffers_.release();
+    if (first_error == cudaSuccess) first_error = buffer_error;
+    mark_released();
+    return first_error;
+  }
+
+ private:
+  std::string device_identity() const {
+    constexpr char digits[] = "0123456789abcdef";
+    std::string result = "cuda-device-" + std::to_string(device_) + ";uuid=";
+    result.reserve(result.size() + sizeof(device_uuid_.bytes) * 2U);
+    for (const unsigned char byte : device_uuid_.bytes) {
+      result.push_back(digits[byte >> 4U]);
+      result.push_back(digits[byte & 0x0fU]);
+    }
+    return result;
+  }
+
+  SearchDeviceBuffers buffers_;
+  SearchKernelEvents events_;
+  cudaDeviceProp properties_{};
+  cudaUUID_t device_uuid_{};
+  pepepow::CudaMatrixCacheIdentity matrix_cache_;
+  std::uint32_t batch_capacity_ = 0;
+  int device_ = 0;
+  bool initialized_ = false;
 };
 
 struct SearchCandidate {
@@ -1219,6 +1381,7 @@ void emitSearchSuccess(const char *search_status, const char *stop_reason,
                        std::uint32_t nonce_start, std::uint64_t nonce_count,
                        std::uint64_t processed_count, std::uint32_t batch_size,
                        std::uint64_t batch_count,
+                       bool matrix_cache_hit,
                        const std::vector<SearchCandidate> &candidates,
                        std::uint64_t job_prepare_us,
                        std::uint64_t gpu_kernel_us,
@@ -1271,8 +1434,10 @@ void emitSearchSuccess(const char *search_status, const char *stop_reason,
             << lifecycle_timings.device_buffer_cleanup_wall_us
             << ",\"cuda_event_cleanup_wall_us\":"
             << lifecycle_timings.cuda_event_cleanup_wall_us << '}'
-            << ",\"matrix_cache\":{\"builds\":1,\"reuses\":"
-            << (batch_count == 0U ? 0U : batch_count - 1U)
+            << ",\"matrix_cache\":{\"builds\":"
+            << (matrix_cache_hit ? 0U : 1U) << ",\"reuses\":"
+            << (matrix_cache_hit ? batch_count :
+                (batch_count == 0U ? 0U : batch_count - 1U))
             << ",\"key\":\"80-byte header with nonce bytes 76..79 zeroed\"}"
             << ",\"target_encoding\":\"little_endian_uint256\""
             << ",\"cpu_recheck\":\"pinned_core_full_digest_and_target\""
@@ -1296,9 +1461,14 @@ int runBoundedSearch(const std::uint8_t header[80],
                      const std::uint8_t target[32], std::uint32_t nonce_start,
                      std::uint64_t nonce_count, std::uint32_t batch_size,
                      std::uint32_t timeout_ms, const char *cpu_oracle_path,
-                     const char *cancel_file_path) {
+                     const char *cancel_file_path,
+                     SearchDeviceResources *retained_resources = nullptr,
+                     std::uint64_t connection_generation = 0U,
+                     std::uint64_t job_generation = 0U,
+                     std::atomic_bool *external_cancel = nullptr) {
   CoreOracleRechecker verifier(cpu_oracle_path);
-  if (!verifier.available()) {
+  const bool verifier_available = verifier.available();
+  if (!verifier_available) {
     emitSearchError(SearchError::verifier_unavailable, cudaSuccess, nonce_start,
                     nonce_count, 0U);
     return searchErrorExitCode(SearchError::verifier_unavailable);
@@ -1310,39 +1480,26 @@ int runBoundedSearch(const std::uint8_t header[80],
   std::signal(SIGBREAK, requestSearchCancellation);
 #endif
   g_search_cancel_requested = 0;
-  g_search_cancel_file = cancel_file_path;
+  g_search_cancel_file = cancel_file_path != nullptr ? cancel_file_path : "";
+  g_search_cancel_atomic = external_cancel;
 
   const auto elapsed_us = [](const auto& start, const auto& end) {
     return static_cast<std::uint64_t>(std::chrono::duration_cast<
         std::chrono::microseconds>(end - start).count());
   };
   SearchLifecycleTimings lifecycle_timings;
-
-  int device_count = 0;
-  const auto discovery_started = std::chrono::steady_clock::now();
-  cudaError_t error = cudaGetDeviceCount(&device_count);
-  lifecycle_timings.cuda_device_discovery_wall_us = elapsed_us(
-      discovery_started, std::chrono::steady_clock::now());
+  SearchDeviceResources temporary_resources;
+  SearchDeviceResources &resources = retained_resources != nullptr
+      ? *retained_resources : temporary_resources;
+  cudaError_t error = resources.initialize(batch_size, lifecycle_timings);
   if (error != cudaSuccess) {
+    resources.invalidate_matrix();
     const SearchError code = classifySearchCudaError(error);
     emitSearchError(code, error, nonce_start, nonce_count, 0U);
     return searchErrorExitCode(code);
   }
-  if (device_count <= 0) {
-    emitSearchError(SearchError::no_device, cudaErrorNoDevice, nonce_start,
-                    nonce_count, 0U);
-    return searchErrorExitCode(SearchError::no_device);
-  }
-  const auto context_started = std::chrono::steady_clock::now();
-  error = cudaSetDevice(0);
-  lifecycle_timings.cuda_context_init_wall_us = elapsed_us(
-      context_started, std::chrono::steady_clock::now());
-
-  SearchDeviceBuffers buffers;
-  const auto allocation_started = std::chrono::steady_clock::now();
-  if (error == cudaSuccess) error = buffers.allocate(batch_size);
-  lifecycle_timings.device_buffer_allocation_wall_us = elapsed_us(
-      allocation_started, std::chrono::steady_clock::now());
+  SearchDeviceBuffers &buffers = resources.buffers();
+  SearchKernelEvents &kernel_events = resources.events();
   std::uint64_t job_prepare_us = 0U;
   std::uint64_t gpu_kernel_us = 0U;
   std::uint64_t host_to_device_us = 0U;
@@ -1358,41 +1515,38 @@ int runBoundedSearch(const std::uint8_t header[80],
     error = cudaMemcpy(buffers.target, target, 32U, cudaMemcpyHostToDevice);
     host_to_device_us += elapsed_us(transfer_started, std::chrono::steady_clock::now());
   }
-  SearchKernelEvents kernel_events;
-  const auto event_creation_started = std::chrono::steady_clock::now();
-  if (error == cudaSuccess) error = cudaEventCreate(&kernel_events.started);
-  if (error == cudaSuccess) error = cudaEventCreate(&kernel_events.finished);
-  lifecycle_timings.cuda_event_creation_wall_us = elapsed_us(
-      event_creation_started, std::chrono::steady_clock::now());
   const auto prepare_started = std::chrono::steady_clock::now();
-  if (error == cudaSuccess) {
+  const bool matrix_cache_hit = resources.matrix_cache_matches(
+      header, connection_generation, job_generation);
+  if (error == cudaSuccess && !matrix_cache_hit) {
     // The zero-nonce header seed and its 32 KiB FP64 matrix are invariant for
     // this immutable job. Build once, then reuse them across every bounded batch.
     error = cudaEventRecord(kernel_events.started);
-  }
-  if (error == cudaSuccess) {
-    prepareHashInputs<<<1, 1>>>(buffers.header, nonce_start, 1U,
-                                buffers.first_passes, buffers.matrix_seed);
-    error = cudaGetLastError();
-  }
-  if (error == cudaSuccess) {
-    generateMatrix<<<1, 1>>>(buffers.matrix_seed, buffers.matrix);
-    error = cudaGetLastError();
-  }
-  if (error == cudaSuccess) error = cudaEventRecord(kernel_events.finished);
-  if (error == cudaSuccess) error = cudaEventSynchronize(kernel_events.finished);
-  if (error == cudaSuccess) {
-    float matrix_elapsed_ms = 0.0F;
-    error = cudaEventElapsedTime(&matrix_elapsed_ms, kernel_events.started,
-                                 kernel_events.finished);
-    if (error == cudaSuccess && matrix_elapsed_ms > 0.0F) {
-      lifecycle_timings.matrix_prepare_cuda_event_us =
-          static_cast<std::uint64_t>(matrix_elapsed_ms * 1000.0F + 0.5F);
+    if (error == cudaSuccess) {
+      prepareHashInputs<<<1, 1>>>(buffers.header, nonce_start, 1U,
+                                  buffers.first_passes, buffers.matrix_seed);
+      error = cudaGetLastError();
+    }
+    if (error == cudaSuccess) {
+      generateMatrix<<<1, 1>>>(buffers.matrix_seed, buffers.matrix);
+      error = cudaGetLastError();
+    }
+    if (error == cudaSuccess) error = cudaEventRecord(kernel_events.finished);
+    if (error == cudaSuccess) error = cudaEventSynchronize(kernel_events.finished);
+    if (error == cudaSuccess) {
+      float matrix_elapsed_ms = 0.0F;
+      error = cudaEventElapsedTime(&matrix_elapsed_ms, kernel_events.started,
+                                   kernel_events.finished);
+      if (error == cudaSuccess && matrix_elapsed_ms > 0.0F) {
+        lifecycle_timings.matrix_prepare_cuda_event_us =
+            static_cast<std::uint64_t>(matrix_elapsed_ms * 1000.0F + 0.5F);
+      }
     }
   }
-  if (error == cudaSuccess) {
+  if (error == cudaSuccess && !matrix_cache_hit) {
     job_prepare_us = elapsed_us(prepare_started, std::chrono::steady_clock::now());
     lifecycle_timings.job_prepare_wall_us = job_prepare_us;
+    resources.remember_matrix(header, connection_generation, job_generation);
   }
 
   const auto started = std::chrono::steady_clock::now();
@@ -1400,12 +1554,7 @@ int runBoundedSearch(const std::uint8_t header[80],
   std::uint64_t processed_count = 0U;
   std::uint64_t batch_count = 0U;
   std::vector<SearchCandidate> verified_candidates;
-  const cudaDeviceProp properties = [&error]() {
-    cudaDeviceProp result{};
-    const cudaError_t property_error = cudaGetDeviceProperties(&result, 0);
-    if (error == cudaSuccess && property_error != cudaSuccess) error = property_error;
-    return result;
-  }();
+  const cudaDeviceProp properties = resources.properties();
   int driver_version = 0;
   int runtime_version = 0;
   if (error == cudaSuccess) error = cudaDriverGetVersion(&driver_version);
@@ -1537,7 +1686,7 @@ int runBoundedSearch(const std::uint8_t header[80],
     }
     if (error != cudaSuccess) break;
     if (candidate_contract_failure) {
-      (void)buffers.release();
+      resources.invalidate_matrix();
       emitSearchError(SearchError::candidate_contract_failure, cudaSuccess,
                       nonce_start, nonce_count, processed_count);
       return searchErrorExitCode(SearchError::candidate_contract_failure);
@@ -1580,7 +1729,7 @@ int runBoundedSearch(const std::uint8_t header[80],
         } else if (recheck == RecheckStatus::target_reject) {
           code = SearchError::cpu_target_reject;
         }
-        (void)buffers.release();
+        resources.invalidate_matrix();
         emitSearchError(code, cudaSuccess, nonce_start, nonce_count,
                         processed_count, failed_nonce, gpu_digest_hex,
                         cpu_digest_hex);
@@ -1606,16 +1755,22 @@ int runBoundedSearch(const std::uint8_t header[80],
     }
   }
 
-  const auto buffer_cleanup_started = std::chrono::steady_clock::now();
-  const cudaError_t release_error = buffers.release();
-  lifecycle_timings.device_buffer_cleanup_wall_us = elapsed_us(
-      buffer_cleanup_started, std::chrono::steady_clock::now());
-  const auto event_cleanup_started = std::chrono::steady_clock::now();
-  (void)kernel_events.release();
-  lifecycle_timings.cuda_event_cleanup_wall_us = elapsed_us(
-      event_cleanup_started, std::chrono::steady_clock::now());
+  cudaError_t release_error = cudaSuccess;
+  if (retained_resources == nullptr) {
+    const auto buffer_cleanup_started = std::chrono::steady_clock::now();
+    release_error = resources.release_buffers();
+    lifecycle_timings.device_buffer_cleanup_wall_us = elapsed_us(
+        buffer_cleanup_started, std::chrono::steady_clock::now());
+    const auto event_cleanup_started = std::chrono::steady_clock::now();
+    const cudaError_t event_error = resources.release_events();
+    lifecycle_timings.cuda_event_cleanup_wall_us = elapsed_us(
+        event_cleanup_started, std::chrono::steady_clock::now());
+    if (release_error == cudaSuccess) release_error = event_error;
+    resources.mark_released();
+  }
   if (error == cudaSuccess && release_error != cudaSuccess) error = release_error;
   if (error != cudaSuccess) {
+    resources.invalidate_matrix();
     const SearchError code = classifySearchCudaError(error);
     emitSearchError(code, error, nonce_start, nonce_count, processed_count);
     return searchErrorExitCode(code);
@@ -1636,12 +1791,324 @@ int runBoundedSearch(const std::uint8_t header[80],
   lifecycle_timings.host_to_device_wall_us = host_to_device_us;
   lifecycle_timings.device_to_host_wall_us = device_to_host_us;
   emitSearchSuccess(search_status, stop_reason, nonce_start, nonce_count,
-                    processed_count, batch_size, batch_count,
+                    processed_count, batch_size, batch_count, matrix_cache_hit,
                     verified_candidates, job_prepare_us, gpu_kernel_us,
                     host_to_device_us, device_to_host_us,
                     cpu_candidate_recheck_us, lifecycle_timings, properties,
                     driver_version, runtime_version);
   return std::string_view(search_status) == "cancelled" ? 130 : 0;
+}
+
+using pepepow::cuda_engine_ipc::CancelAck;
+using pepepow::cuda_engine_ipc::CancelRequest;
+using pepepow::cuda_engine_ipc::ClientMessage;
+using pepepow::cuda_engine_ipc::EngineErrorCode;
+using pepepow::cuda_engine_ipc::ImmutableWorkSnapshot;
+using pepepow::cuda_engine_ipc::SearchRequest;
+using pepepow::cuda_engine_ipc::SearchResponse;
+using pepepow::cuda_engine_ipc::ShutdownAck;
+using pepepow::cuda_engine_ipc::ShutdownRequest;
+using pepepow::cuda_engine_ipc::TerminalStatus;
+
+std::size_t readPersistentStdin(std::uint8_t *destination, std::size_t size) {
+  const std::size_t count = std::fread(destination, 1U, size, stdin);
+  if (count == 0U && std::ferror(stdin)) {
+    throw pepepow::cuda_engine_ipc::FrameError("persistent stdin read failed");
+  }
+  return count;
+}
+
+std::size_t writePersistentStdout(const std::uint8_t *source,
+                                  std::size_t size) {
+  const std::size_t count = std::fwrite(source, 1U, size, stdout);
+  if (count == 0U || (count < size && std::ferror(stdout))) {
+    throw pepepow::cuda_engine_ipc::FrameError("persistent stdout write failed");
+  }
+  return count;
+}
+
+int runPersistentStdio(std::uint32_t batch_size, const char *cpu_oracle_path) {
+  using namespace pepepow::cuda_engine_ipc;
+#ifndef _WIN32
+  (void)std::signal(SIGPIPE, SIG_IGN);
+#endif
+#ifdef _WIN32
+  if (_setmode(_fileno(stdin), _O_BINARY) == -1 ||
+      _setmode(_fileno(stdout), _O_BINARY) == -1) {
+    std::cerr << "could not set persistent IPC streams to binary mode\n";
+    return 2;
+  }
+#endif
+  if (cpu_oracle_path == nullptr || cpu_oracle_path[0] == '\0' ||
+      batch_size == 0U || batch_size > kMaximumSearchBatch) {
+    std::cerr << "invalid persistent CUDA engine configuration\n";
+    return 2;
+  }
+  const CoreOracleRechecker startup_verifier(cpu_oracle_path);
+  if (!startup_verifier.available()) {
+    std::cerr << "pinned-Core CPU rechecker is unavailable\n";
+    return searchErrorExitCode(SearchError::verifier_unavailable);
+  }
+
+  SearchLifecycleTimings initialization_timings;
+  SearchDeviceResources resources;
+  const cudaError_t initialization = resources.initialize(
+      batch_size, initialization_timings);
+  if (initialization != cudaSuccess) {
+    std::cerr << "persistent CUDA resource initialization failed: "
+              << cudaGetErrorString(initialization) << '\n';
+    return searchErrorExitCode(classifySearchCudaError(initialization));
+  }
+
+  std::mutex output_mutex;
+  const auto send_body = [&output_mutex](std::string_view body) {
+    std::lock_guard lock(output_mutex);
+    write_frame(writePersistentStdout, body);
+    if (std::fflush(stdout) != 0) {
+      throw FrameError("persistent stdout flush failed");
+    }
+  };
+  send_body("{\"protocol_version\":1,\"type\":\"ready\"}");
+
+  std::mutex state_mutex;
+  std::condition_variable state_changed;
+  std::optional<SearchRequest> pending_request;
+  std::string engine_instance_id;
+  std::uint64_t active_request_id = 0U;
+  bool request_active = false;
+  bool shutdown_requested = false;
+  bool input_closed = false;
+  bool protocol_failed = false;
+  std::atomic_bool cancel_requested{false};
+
+  const auto send_protocol_error = [&send_body](std::string_view engine_id,
+                                                 std::uint64_t request_id,
+                                                 EngineErrorCode code) {
+    using pepepow::cuda_engine_ipc::protocol_detail::decimal;
+    using pepepow::cuda_engine_ipc::protocol_detail::quote_json;
+    send_body("{\"protocol_version\":1,\"type\":\"protocol_error\","
+              "\"engine_instance_id\":" + quote_json(engine_id) +
+              ",\"request_id\":" + decimal(request_id) +
+              ",\"code\":\"" +
+              pepepow::cuda_engine_ipc::protocol_detail::error_code_name(code) +
+              "\"}");
+  };
+
+  std::thread input_thread([&] {
+    try {
+      for (;;) {
+        const auto body = read_frame(readPersistentStdin);
+        if (!body) {
+          std::lock_guard lock(state_mutex);
+          input_closed = true;
+          cancel_requested.store(true, std::memory_order_release);
+          state_changed.notify_all();
+          return;
+        }
+        ClientMessage message = parse_client_message(*body);
+        if (std::holds_alternative<SearchRequest>(message)) {
+          auto request = std::get<SearchRequest>(std::move(message));
+          bool busy = false;
+          bool wrong_engine = false;
+          {
+            std::lock_guard lock(state_mutex);
+            if (engine_instance_id.empty())
+              engine_instance_id = request.engine_instance_id();
+            wrong_engine = request.engine_instance_id() != engine_instance_id;
+            busy = request_active;
+            if (!wrong_engine && !busy) {
+              active_request_id = request.request_id();
+              request_active = true;
+              cancel_requested.store(false, std::memory_order_release);
+              pending_request.emplace(std::move(request));
+              state_changed.notify_all();
+            }
+          }
+          if (wrong_engine) {
+            send_protocol_error(request.engine_instance_id(), request.request_id(),
+                                EngineErrorCode::ProtocolFailure);
+          } else if (busy) {
+            send_protocol_error(request.engine_instance_id(), request.request_id(),
+                                EngineErrorCode::Busy);
+          }
+          continue;
+        }
+        if (std::holds_alternative<CancelRequest>(message)) {
+          const auto request = std::get<CancelRequest>(std::move(message));
+          bool accepted = false;
+          {
+            std::lock_guard lock(state_mutex);
+            accepted = request.engine_instance_id == engine_instance_id &&
+                       request_active && request.request_id == active_request_id;
+            if (accepted) cancel_requested.store(true, std::memory_order_release);
+          }
+          if (accepted) {
+            send_body("{\"protocol_version\":1,\"type\":\"cancel_ack\","
+                      "\"engine_instance_id\":" +
+                      protocol_detail::quote_json(request.engine_instance_id) +
+                      ",\"request_id\":" + protocol_detail::decimal(request.request_id) +
+                      "}");
+          } else {
+            send_protocol_error(request.engine_instance_id, request.request_id,
+                                EngineErrorCode::InvalidCancel);
+          }
+          continue;
+        }
+
+        const auto request = std::get<ShutdownRequest>(std::move(message));
+        bool busy = false;
+        bool wrong_engine = false;
+        {
+          std::lock_guard lock(state_mutex);
+          if (engine_instance_id.empty()) engine_instance_id = request.engine_instance_id;
+          wrong_engine = request.engine_instance_id != engine_instance_id;
+          busy = request_active;
+          if (!wrong_engine && !busy) {
+            shutdown_requested = true;
+            state_changed.notify_all();
+          }
+        }
+        if (wrong_engine) {
+          send_protocol_error(request.engine_instance_id, 0U,
+                              EngineErrorCode::ProtocolFailure);
+          continue;
+        }
+        if (busy) {
+          send_protocol_error(request.engine_instance_id, 0U, EngineErrorCode::Busy);
+          continue;
+        }
+        return;
+      }
+    } catch (const std::exception &error) {
+      std::cerr << "persistent IPC input failed: " << error.what() << '\n';
+      std::lock_guard lock(state_mutex);
+      protocol_failed = true;
+      input_closed = true;
+      cancel_requested.store(true, std::memory_order_release);
+      state_changed.notify_all();
+    }
+  });
+
+  bool graceful_shutdown = false;
+  for (;;) {
+    std::optional<SearchRequest> request;
+    {
+      std::unique_lock lock(state_mutex);
+      state_changed.wait(lock, [&] {
+        return pending_request || shutdown_requested || input_closed;
+      });
+      if (pending_request) {
+        request.emplace(std::move(*pending_request));
+        pending_request.reset();
+      } else if (shutdown_requested) {
+        graceful_shutdown = true;
+        break;
+      } else if (input_closed) {
+        break;
+      }
+    }
+    if (!request) continue;
+
+    const auto &work = request->work();
+    std::array<std::uint8_t, pepepow::kCudaHeaderBytes> header = work.header();
+    const std::uint32_t nonce = work.nonce_start();
+    header[pepepow::kCudaNonceOffset] = static_cast<std::uint8_t>(nonce & 0xffU);
+    header[pepepow::kCudaNonceOffset + 1U] = static_cast<std::uint8_t>((nonce >> 8U) & 0xffU);
+    header[pepepow::kCudaNonceOffset + 2U] = static_cast<std::uint8_t>((nonce >> 16U) & 0xffU);
+    header[pepepow::kCudaNonceOffset + 3U] = static_cast<std::uint8_t>((nonce >> 24U) & 0xffU);
+    const bool persistent_matrix_cache_hit = resources.matrix_cache_matches(
+        header.data(), work.connection_generation(), work.job_generation());
+    std::ostringstream captured_output;
+    auto *original_buffer = std::cout.rdbuf(captured_output.rdbuf());
+    int search_exit = 2;
+    try {
+      search_exit = runBoundedSearch(
+          header.data(), work.target().data(), work.nonce_start(),
+          work.nonce_count(), batch_size, kMaximumSearchTimeoutMs,
+          cpu_oracle_path, nullptr, &resources, work.connection_generation(),
+          work.job_generation(), &cancel_requested);
+    } catch (const std::exception &error) {
+      std::cerr << "persistent CUDA search failed: " << error.what() << '\n';
+    }
+    std::cout.rdbuf(original_buffer);
+
+    SearchResponse response;
+    response.engine_instance_id = request->engine_instance_id();
+    response.request_id = request->request_id();
+    response.connection_generation = work.connection_generation();
+    response.job_generation = work.job_generation();
+    response.job_id = work.job_id();
+    const pepepow::Header decoder_header = [&header] {
+      pepepow::Header result{};
+      std::copy(header.begin(), header.end(), result.begin());
+      return result;
+    }();
+    const auto decoded = pepepow::decode_cuda_search_result(
+        captured_output.str(), decoder_header, work.nonce_start(),
+        work.nonce_count());
+    std::cerr << "persistent_cuda_request request_id=" << request->request_id()
+              << " matrix_cache=" << (persistent_matrix_cache_hit ? "hit" : "miss")
+              << '\n';
+    const bool cancelled = cancel_requested.load(std::memory_order_acquire) ||
+                           search_exit == 130;
+    if (cancelled) {
+      response.status = TerminalStatus::Cancelled;
+      response.processed_nonce_count = decoded ? decoded->hashes : 0U;
+    } else if ((search_exit == 0) && decoded &&
+                   (decoded->status == pepepow::SearchStatus::Found ||
+                    decoded->status == pepepow::SearchStatus::Exhausted)) {
+      response.status = TerminalStatus::Complete;
+      response.processed_nonce_count = decoded->hashes;
+      if (decoded->status == pepepow::SearchStatus::Found && decoded->candidate) {
+        response.candidates.push_back(Candidate{
+            decoded->candidate->nonce, decoded->candidate->digest});
+      }
+    } else {
+      response.status = TerminalStatus::Error;
+      response.error_code = EngineErrorCode::CudaRuntime;
+      response.processed_nonce_count = 0U;
+      resources.invalidate_matrix();
+      std::cerr << "persistent CUDA search returned no valid bounded result\n";
+    }
+
+    try {
+      send_body(encode_search_response(response));
+    } catch (const std::exception &error) {
+      std::cerr << "persistent IPC response failed: " << error.what() << '\n';
+      std::lock_guard lock(state_mutex);
+      protocol_failed = true;
+      input_closed = true;
+      cancel_requested.store(true, std::memory_order_release);
+      state_changed.notify_all();
+    }
+    {
+      std::lock_guard lock(state_mutex);
+      request_active = false;
+      active_request_id = 0U;
+      if (response.status == TerminalStatus::Error) protocol_failed = true;
+    }
+    if (response.status == TerminalStatus::Error) break;
+  }
+
+  if (graceful_shutdown) {
+    const cudaError_t release_error = resources.release();
+    if (release_error != cudaSuccess) {
+      std::cerr << "persistent CUDA cleanup failed: "
+                << cudaGetErrorString(release_error) << '\n';
+      if (input_thread.joinable()) input_thread.join();
+      return searchErrorExitCode(classifySearchCudaError(release_error));
+    }
+    std::string shutdown_engine_id;
+    {
+      std::lock_guard lock(state_mutex);
+      shutdown_engine_id = engine_instance_id;
+    }
+    send_body("{\"protocol_version\":1,\"type\":\"shutdown_ack\","
+              "\"engine_instance_id\":" + protocol_detail::quote_json(shutdown_engine_id) +
+              "}");
+  }
+  if (input_thread.joinable()) input_thread.join();
+  return protocol_failed ? 2 : 0;
 }
 #endif
 
@@ -1649,6 +2116,18 @@ int runBoundedSearch(const std::uint8_t header[80],
 
 int main(int argc, char **argv) {
 #if defined(PEPEPOW_CUDA_BOUNDED_SEARCH_ENGINE)
+  if (argc == 6 && std::string_view(argv[1]) == "--persistent-stdio") {
+    std::uint32_t persistent_batch_size = 0U;
+    if (std::string_view(argv[2]) != "--batch-size" ||
+        !parseUint32(argv[3], persistent_batch_size) ||
+        persistent_batch_size == 0U ||
+        persistent_batch_size > kMaximumSearchBatch ||
+        std::string_view(argv[4]) != "--cpu-oracle" || argv[5][0] == '\0') {
+      std::cerr << "invalid persistent CUDA engine arguments\n";
+      return 2;
+    }
+    return runPersistentStdio(persistent_batch_size, argv[5]);
+  }
   std::uint8_t header[80]{};
   std::uint8_t target[32]{};
   std::uint32_t nonce_start = 0U;

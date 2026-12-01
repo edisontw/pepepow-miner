@@ -15,6 +15,11 @@ add_executable(test_cuda_engine_ipc_protocol
 target_compile_features(test_cuda_engine_ipc_protocol PRIVATE cxx_std_20)
 target_include_directories(test_cuda_engine_ipc_protocol PRIVATE ../../include)
 
+add_executable(test_cuda_matrix_cache_key
+  ../test_cuda_matrix_cache_key.cpp)
+target_compile_features(test_cuda_matrix_cache_key PRIVATE cxx_std_20)
+target_include_directories(test_cuda_matrix_cache_key PRIVATE ../../include)
+
 add_executable(test_cuda_engine_ipc_supervisor_support
   ../test_cuda_engine_ipc_supervisor_support.cpp)
 target_compile_features(test_cuda_engine_ipc_supervisor_support PRIVATE cxx_std_20)
@@ -42,6 +47,13 @@ target_include_directories(test_cuda_engine_ipc_session PRIVATE ../../include)
 target_link_libraries(test_cuda_engine_ipc_session PRIVATE
   pepepow_cuda_engine_ipc_process Threads::Threads)
 
+add_executable(test_cuda_persistent_search_engine
+  ../test_cuda_persistent_search_engine.cpp)
+target_compile_features(test_cuda_persistent_search_engine PRIVATE cxx_std_20)
+target_include_directories(test_cuda_persistent_search_engine PRIVATE ../../include)
+target_link_libraries(test_cuda_persistent_search_engine PRIVATE
+  pepepow_cuda_engine_ipc_process Threads::Threads)
+
 add_executable(fake_cuda_persistent_child
   ../fake_cuda_persistent_child.cpp)
 target_compile_features(fake_cuda_persistent_child PRIVATE cxx_std_20)
@@ -60,16 +72,20 @@ endif()
 if(MSVC)
   target_compile_options(test_cuda_engine_ipc_frame PRIVATE /W4 /WX)
   target_compile_options(test_cuda_engine_ipc_protocol PRIVATE /W4 /WX)
+  target_compile_options(test_cuda_matrix_cache_key PRIVATE /W4 /WX)
   target_compile_options(test_cuda_engine_ipc_supervisor_support PRIVATE /W4 /WX)
   target_compile_options(pepepow_cuda_engine_ipc_process PRIVATE /W4 /WX)
   target_compile_options(test_cuda_engine_ipc_process PRIVATE /W4 /WX)
   target_compile_options(test_cuda_engine_ipc_session PRIVATE /W4 /WX)
+  target_compile_options(test_cuda_persistent_search_engine PRIVATE /W4 /WX)
   target_compile_options(fake_cuda_persistent_child PRIVATE /W4 /WX)
   target_compile_options(fake_cuda_persistent_engine PRIVATE /W4 /WX)
 else()
   target_compile_options(test_cuda_engine_ipc_frame PRIVATE
     -Wall -Wextra -Werror -pedantic)
   target_compile_options(test_cuda_engine_ipc_protocol PRIVATE
+    -Wall -Wextra -Werror -pedantic)
+  target_compile_options(test_cuda_matrix_cache_key PRIVATE
     -Wall -Wextra -Werror -pedantic)
   target_compile_options(test_cuda_engine_ipc_supervisor_support PRIVATE
     -Wall -Wextra -Werror -pedantic)
@@ -78,6 +94,8 @@ else()
   target_compile_options(test_cuda_engine_ipc_process PRIVATE
     -Wall -Wextra -Werror -pedantic)
   target_compile_options(test_cuda_engine_ipc_session PRIVATE
+    -Wall -Wextra -Werror -pedantic)
+  target_compile_options(test_cuda_persistent_search_engine PRIVATE
     -Wall -Wextra -Werror -pedantic)
   target_compile_options(fake_cuda_persistent_child PRIVATE
     -Wall -Wextra -Werror -pedantic)
@@ -96,6 +114,9 @@ if(BUILD_TESTING)
   add_test(NAME cuda_engine_ipc_message_protocol
     COMMAND test_cuda_engine_ipc_protocol)
   set_tests_properties(cuda_engine_ipc_message_protocol PROPERTIES TIMEOUT 5)
+  add_test(NAME cuda_matrix_cache_key_contract
+    COMMAND test_cuda_matrix_cache_key)
+  set_tests_properties(cuda_matrix_cache_key_contract PROPERTIES TIMEOUT 5)
   add_test(NAME cuda_engine_ipc_supervisor_support
     COMMAND test_cuda_engine_ipc_supervisor_support)
   set_tests_properties(cuda_engine_ipc_supervisor_support PROPERTIES TIMEOUT 5)
@@ -127,6 +148,18 @@ if(BUILD_TESTING)
               "$<TARGET_FILE:v014_ipc_child_guard>")
   endif()
   set_tests_properties(cuda_engine_ipc_protocol_session PROPERTIES TIMEOUT 45)
+
+  if(WIN32)
+    add_test(NAME cuda_persistent_search_adapter
+      COMMAND test_cuda_persistent_search_engine
+              "$<TARGET_FILE:fake_cuda_persistent_engine>")
+  else()
+    add_test(NAME cuda_persistent_search_adapter
+      COMMAND test_cuda_persistent_search_engine
+              "$<TARGET_FILE:fake_cuda_persistent_engine>"
+              "$<TARGET_FILE:v014_ipc_child_guard>")
+  endif()
+  set_tests_properties(cuda_persistent_search_adapter PROPERTIES TIMEOUT 20)
 
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_test(NAME cuda_engine_ipc_parent_crash_cleanup

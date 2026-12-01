@@ -13,7 +13,9 @@
 #include <vector>
 
 #ifdef _WIN32
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #include <windows.h>
 #include <fcntl.h>
 #include <io.h>
@@ -53,11 +55,14 @@ SearchResponse cancelled_response(const SearchRequest& request) {
 }
 
 SearchResponse complete_response(const SearchRequest& request, bool mismatch_request,
-                                 bool mismatch_engine, bool include_candidate) {
+                                 bool mismatch_engine, bool include_candidate,
+                                 bool mismatch_candidate_digest) {
   const auto& work = request.work();
   std::vector<Candidate> candidates;
   if (include_candidate) {
-    candidates.push_back(Candidate{work.nonce_start(), {}});
+    Candidate candidate{work.nonce_start(), {}};
+    if (mismatch_candidate_digest) candidate.digest.fill(0xffU);
+    candidates.push_back(candidate);
   }
   return SearchResponse{mismatch_engine ? "other-engine" : request.engine_instance_id(),
                         request.request_id() +
@@ -105,6 +110,19 @@ int run(int argc, char** argv) {
   const bool late_cancel_ack_after_result =
       has_mode(argc, argv, "--late-cancel-ack-after-next-result");
   const bool candidate_on_search = has_mode(argc, argv, "--candidate-on-search");
+  const bool mismatch_candidate_digest =
+      has_mode(argc, argv, "--mismatch-candidate-digest");
+  unsigned delayed_search_ms = 0U;
+  for (int i = 1; i + 1 < argc; ++i) {
+    if (std::strcmp(argv[i], "--delay-search-ms") == 0) {
+      char* end = nullptr;
+      const auto parsed = std::strtoul(argv[i + 1], &end, 10);
+      if (end == argv[i + 1] || *end != '\0' || parsed > 5'000U)
+        throw std::runtime_error("invalid fake search delay");
+      delayed_search_ms = static_cast<unsigned>(parsed);
+      break;
+    }
+  }
   bool cancellation_fixture_consumed = false;
   std::optional<std::string> late_ack_pending;
 
@@ -155,9 +173,11 @@ int run(int argc, char** argv) {
         cancelled_search = std::move(request);
         continue;
       }
+      if (delayed_search_ms != 0U)
+        std::this_thread::sleep_for(std::chrono::milliseconds(delayed_search_ms));
       send(encode_search_response(
           complete_response(request, mismatch_request, mismatch_engine,
-                            candidate_on_search)));
+                            candidate_on_search, mismatch_candidate_digest)));
       if (late_ack_pending) {
         send(*late_ack_pending);
         late_ack_pending.reset();

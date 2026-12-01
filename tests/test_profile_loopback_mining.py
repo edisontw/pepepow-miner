@@ -9,7 +9,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
-from profile_loopback_mining import BoundedProfileCollector  # noqa: E402
+from profile_loopback_mining import (  # noqa: E402
+    BoundedProfileCollector,
+    gpu_observation,
+    timing_distributions,
+)
 
 
 def main() -> int:
@@ -51,6 +55,42 @@ def main() -> int:
     assert len(long_stderr.stderr_tail) == 1
     assert len(long_stderr.stderr_tail[0]) < 4200
     assert "truncated from 5000 chars" in long_stderr.stderr_tail[0]
+    persistent = timing_distributions(
+        [
+            {"cuda_child_startup_us": 78000, "cuda_child_wait_us": 103000,
+             "cuda_child_cleanup_us": 0, "gpu_kernel_us": 0,
+             "parent_cpu_candidate_recheck_us": 0},
+            {"cuda_child_startup_us": 0, "cuda_child_wait_us": 102000,
+             "cuda_child_cleanup_us": 0, "gpu_kernel_us": 0,
+             "parent_cpu_candidate_recheck_us": 0},
+        ], engine_mode="persistent", active_search_timing_status="unavailable",
+        candidate_count=0)
+    assert persistent["cuda_child_startup_us"]["samples"] == 1
+    assert persistent["cuda_child_startup_us"]["median"] == 78000
+    assert persistent["cuda_child_wait_us"]["samples"] == 2
+    assert "cuda_child_cleanup_us" not in persistent
+    assert "gpu_kernel_us" not in persistent
+    assert "parent_cpu_candidate_recheck_us" not in persistent
+
+    one_shot = timing_distributions(
+        [{"cuda_child_cleanup_us": 120, "gpu_kernel_us": 101000,
+          "parent_cpu_candidate_recheck_us": 85}],
+        engine_mode="one-shot", active_search_timing_status="measured",
+        candidate_count=1)
+    assert one_shot["cuda_child_cleanup_us"]["median"] == 120
+    assert one_shot["gpu_kernel_us"]["median"] == 101000
+    assert one_shot["parent_cpu_candidate_recheck_us"]["median"] == 85
+    gpu = gpu_observation([{
+        "timestamp": "2026/12/02 10:00:00.000",
+        "memory_used_mib": 900.0,
+        "temperature_c": 32.0,
+        "power_w": 10.0,
+        "graphics_clock_mhz": 210.0,
+        "memory_clock_mhz": 405.0,
+    }])
+    assert gpu["available"] is True
+    assert gpu["fields"]["memory_used_mib"]["max"] == 900.0
+    assert len(gpu["samples"]) == 1
     print("PASS bounded deterministic loopback profile collector")
     return 0
 
