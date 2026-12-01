@@ -1,0 +1,266 @@
+#include "pepepow/cuda_engine_ipc_process.hpp"
+
+#include <chrono>
+#include <cstdlib>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace {
+
+using namespace pepepow::cuda_engine_ipc;
+using namespace std::chrono_literals;
+
+void require(bool condition, const char* message) {
+  if (!condition) throw std::runtime_error(message);
+}
+
+IpcChildProcess::Deadline after(std::chrono::milliseconds duration) {
+  return IpcChildProcess::Clock::now() + duration;
+}
+
+ChildProcessConfig config_for(const std::string& child, const std::string& guard,
+                              std::vector<std::string> arguments = {},
+                              std::size_t write_chunk = 4096) {
+  ChildProcessConfig config;
+  config.executable = child;
+  config.arguments = std::move(arguments);
+  config.max_pipe_write_chunk_bytes = write_chunk;
+#ifndef _WIN32
+  config.process_guard_executable = guard;
+#else
+  (void)guard;
+#endif
+  return config;
+}
+
+void test_persistent_requests_and_normal_shutdown(const std::string& child,
+                                                 const std::string& guard) {
+  auto process = IpcChildProcess::launch(config_for(child, guard));
+  for (const auto* request : {"request-one", "request-two", "request-three"}) {
+    process->send_frame(request, after(2s));
+    require(process->receive_frame(after(2s)) == request,
+            "persistent child did not preserve request/response framing");
+  }
+  process->graceful_shutdown(
+      "{\"protocol_version\":1,\"type\":\"shutdown\"}",
+      "{\"protocol_version\":1,\"type\":\"shutdown_ack\"}",
+      after(3s), 100ms);
+  require(process->tree_cleared(), "normal shutdown did not clear the process tree");
+}
+
+void test_partial_frame_io(const std::string& child, const std::string& guard) {
+  auto process = IpcChildProcess::launch(
+      config_for(child, guard, {"--partial"}, 1));
+  const std::string request = "partial-frame-payload";
+  process->send_frame(request, after(2s));
+  require(process->receive_frame(after(2s)) == request,
+          "partial child writes were not reassembled into one frame");
+  process->graceful_shutdown(
+      "{\"protocol_version\":1,\"type\":\"shutdown\"}",
+      "{\"protocol_version\":1,\"type\":\"shutdown_ack\"}",
+      after(3s), 100ms);
+}
+
+void test_cancel_during_search_and_late_terminal(const std::string& child,
+                                                const std::string& guard) {
+  auto process = IpcChildProcess::launch(
+      config_for(child, guard, {"--cancel-race"}));
+  process->send_frame("search:41", after(2s));
+  process->send_frame("cancel:41", after(2s));
+  require(process->receive_frame(after(2s)) == "cancel_ack:41",
+          "cancel acknowledgement was not delivered during active search");
+  require(process->receive_frame(after(2s)) == "late_result:41",
+          "late terminal response was lost instead of being delivered for fencing");
+  process->graceful_shutdown(
+      "{\"protocol_version\":1,\"type\":\"shutdown\"}",
+      "{\"protocol_version\":1,\"type\":\"shutdown_ack\"}",
+      after(3s), 100ms);
+}
+
+void test_bounded_stderr_flood(const std::string& child, const std::string& guard) {
+  auto process = IpcChildProcess::launch(
+      config_for(child, guard, {"--stderr-flood", "262144"}));
+  process->send_frame("after-flood", after(2s));
+  require(process->receive_frame(after(3s)) == "after-flood",
+          "stderr flood blocked stdout/IPC progress");
+  const auto diagnostics = process->stderr_snapshot();
+  require(diagnostics.size() <= kMaxCapturedStderrBytes,
+          "child stderr exceeded the fixed diagnostic bound");
+  require(process->dropped_stderr_bytes() > 0,
+          "stderr flood was not recorded as truncated diagnostics");
+  process->graceful_shutdown(
+      "{\"protocol_version\":1,\"type\":\"shutdown\"}",
+      "{\"protocol_version\":1,\"type\":\"shutdown_ack\"}",
+      after(3s), 100ms);
+}
+
+void test_stdout_queue_memory_bound(const std::string& child,
+                                   const std::string& guard) {
+  auto process = IpcChildProcess::launch(
+      config_for(child, guard, {"--burst"}));
+  process->send_frame("burst", after(2s));
+  std::this_thread::sleep_for(100ms);
+  bool failed_closed = false;
+  try {
+    (void)process->receive_frame(after(2s));
+  } catch (const ProcessError&) {
+    failed_closed = true;
+  }
+  require(failed_closed,
+          "oversized queued stdout was not failed closed after the byte bound");
+  process->terminate_tree(100ms);
+}
+
+void test_child_crash_is_not_empty_success(const std::string& child,
+                                           const std::string& guard) {
+  auto process = IpcChildProcess::launch(
+      config_for(child, guard, {"--crash"}));
+  try {
+    process->send_frame("search-request", after(2s));
+  } catch (const ProcessError&) {
+  }
+  bool failed = false;
+  try {
+    (void)process->receive_frame(after(2s));
+  } catch (const ProcessError&) {
+    failed = true;
+  }
+  require(failed, "child crash was incorrectly represented as a successful empty result");
+  int exit_code = -1;
+  require(process->wait_for_exit(after(2s), exit_code),
+          "process guard did not report child crash completion");
+  require(exit_code == 23, "process guard did not preserve the fake engine exit code");
+  process->terminate_tree(100ms);
+}
+
+void test_broken_stdin_pipe_is_reported(const std::string& child,
+                                        const std::string& guard) {
+  auto process = IpcChildProcess::launch(
+      config_for(child, guard, {"--broken-pipe"}));
+  for (int attempt = 0; attempt < 200; ++attempt) {
+    if (process->stderr_snapshot().find("stdin closed") != std::string::npos) break;
+    std::this_thread::sleep_for(5ms);
+  }
+  require(process->stderr_snapshot().find("stdin closed") != std::string::npos,
+          "fake child did not close its input pipe");
+  bool send_failed = false;
+  try {
+    process->send_frame("must-fail", after(2s));
+  } catch (const ProcessError&) {
+    send_failed = true;
+  }
+  require(send_failed, "broken child stdin was reported as a successful send");
+  bool receive_failed = false;
+  try {
+    (void)process->receive_frame(after(2s));
+  } catch (const ProcessError&) {
+    receive_failed = true;
+  }
+  require(receive_failed, "broken pipe failure was converted to an empty result");
+  process->terminate_tree(100ms);
+}
+
+void test_truncated_frame_is_transport_failure(const std::string& child,
+                                               const std::string& guard) {
+  auto process = IpcChildProcess::launch(
+      config_for(child, guard, {"--truncate"}));
+  bool failed = false;
+  try {
+    (void)process->receive_frame(after(2s));
+  } catch (const ProcessError&) {
+    failed = true;
+  }
+  require(failed, "truncated frame was accepted as an empty successful response");
+  int exit_code = -1;
+  require(process->wait_for_exit(after(2s), exit_code),
+          "truncated-frame child did not exit");
+  process->terminate_tree(100ms);
+}
+
+void test_forced_cleanup_and_grandchild(const std::string& child,
+                                        const std::string& guard) {
+  auto process = IpcChildProcess::launch(
+      config_for(child, guard, {"--grandchild", "--ignore-shutdown"}));
+  for (int attempt = 0; attempt < 200; ++attempt) {
+    const auto diagnostics = process->stderr_snapshot();
+    if (diagnostics.find("grandchild_pid=") != std::string::npos) break;
+    std::this_thread::sleep_for(5ms);
+  }
+  require(process->stderr_snapshot().find("grandchild_pid=") != std::string::npos,
+          "fake engine did not start its test grandchild");
+  process->terminate_tree(100ms);
+  require(process->tree_cleared(), "forced termination did not confirm a cleared tree");
+}
+
+void test_graceful_timeout_escalates(const std::string& child,
+                                     const std::string& guard) {
+  auto process = IpcChildProcess::launch(
+      config_for(child, guard, {"--ignore-shutdown"}));
+  bool failed = false;
+  try {
+    process->graceful_shutdown(
+        "{\"protocol_version\":1,\"type\":\"shutdown\"}",
+        "{\"protocol_version\":1,\"type\":\"shutdown_ack\"}",
+        after(200ms), 100ms);
+  } catch (const ProcessError&) {
+    failed = true;
+  }
+  require(failed, "unresponsive child unexpectedly completed graceful shutdown");
+  require(process->tree_cleared(), "shutdown timeout did not escalate to tree termination");
+}
+
+int parent_crash_probe(const std::string& child, const std::string& guard) {
+  auto process = IpcChildProcess::launch(
+      config_for(child, guard, {"--grandchild"}));
+  for (int attempt = 0; attempt < 200; ++attempt) {
+    if (process->stderr_snapshot().find("grandchild_pid=") != std::string::npos) break;
+    std::this_thread::sleep_for(5ms);
+  }
+  const auto diagnostics = process->stderr_snapshot();
+  const auto grandchild = diagnostics.find("grandchild_pid=");
+  if (grandchild == std::string::npos) return 2;
+  std::cout << "guard_pid=" << process->child_process_id() << '\n';
+  std::cout << diagnostics.substr(diagnostics.find("engine_pid=")) << std::flush;
+  std::_Exit(0);  // Intentionally bypasses IpcChildProcess cleanup.
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  try {
+    if (argc == 4 && std::string(argv[1]) == "--crash-parent-probe") {
+      return parent_crash_probe(argv[2], argv[3]);
+    }
+    if (argc < 2 || argc > 3) {
+      throw std::runtime_error("usage: test_cuda_engine_ipc_process CHILD [GUARD]");
+    }
+    const std::string child = argv[1];
+    const std::string guard = argc > 2 ? argv[2] : std::string{};
+    test_persistent_requests_and_normal_shutdown(child, guard);
+    test_partial_frame_io(child, guard);
+    test_cancel_during_search_and_late_terminal(child, guard);
+    test_bounded_stderr_flood(child, guard);
+    test_stdout_queue_memory_bound(child, guard);
+    test_child_crash_is_not_empty_success(child, guard);
+    test_broken_stdin_pipe_is_reported(child, guard);
+    test_truncated_frame_is_transport_failure(child, guard);
+    test_forced_cleanup_and_grandchild(child, guard);
+    test_graceful_timeout_escalates(child, guard);
+    for (int attempt = 0; attempt < 5; ++attempt) {
+      auto process = IpcChildProcess::launch(config_for(child, guard));
+      process->send_frame("repeat-start-stop", after(2s));
+      require(process->receive_frame(after(2s)) == "repeat-start-stop",
+              "repeated start/stop child failed its loopback exchange");
+      process->terminate_tree(50ms);
+    }
+    std::cout << "C++ persistent process supervisor contract passed\n";
+    return 0;
+  } catch (const std::exception& error) {
+    std::cerr << "C++ persistent process supervisor contract failed: "
+              << error.what() << '\n';
+    return 1;
+  }
+}

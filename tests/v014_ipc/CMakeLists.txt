@@ -21,15 +21,35 @@ target_compile_features(test_cuda_engine_ipc_supervisor_support PRIVATE cxx_std_
 target_include_directories(test_cuda_engine_ipc_supervisor_support PRIVATE ../../include)
 target_link_libraries(test_cuda_engine_ipc_supervisor_support PRIVATE Threads::Threads)
 
+add_library(pepepow_cuda_engine_ipc_process
+  ../../src/cuda_engine_ipc_process.cpp)
+target_compile_features(pepepow_cuda_engine_ipc_process PUBLIC cxx_std_20)
+target_include_directories(pepepow_cuda_engine_ipc_process PUBLIC ../../include)
+target_link_libraries(pepepow_cuda_engine_ipc_process PUBLIC Threads::Threads)
+
+add_executable(test_cuda_engine_ipc_process
+  ../test_cuda_engine_ipc_process.cpp)
+target_compile_features(test_cuda_engine_ipc_process PRIVATE cxx_std_20)
+target_include_directories(test_cuda_engine_ipc_process PRIVATE ../../include)
+target_link_libraries(test_cuda_engine_ipc_process PRIVATE
+  pepepow_cuda_engine_ipc_process Threads::Threads)
+
 add_executable(fake_cuda_persistent_child
   ../fake_cuda_persistent_child.cpp)
 target_compile_features(fake_cuda_persistent_child PRIVATE cxx_std_20)
 target_include_directories(fake_cuda_persistent_child PRIVATE ../../include)
 
+if(UNIX)
+  add_executable(v014_ipc_child_guard ../../tools/v014_ipc_child_guard.cpp)
+  target_compile_features(v014_ipc_child_guard PRIVATE cxx_std_20)
+endif()
+
 if(MSVC)
   target_compile_options(test_cuda_engine_ipc_frame PRIVATE /W4 /WX)
   target_compile_options(test_cuda_engine_ipc_protocol PRIVATE /W4 /WX)
   target_compile_options(test_cuda_engine_ipc_supervisor_support PRIVATE /W4 /WX)
+  target_compile_options(pepepow_cuda_engine_ipc_process PRIVATE /W4 /WX)
+  target_compile_options(test_cuda_engine_ipc_process PRIVATE /W4 /WX)
   target_compile_options(fake_cuda_persistent_child PRIVATE /W4 /WX)
 else()
   target_compile_options(test_cuda_engine_ipc_frame PRIVATE
@@ -38,8 +58,16 @@ else()
     -Wall -Wextra -Werror -pedantic)
   target_compile_options(test_cuda_engine_ipc_supervisor_support PRIVATE
     -Wall -Wextra -Werror -pedantic)
+  target_compile_options(pepepow_cuda_engine_ipc_process PRIVATE
+    -Wall -Wextra -Werror -pedantic)
+  target_compile_options(test_cuda_engine_ipc_process PRIVATE
+    -Wall -Wextra -Werror -pedantic)
   target_compile_options(fake_cuda_persistent_child PRIVATE
     -Wall -Wextra -Werror -pedantic)
+  if(UNIX)
+    target_compile_options(v014_ipc_child_guard PRIVATE
+      -Wall -Wextra -Werror -pedantic)
+  endif()
 endif()
 
 if(BUILD_TESTING)
@@ -57,4 +85,33 @@ if(BUILD_TESTING)
             "${CMAKE_CURRENT_LIST_DIR}/../test_cuda_engine_ipc_child.py"
             "$<TARGET_FILE:fake_cuda_persistent_child>")
   set_tests_properties(cuda_engine_fake_child_loopback PROPERTIES TIMEOUT 15)
+  if(WIN32)
+    add_test(NAME cuda_engine_ipc_process_supervisor
+      COMMAND test_cuda_engine_ipc_process
+              "$<TARGET_FILE:fake_cuda_persistent_child>")
+  else()
+    add_test(NAME cuda_engine_ipc_process_supervisor
+      COMMAND test_cuda_engine_ipc_process
+              "$<TARGET_FILE:fake_cuda_persistent_child>"
+              "$<TARGET_FILE:v014_ipc_child_guard>")
+  endif()
+  set_tests_properties(cuda_engine_ipc_process_supervisor PROPERTIES TIMEOUT 40)
+
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_test(NAME cuda_engine_ipc_parent_crash_cleanup
+      COMMAND "${Python3_EXECUTABLE}"
+              "${CMAKE_CURRENT_LIST_DIR}/../test_cuda_engine_ipc_parent_crash.py"
+              "$<TARGET_FILE:test_cuda_engine_ipc_process>"
+              "$<TARGET_FILE:fake_cuda_persistent_child>"
+              "$<TARGET_FILE:v014_ipc_child_guard>")
+    set_tests_properties(cuda_engine_ipc_parent_crash_cleanup PROPERTIES TIMEOUT 15)
+  elseif(WIN32)
+    add_test(NAME cuda_engine_ipc_parent_crash_cleanup
+      COMMAND "${Python3_EXECUTABLE}"
+              "${CMAKE_CURRENT_LIST_DIR}/../test_cuda_engine_ipc_parent_crash.py"
+              "$<TARGET_FILE:test_cuda_engine_ipc_process>"
+              "$<TARGET_FILE:fake_cuda_persistent_child>"
+              "")
+    set_tests_properties(cuda_engine_ipc_parent_crash_cleanup PROPERTIES TIMEOUT 15)
+  endif()
 endif()
