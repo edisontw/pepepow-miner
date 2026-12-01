@@ -18,18 +18,20 @@
 namespace {
 
 volatile sig_atomic_t process_group = -1;
-volatile sig_atomic_t parent_was_lost = 0;
 volatile sig_atomic_t termination_requested = 0;
-
-extern "C" void parent_gone(int) {
-  parent_was_lost = 1;
-  const auto group = static_cast<pid_t>(process_group);
-  if (group > 0) (void)kill(-group, SIGKILL);
-}
 
 extern "C" void termination_requested_handler(int) {
   termination_requested = 1;
 }
+
+#ifdef __linux__
+bool parent_process_exited(pid_t expected_parent) {
+  // Parent PID changes when the process exits and this guard is reparented.
+  // Unlike PR_SET_PDEATHSIG, this remains valid if launch()'s worker thread
+  // exits while the owner process and child are still alive.
+  return getppid() != expected_parent;
+}
+#endif
 
 void close_inherited_descriptors() {
 #if defined(__linux__) && defined(SYS_close_range)
@@ -42,7 +44,7 @@ void close_inherited_descriptors() {
   for (int fd = 3; fd < limit; ++fd) (void)close(fd);
 }
 
-void reap_adopted_children(pid_t group) {
+void reap_adopted_children(pid_t group, pid_t expected_parent) {
   struct sigaction ignore_term {};
   ignore_term.sa_handler = termination_requested_handler;
   sigemptyset(&ignore_term.sa_mask);
@@ -53,6 +55,12 @@ void reap_adopted_children(pid_t group) {
   const auto graceful_deadline = std::chrono::steady_clock::now() +
                                  std::chrono::milliseconds(250);
   while (std::chrono::steady_clock::now() < graceful_deadline) {
+#ifdef __linux__
+    if (parent_process_exited(expected_parent)) {
+      (void)kill(-group, SIGKILL);
+      return;
+    }
+#endif
     int status = 0;
     const auto result = waitpid(-1, &status, WNOHANG);
     if (result > 0) continue;
@@ -85,16 +93,8 @@ int run_engine(int argc, char** argv) {
 
 #ifdef __linux__
   if (prctl(PR_SET_CHILD_SUBREAPER, 1) != 0) return 127;
-  if (prctl(PR_SET_PDEATHSIG, SIGUSR1) != 0 || getppid() != expected_parent) {
-    return 127;
-  }
 #endif
 
-  struct sigaction parent_action {};
-  parent_action.sa_handler = parent_gone;
-  sigemptyset(&parent_action.sa_mask);
-  parent_action.sa_flags = 0;
-  if (sigaction(SIGUSR1, &parent_action, nullptr) != 0) return 127;
   struct sigaction term_action {};
   term_action.sa_handler = termination_requested_handler;
   sigemptyset(&term_action.sa_mask);
@@ -102,7 +102,6 @@ int run_engine(int argc, char** argv) {
   if (sigaction(SIGTERM, &term_action, nullptr) != 0) return 127;
   sigset_t unblock;
   sigemptyset(&unblock);
-  sigaddset(&unblock, SIGUSR1);
   sigaddset(&unblock, SIGTERM);
   if (sigprocmask(SIG_UNBLOCK, &unblock, nullptr) != 0) return 127;
 
@@ -123,18 +122,26 @@ int run_engine(int argc, char** argv) {
   (void)close(STDIN_FILENO);
   (void)close(STDOUT_FILENO);
   (void)close(STDERR_FILENO);
-  if (parent_was_lost != 0) (void)kill(-static_cast<pid_t>(process_group), SIGKILL);
 
   int status = 0;
   for (;;) {
-    const auto result = waitpid(engine, &status, 0);
+    const auto result = waitpid(engine, &status, WNOHANG);
     if (result == engine) break;
     if (result < 0 && errno == EINTR) continue;
     if (result < 0 && errno == ECHILD) break;
-    (void)kill(-static_cast<pid_t>(process_group), SIGKILL);
-    return 127;
+    if (result < 0) {
+      (void)kill(-static_cast<pid_t>(process_group), SIGKILL);
+      return 127;
+    }
+#ifdef __linux__
+    if (parent_process_exited(expected_parent)) {
+      (void)kill(-static_cast<pid_t>(process_group), SIGKILL);
+      return 137;
+    }
+#endif
+    usleep(10'000);
   }
-  reap_adopted_children(static_cast<pid_t>(process_group));
+  reap_adopted_children(static_cast<pid_t>(process_group), expected_parent);
   if (WIFEXITED(status)) return WEXITSTATUS(status);
   if (WIFSIGNALED(status)) return 128 + WTERMSIG(status);
   return 127;

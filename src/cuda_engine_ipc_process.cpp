@@ -28,9 +28,6 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
-#ifdef __linux__
-#include <sys/prctl.h>
-#endif
 #endif
 
 namespace pepepow::cuda_engine_ipc {
@@ -482,7 +479,6 @@ class IpcChildProcess::Impl final {
       if (child < 0) throw ProcessError("fork failed to start persistent child");
       if (child == 0) {
 #ifdef __linux__
-        (void)prctl(PR_SET_PDEATHSIG, SIGTERM);
         if (getppid() != parent) _exit(127);
 #endif
         if (setpgid(0, 0) != 0) _exit(127);

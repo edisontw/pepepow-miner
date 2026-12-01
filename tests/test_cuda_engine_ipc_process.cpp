@@ -2,7 +2,9 @@
 
 #include <chrono>
 #include <cstdlib>
+#include <exception>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -49,6 +51,33 @@ void test_persistent_requests_and_normal_shutdown(const std::string& child,
       "{\"protocol_version\":1,\"type\":\"shutdown_ack\"}",
       after(3s), 100ms);
   require(process->tree_cleared(), "normal shutdown did not clear the process tree");
+}
+
+void test_launcher_thread_exit_does_not_kill_child(const std::string& child,
+                                                   const std::string& guard) {
+  std::unique_ptr<IpcChildProcess> process;
+  std::exception_ptr launch_error;
+  std::thread launcher([&] {
+    try {
+      process = IpcChildProcess::launch(config_for(child, guard));
+    } catch (...) {
+      launch_error = std::current_exception();
+    }
+  });
+  launcher.join();
+  if (launch_error) std::rethrow_exception(launch_error);
+  require(static_cast<bool>(process), "worker thread did not return child ownership");
+
+  // On Linux, PR_SET_PDEATHSIG is tied to the creating thread. Keep the worker
+  // gone while proving the process owner can still exchange frames.
+  std::this_thread::sleep_for(100ms);
+  process->send_frame("owned-after-launcher-exit", after(2s));
+  require(process->receive_frame(after(2s)) == "owned-after-launcher-exit",
+          "launcher thread exit incorrectly terminated the owned child");
+  process->graceful_shutdown(
+      "{\"protocol_version\":1,\"type\":\"shutdown\"}",
+      "{\"protocol_version\":1,\"type\":\"shutdown_ack\"}",
+      after(3s), 100ms);
 }
 
 void test_partial_frame_io(const std::string& child, const std::string& guard) {
@@ -239,6 +268,7 @@ int main(int argc, char** argv) {
     }
     const std::string child = argv[1];
     const std::string guard = argc > 2 ? argv[2] : std::string{};
+    test_launcher_thread_exit_does_not_kill_child(child, guard);
     test_persistent_requests_and_normal_shutdown(child, guard);
     test_partial_frame_io(child, guard);
     test_cancel_during_search_and_late_terminal(child, guard);
