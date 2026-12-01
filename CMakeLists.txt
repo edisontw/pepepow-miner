@@ -8,6 +8,8 @@ option(HARNESS_CONTRACT_TESTS_ONLY "Build synthetic harness contract test (NOT H
 option(PEPEPOW_NATIVE_STRATUM_SEARCH "Build the offline Stratum replay with pinned Core search" OFF)
 option(PEPEPOW_ENABLE_LIVE_POOL_MINER "Build the explicitly opt-in public Stratum CPU miner" OFF)
 option(PEPEPOW_ENABLE_DESKTOP_ALPHA "Build the opt-in Qt Desktop Alpha" OFF)
+option(PEPEPOW_ENABLE_PROCESS_TEST_HOOKS
+  "Enable Windows process-containment fault injection for native tests" OFF)
 set(PEPEPOW_REFERENCE_LIBRARY "" CACHE FILEPATH "Reviewed library exporting hoohashv110")
 set(PEPEPOW_CORE_SOURCE_DIR "" CACHE PATH "Pinned external PePe-core checkout root (not vendored)")
 set(PEPEPOW_CORE_EXPECTED_SHA "" CACHE STRING "Full 40-hex reviewed Core commit SHA (required with source checkout)")

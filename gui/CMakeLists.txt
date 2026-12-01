@@ -13,6 +13,10 @@ target_link_libraries(pepepow-desktop-alpha PRIVATE Qt6::Widgets)
 target_compile_options(pepepow-desktop-alpha PRIVATE
   $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Werror;-pedantic>
   $<$<CXX_COMPILER_ID:MSVC>:/W4;/WX>)
+if(WIN32 AND BUILD_TESTING AND PEPEPOW_ENABLE_PROCESS_TEST_HOOKS)
+  target_compile_definitions(pepepow-desktop-alpha PRIVATE
+    PEPEPOW_PROCESS_TEST_HOOKS=1)
+endif()
 
 if(BUILD_TESTING)
   add_test(NAME desktop_alpha_mock_smoke COMMAND pepepow-desktop-alpha --self-test-mock)
@@ -98,6 +102,48 @@ if(BUILD_TESTING)
   set_tests_properties(desktop_alpha_cli_search_failure_status_traditional_chinese_smoke PROPERTIES
     TIMEOUT 8
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+  if(WIN32)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_test(NAME desktop_alpha_process_containment_fail_closed
+      COMMAND "${Python3_EXECUTABLE}"
+              "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_process_containment_fail_closed.py"
+              "$<TARGET_FILE:pepepow-desktop-alpha>"
+              "$<TARGET_FILE:desktop-alpha-fake-cli>")
+    set_tests_properties(desktop_alpha_process_containment_fail_closed PROPERTIES
+      TIMEOUT 12
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    add_test(NAME desktop_alpha_gui_crash_cleans_cli
+      COMMAND "${Python3_EXECUTABLE}"
+              "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_gui_crash_cleans_cli.py"
+              "$<TARGET_FILE:pepepow-desktop-alpha>"
+              "$<TARGET_FILE:desktop-alpha-fake-cli>")
+    set_tests_properties(desktop_alpha_gui_crash_cleans_cli PROPERTIES
+      TIMEOUT 15
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    add_test(NAME desktop_alpha_cli_exit_cleans_grandchild
+      COMMAND "${Python3_EXECUTABLE}"
+              "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_cli_exit_cleans_grandchild.py"
+              "$<TARGET_FILE:pepepow-desktop-alpha>"
+              "$<TARGET_FILE:desktop-alpha-fake-cli>")
+    set_tests_properties(desktop_alpha_cli_exit_cleans_grandchild PROPERTIES
+      TIMEOUT 15
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    add_test(NAME desktop_alpha_nested_job_process_tree
+      COMMAND "${Python3_EXECUTABLE}"
+              "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_nested_job_process_tree.py"
+              "$<TARGET_FILE:pepepow-desktop-alpha>"
+              "$<TARGET_FILE:desktop-alpha-fake-cli>")
+    set_tests_properties(desktop_alpha_nested_job_process_tree PROPERTIES
+      TIMEOUT 20
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    add_test(NAME desktop_alpha_cli_repeated_start_stop_smoke
+      COMMAND pepepow-desktop-alpha --self-test-cli-repeat
+              "$<TARGET_FILE:desktop-alpha-fake-cli>")
+    set_tests_properties(desktop_alpha_cli_repeated_start_stop_smoke PROPERTIES
+      TIMEOUT 18
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+  endif()
 
   if(PEPEPOW_ENABLE_LIVE_POOL_MINER)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
