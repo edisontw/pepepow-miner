@@ -1,6 +1,7 @@
 #include "pepepow/local_handshake.hpp"
 #include "pepepow/cpu_benchmark.hpp"
 #include "pepepow/cpu_worker_pool.hpp"
+#include "pepepow/json_number.hpp"
 #ifdef PEPEPOW_ENABLE_CUDA_PROCESS_SEARCH
 #include "pepepow/cuda_search_engine.hpp"
 #endif
@@ -1539,19 +1540,19 @@ int run(const Options& options) {
                        ",\"hashes\":" + std::to_string(totals.hashes) +
                        ",\"local_hashrate_hps\":" +
                        (totals.active_search_fully_measured && active_search_seconds > 0
-                           ? std::to_string(totals.hashes / active_search_seconds) : "null") +
+                           ? pepepow::json_number(totals.hashes / active_search_seconds) : "null") +
                        ",\"average_active_search_rate_hps\":" +
                        (totals.active_search_fully_measured && active_search_seconds > 0
-                           ? std::to_string(totals.hashes / active_search_seconds) : "null") +
+                           ? pepepow::json_number(totals.hashes / active_search_seconds) : "null") +
                        ",\"whole_session_hashrate_hps\":" +
-                       std::to_string(elapsed > 0 ? totals.hashes / elapsed : 0) +
+                       pepepow::json_number(elapsed > 0 ? totals.hashes / elapsed : 0) +
                        ",\"active_search_timing_status\":\"" +
                        (totals.active_search_fully_measured ? "measured" : "unavailable") + "\"" +
                        ",\"accepted_wire_difficulty_sum\":" +
                        std::to_string(totals.accepted_wire_difficulty) +
                        ",\"difficulty_weighted_accepted_hashrate_hps\":" +
-                       std::to_string(elapsed > 0 ? totals.accepted_wire_difficulty / elapsed : 0) +
-                       ",\"elapsed_seconds\":" + std::to_string(elapsed) +
+                       pepepow::json_number(elapsed > 0 ? totals.accepted_wire_difficulty / elapsed : 0) +
+                       ",\"elapsed_seconds\":" + pepepow::json_number(elapsed) +
                        ",\"stop_reason\":\"" + stop_reason + "\"");
     } else {
       event("summary", "\"accepted\":" + std::to_string(totals.accepted) +
