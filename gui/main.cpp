@@ -353,13 +353,15 @@ class DesktopTranslator final : public QTranslator {
         {QStringLiteral("%1 H/s%2"), QStringLiteral("%1 H/s%2")},
         {QStringLiteral("Stopped (mock simulation)"), QStringLiteral("已停止（模擬）")},
         {QStringLiteral("A miner process is already running."), QStringLiteral("礦工程序已在執行。")},
+        {QStringLiteral("Could not create a miner process containment job."), QStringLiteral("無法建立礦工程序生命週期管理工作。")},
+        {QStringLiteral("Could not prepare miner process containment."), QStringLiteral("無法準備礦工程序生命週期管理。")},
+        {QStringLiteral("Could not close miner containment job; child cleanup may be incomplete."), QStringLiteral("無法關閉礦工程序管理工作物件；子程序清理可能不完整。")},
         {QStringLiteral("Waiting for cooperative miner stop before closing."), QStringLiteral("等待礦工合作式停止後再關閉。")},
         {QStringLiteral("Starting configured miner process…"), QStringLiteral("正在啟動設定的礦工程序…")},
         {QStringLiteral("Miner CLI process running"), QStringLiteral("礦工 CLI 程序執行中")},
         {QStringLiteral("Stopped (exit %1)"), QStringLiteral("已停止（結束碼 %1）")},
         {QStringLiteral("Miner process stopped after an error (exit %1)"), QStringLiteral("礦工程序發生錯誤後停止（結束碼 %1）")},
         {QStringLiteral("Miner process failed to start: %1"), QStringLiteral("礦工程序無法啟動：%1")},
-        {QStringLiteral("Miner process failed to start: %1. Check that bundled runtime DLLs are present and the Microsoft Visual C++ runtime is installed."), QStringLiteral("礦工程序無法啟動：%1。請確認封裝的執行階段 DLL 存在，且已安裝 Microsoft Visual C++ Runtime。")},
         {QStringLiteral("Cannot create a private stop-file directory."), QStringLiteral("無法建立私有停止檔目錄。")},
         {QStringLiteral("Select an existing miner executable for this device."), QStringLiteral("請為此裝置選擇現有的礦工執行檔。")},
         {QStringLiteral("Select an existing miner executable for this device or keep it in the Alpha bundle's bin folder."), QStringLiteral("請為此裝置選擇現有的礦工執行檔，或將它放在 Alpha 封裝的 bin 資料夾。")},
@@ -1010,6 +1012,81 @@ class MainWindow final : public QMainWindow {
            diagnostics.contains("[redacted]") &&
            history_chart_->sample_count() > 0 && saw_hashrate;
     return passed;
+  }
+
+  bool start_cli_orphan_self_test(const QString& fake_executable,
+                                  const QString& child_pid_file) {
+    if (!QFileInfo(fake_executable).isFile() || child_pid_file.trimmed().isEmpty())
+      return false;
+    QFile::remove(child_pid_file);
+    LiveCliSettings settings;
+    settings.endpoint = QStringLiteral("stratum+tcp://127.0.0.1:39333");
+    settings.login = QStringLiteral("synthetic-public-address");
+    settings.extranonce2 = QStringLiteral("a1b2c3d4");
+    settings.mode = QStringLiteral("POOL");
+    settings.device = QStringLiteral("cpu");
+    settings.cpu_executable = fake_executable;
+    settings.threads = 2;
+    settings.continuous = true;
+    settings.retries = 10;
+    settings.submit_interval_ms = 1000;
+    qputenv("PEPEPOW_FAKE_CHILD_PID_FILE", child_pid_file.toUtf8());
+    qputenv("PEPEPOW_FAKE_GRANDCHILD_PID_FILE",
+            (child_pid_file + QStringLiteral(".grandchild")).toUtf8());
+    const bool started = cli_backend_.start(settings);
+    qunsetenv("PEPEPOW_FAKE_CHILD_PID_FILE");
+    qunsetenv("PEPEPOW_FAKE_GRANDCHILD_PID_FILE");
+    return started;
+  }
+
+  bool run_cli_repeated_session_self_test(const QString& fake_executable) {
+    auto* start = findChild<QPushButton*>(QStringLiteral("startButton"));
+    auto* stop = findChild<QPushButton*>(QStringLiteral("stopButton"));
+    auto* log = findChild<QPlainTextEdit*>(QStringLiteral("eventLog"));
+    auto* payout = findChild<QLineEdit*>(QStringLiteral("payoutAddressInput"));
+    if (!start || !stop || !log || !payout || !QFileInfo(fake_executable).isFile())
+      return false;
+    backend_selector_->setCurrentIndex(backend_selector_->findData(QStringLiteral("cli")));
+    select_custom_endpoint_for_test();
+    endpoint_->setText(QStringLiteral("stratum+tcp://127.0.0.1:39333"));
+    payout->setText(QStringLiteral("synthetic-public-address"));
+    extranonce2_->setText(QStringLiteral("a1b2c3d4"));
+    cpu_executable_->setText(fake_executable);
+    device_->setCurrentIndex(device_->findData(QStringLiteral("cpu")));
+    threads_->setValue(2);
+
+    for (int session = 0; session < 3; ++session) {
+      log->clear();
+      bool stop_requested = false;
+      QEventLoop loop;
+      QTimer poll;
+      poll.setInterval(5);
+      QObject::connect(&poll, &QTimer::timeout, &loop, [&] {
+        const auto events = log->toPlainText();
+        if (!stop_requested && stop->isEnabled() &&
+            events.contains(QStringLiteral("\"event\":\"share_rejected\""))) {
+          stop_requested = true;
+          stop->click();
+        }
+        if (stop_requested && start->isEnabled() &&
+            events.contains(QStringLiteral("\"stop_reason\":\"stop_file\"")))
+          loop.quit();
+      });
+      QTimer::singleShot(0, start, &QPushButton::click);
+      QTimer::singleShot(5000, &loop, &QEventLoop::quit);
+      poll.start();
+      loop.exec();
+      poll.stop();
+      const auto events = log->toPlainText();
+      if (!stop_requested || !start->isEnabled() || stop->isEnabled() ||
+          !events.contains(QStringLiteral("\"event\":\"run_started\"")) ||
+          !events.contains(QStringLiteral("\"stop_reason\":\"stop_file\""))) {
+        std::fprintf(stderr, "CLI repeated-session self-test failed at session %d: %s\n",
+                     session + 1, events.toUtf8().constData());
+        return false;
+      }
+    }
+    return true;
   }
 
   bool run_cli_reconnect_self_test(const QString& fake_executable,
@@ -2293,13 +2370,15 @@ class MainWindow final : public QMainWindow {
       connection_status_->setText(tr("Connection failed"));
       return;
     }
-    if (!cli_backend_.start(settings)) {
-      connection_status_->setText(tr("Connection failed"));
-      return;
-    }
     active_cli_session_ = true;
     set_session_active(true);
     status_->setText(tr("Starting configured miner process…"));
+    if (!cli_backend_.start(settings)) {
+      active_cli_session_ = false;
+      set_session_active(false);
+      connection_status_->setText(tr("Connection failed"));
+      return;
+    }
   }
 
   void handle_event(const QJsonObject& event) {
@@ -3021,6 +3100,14 @@ int main(int argc, char** argv) {
   const bool telemetry_self_test = arguments.contains(QStringLiteral("--self-test-telemetry"));
   const auto cli_test_index = arguments.indexOf(QStringLiteral("--self-test-cli"));
   const bool cli_self_test = cli_test_index >= 0 && cli_test_index + 1 < arguments.size();
+  const auto cli_orphan_test_index =
+      arguments.indexOf(QStringLiteral("--self-test-cli-orphan"));
+  const bool cli_orphan_self_test = cli_orphan_test_index >= 0 &&
+                                    cli_orphan_test_index + 2 < arguments.size();
+  const auto cli_repeat_test_index =
+      arguments.indexOf(QStringLiteral("--self-test-cli-repeat"));
+  const bool cli_repeat_self_test = cli_repeat_test_index >= 0 &&
+                                   cli_repeat_test_index + 1 < arguments.size();
   const auto cli_exit_test_index = arguments.indexOf(QStringLiteral("--self-test-cli-exit"));
   const bool cli_exit_self_test = cli_exit_test_index >= 0 &&
                                   cli_exit_test_index + 1 < arguments.size();
@@ -3039,7 +3126,8 @@ int main(int argc, char** argv) {
   const bool cuda_handshake_self_test = cuda_handshake_test_index >= 0 &&
                                         cuda_handshake_test_index + 4 < arguments.size();
   const bool any_self_test = settings_self_test || mock_self_test || tray_self_test ||
-      layout_self_test || telemetry_self_test || cli_self_test || cli_exit_self_test ||
+      layout_self_test || telemetry_self_test || cli_self_test || cli_orphan_self_test ||
+      cli_repeat_self_test || cli_exit_self_test ||
       cli_reconnect_self_test || cpu_cli_loopback_self_test || cuda_handshake_self_test;
   MainWindow window(settings_self_test || (!any_self_test), !any_self_test);
   if (settings_self_test) {
@@ -3077,6 +3165,22 @@ int main(int argc, char** argv) {
     window.show();
     const bool passed = window.run_cli_exit_self_test(arguments.at(cli_exit_test_index + 1));
     if (!passed) std::fprintf(stderr, "CLI exit self-test failed\n");
+    return passed ? 0 : 1;
+  }
+  if (cli_orphan_self_test) {
+    if (!window.start_cli_orphan_self_test(arguments.at(cli_orphan_test_index + 1),
+                                           arguments.at(cli_orphan_test_index + 2))) {
+      std::fprintf(stderr, "CLI orphan self-test failed to start\n");
+      return 1;
+    }
+    return app.exec();
+  }
+  if (cli_repeat_self_test) {
+    window.show();
+    const bool passed = window.run_cli_repeated_session_self_test(
+        arguments.at(cli_repeat_test_index + 1));
+    if (!passed) std::fprintf(stderr, "CLI repeated-session self-test failed\n");
+    window.close();
     return passed ? 0 : 1;
   }
   if (cli_reconnect_self_test) {

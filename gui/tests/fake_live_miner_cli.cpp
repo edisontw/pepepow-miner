@@ -1,8 +1,10 @@
 #include <QCoreApplication>
 #include <QByteArray>
+#include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QProcess>
 #include <QProcessEnvironment>
 #include <QThread>
 
@@ -29,6 +31,17 @@ void event(const char* name, QJsonObject fields = {}) {
 int main(int argc, char** argv) {
   QCoreApplication app(argc, argv);
   const auto arguments = app.arguments();
+  const auto grandchild_mode = arguments.indexOf(QStringLiteral("--fake-grandchild"));
+  if (grandchild_mode >= 0 && grandchild_mode + 1 < arguments.size()) {
+    QFile pid_file(arguments.at(grandchild_mode + 1));
+    if (!pid_file.open(QIODevice::WriteOnly | QIODevice::Truncate) ||
+        pid_file.write(QByteArray::number(QCoreApplication::applicationPid())) <= 0 ||
+        !pid_file.flush()) {
+      std::fputs("could not record grandchild fixture PID\n", stderr);
+      return 5;
+    }
+    for (;;) QThread::msleep(100);
+  }
   const auto stop_index = arguments.indexOf(QStringLiteral("--stop-file"));
   const auto stop_path = stop_index >= 0 && stop_index + 1 < arguments.size()
                              ? arguments.at(stop_index + 1) : QString();
@@ -60,6 +73,35 @@ int main(int argc, char** argv) {
   if (!invocation_valid) {
     std::fputs("fixture invocation invalid\n", stderr);
     return 2;
+  }
+
+  const auto orphan_pid_path = environment.value(
+      QStringLiteral("PEPEPOW_FAKE_CHILD_PID_FILE"));
+  if (!orphan_pid_path.isEmpty()) {
+    const auto grandchild_pid_path = environment.value(
+        QStringLiteral("PEPEPOW_FAKE_GRANDCHILD_PID_FILE"));
+    QProcess grandchild;
+    grandchild.start(QCoreApplication::applicationFilePath(),
+                     {QStringLiteral("--fake-grandchild"), grandchild_pid_path});
+    if (!grandchild.waitForStarted(5000)) {
+      std::fputs("could not start grandchild fixture\n", stderr);
+      return 6;
+    }
+    for (int attempt = 0; attempt < 100 && !QFileInfo::exists(grandchild_pid_path);
+         ++attempt)
+      QThread::msleep(10);
+    if (!QFileInfo::exists(grandchild_pid_path)) {
+      std::fputs("grandchild fixture did not record its PID\n", stderr);
+      return 7;
+    }
+    QFile pid_file(orphan_pid_path);
+    if (!pid_file.open(QIODevice::WriteOnly | QIODevice::Truncate) ||
+        pid_file.write(QByteArray::number(QCoreApplication::applicationPid())) <= 0 ||
+        !pid_file.flush()) {
+      std::fputs("could not record orphan fixture PID\n", stderr);
+      return 4;
+    }
+    for (;;) QThread::msleep(100);
   }
 
   if (retry_failure_fixture) {
