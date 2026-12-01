@@ -8,12 +8,16 @@ on:
       - 'include/pepepow/cuda_engine_ipc_protocol.hpp'
       - 'include/pepepow/cuda_engine_ipc_supervisor_support.hpp'
       - 'include/pepepow/cuda_engine_ipc_process.hpp'
+      - 'include/pepepow/cuda_engine_ipc_session.hpp'
       - 'src/cuda_engine_ipc_process.cpp'
+      - 'src/cuda_engine_ipc_session.cpp'
       - 'tools/v014_ipc_child_guard.cpp'
       - 'tests/test_cuda_engine_ipc_frame.cpp'
       - 'tests/test_cuda_engine_ipc_protocol.cpp'
       - 'tests/test_cuda_engine_ipc_supervisor_support.cpp'
       - 'tests/test_cuda_engine_ipc_process.cpp'
+      - 'tests/fake_cuda_persistent_engine.cpp'
+      - 'tests/test_cuda_engine_ipc_session.cpp'
       - 'tests/test_cuda_engine_ipc_parent_crash.py'
       - 'tests/fake_cuda_persistent_child.cpp'
       - 'tests/test_cuda_engine_ipc_child.py'
@@ -27,12 +31,16 @@ on:
       - 'include/pepepow/cuda_engine_ipc_protocol.hpp'
       - 'include/pepepow/cuda_engine_ipc_supervisor_support.hpp'
       - 'include/pepepow/cuda_engine_ipc_process.hpp'
+      - 'include/pepepow/cuda_engine_ipc_session.hpp'
       - 'src/cuda_engine_ipc_process.cpp'
+      - 'src/cuda_engine_ipc_session.cpp'
       - 'tools/v014_ipc_child_guard.cpp'
       - 'tests/test_cuda_engine_ipc_frame.cpp'
       - 'tests/test_cuda_engine_ipc_protocol.cpp'
       - 'tests/test_cuda_engine_ipc_supervisor_support.cpp'
       - 'tests/test_cuda_engine_ipc_process.cpp'
+      - 'tests/fake_cuda_persistent_engine.cpp'
+      - 'tests/test_cuda_engine_ipc_session.cpp'
       - 'tests/test_cuda_engine_ipc_parent_crash.py'
       - 'tests/fake_cuda_persistent_child.cpp'
       - 'tests/test_cuda_engine_ipc_child.py'
@@ -48,7 +56,7 @@ concurrency:
 
 jobs:
   ipc-contract:
-    name: ${{ matrix.os }} C++ IPC framing and fake child
+    name: ${{ matrix.os }} C++ IPC supervisor and session contract
     strategy:
       fail-fast: false
       matrix:
@@ -67,8 +75,8 @@ jobs:
       - name: Configure GPU-free IPC contract project
         run: cmake -S tests/v014_ipc -B build/v014-ipc -DCMAKE_BUILD_TYPE=Debug
 
-      - name: Build IPC codec, process supervisor, and fake child
+      - name: Build IPC codec, process supervisor, engine session, and fake children
         run: cmake --build build/v014-ipc --config Debug --parallel 2
 
-      - name: Run focused IPC and process lifecycle tests
+      - name: Run focused IPC, session, and process lifecycle tests
         run: ctest --test-dir build/v014-ipc -C Debug --output-on-failure
