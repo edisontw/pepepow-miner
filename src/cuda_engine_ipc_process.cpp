@@ -142,8 +142,18 @@ void set_cloexec(NativeHandle fd) {
 void make_pipe(NativeHandle (&ends)[2]) {
   if (pipe(ends) != 0) throw ProcessError("could not create child process pipe");
   try {
-    set_cloexec(ends[0]);
-    set_cloexec(ends[1]);
+    for (auto& end : ends) {
+      if (end <= STDERR_FILENO) {
+        const int normalized = fcntl(end, F_DUPFD_CLOEXEC, STDERR_FILENO + 1);
+        if (normalized < 0) {
+          throw ProcessError("could not move child pipe above standard descriptors");
+        }
+        close_handle(end);
+        end = normalized;
+      } else {
+        set_cloexec(end);
+      }
+    }
   } catch (...) {
     close_handle(ends[0]);
     close_handle(ends[1]);
@@ -691,7 +701,7 @@ class IpcChildProcess::Impl final {
 
   bool poll_exit(int& exit_code) {
     std::lock_guard lock(reap_mutex_);
-    if (process_reaped_) {
+    if (process_exited_) {
       exit_code = exit_code_;
       return true;
     }
@@ -706,13 +716,40 @@ class IpcChildProcess::Impl final {
     DWORD code = 0;
     if (!GetExitCodeProcess(process_, &code)) throw ProcessError("could not read child exit code");
     exit_code_ = static_cast<int>(code);
+    process_exited_ = true;
+    process_reaped_ = true;
 #else
     if (process_id_ <= 0) {
       process_reaped_ = true;
+      process_exited_ = true;
       exit_code_ = -1;
       exit_code = exit_code_;
       return true;
     }
+#ifdef __linux__
+    siginfo_t information{};
+    const auto result = waitid(P_PID, static_cast<id_t>(process_id_), &information,
+                               WEXITED | WNOHANG | WNOWAIT);
+    if (result != 0) {
+      if (errno == EINTR) return false;
+      if (errno == ECHILD) {
+        process_reaped_ = true;
+        process_exited_ = true;
+        exit_code_ = -1;
+        exit_code = exit_code_;
+        return true;
+      }
+      throw ProcessError("waitid failed for child process");
+    }
+    if (information.si_pid == 0) return false;
+    if (information.si_code == CLD_EXITED) exit_code_ = information.si_status;
+    else if (information.si_code == CLD_KILLED || information.si_code == CLD_DUMPED) {
+      exit_code_ = 128 + information.si_status;
+    } else {
+      exit_code_ = -1;
+    }
+    process_exited_ = true;  // WNOWAIT keeps the group leader PID pinned for cleanup.
+#else
     int status = 0;
     const auto result = waitpid(process_id_, &status, WNOHANG);
     if (result == 0) return false;
@@ -720,6 +757,7 @@ class IpcChildProcess::Impl final {
       if (errno == EINTR) return false;
       if (errno == ECHILD) {
         process_reaped_ = true;
+        process_exited_ = true;
         exit_code_ = -1;
         exit_code = exit_code_;
         return true;
@@ -729,8 +767,10 @@ class IpcChildProcess::Impl final {
     if (WIFEXITED(status)) exit_code_ = WEXITSTATUS(status);
     else if (WIFSIGNALED(status)) exit_code_ = 128 + WTERMSIG(status);
     else exit_code_ = -1;
-#endif
+    process_exited_ = true;
     process_reaped_ = true;
+#endif
+#endif
     exit_code = exit_code_;
     return true;
   }
@@ -761,6 +801,56 @@ class IpcChildProcess::Impl final {
       }
     }
 #else
+#ifdef __linux__
+    {
+      std::lock_guard reap_lock(reap_mutex_);
+      if (process_reaped_) return;
+      if (process_group_id_ > 0) (void)kill(-process_group_id_, SIGTERM);
+    }
+    if (grace.count() > 0) std::this_thread::sleep_for(grace);
+    {
+      std::lock_guard reap_lock(reap_mutex_);
+      // Linux waitid(WNOWAIT) keeps the guard as a zombie process-group leader
+      // until after this signal, so a stale PGID cannot target a reused group.
+      if (!process_reaped_ && process_group_id_ > 0) {
+        (void)kill(-process_group_id_, SIGKILL);
+      }
+    }
+    const auto reap_deadline = Clock::now() + std::chrono::seconds(2);
+    for (;;) {
+      {
+        std::lock_guard reap_lock(reap_mutex_);
+        if (process_reaped_) return;
+        if (process_id_ <= 0) {
+          process_reaped_ = true;
+          process_exited_ = true;
+          return;
+        }
+        int status = 0;
+        const auto result = waitpid(process_id_, &status, WNOHANG);
+        if (result == process_id_) {
+          process_reaped_ = true;
+          process_exited_ = true;
+          if (WIFEXITED(status)) exit_code_ = WEXITSTATUS(status);
+          else if (WIFSIGNALED(status)) exit_code_ = 128 + WTERMSIG(status);
+          else exit_code_ = -1;
+          return;
+        }
+        if (result < 0 && errno == ECHILD) {
+          process_reaped_ = true;
+          process_exited_ = true;
+          return;
+        }
+        if (result < 0 && errno != EINTR) {
+          throw ProcessError("waitpid failed while reaping process guard");
+        }
+      }
+      if (Clock::now() >= reap_deadline) {
+        throw ProcessError("Linux process guard was not reaped after tree termination");
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+#else
     int ignored = 0;
     {
       std::lock_guard reap_lock(reap_mutex_);
@@ -786,6 +876,7 @@ class IpcChildProcess::Impl final {
         }
       }
     }
+#endif
 #endif
   }
 
@@ -840,6 +931,23 @@ class IpcChildProcess::Impl final {
       if (job_) (void)TerminateJobObject(job_, 3);
       close_handle(job_);  // kill-on-close is the final Windows containment guard.
 #else
+#ifdef __linux__
+      {
+        std::lock_guard reap_lock(reap_mutex_);
+        if (process_group_id_ > 0) (void)kill(-process_group_id_, SIGKILL);
+        if (!process_reaped_ && process_id_ > 0) {
+          int status = 0;
+          pid_t result = -1;
+          do {
+            result = waitpid(process_id_, &status, 0);
+          } while (result < 0 && errno == EINTR);
+          if (result == process_id_ || (result < 0 && errno == ECHILD)) {
+            process_reaped_ = true;
+            process_exited_ = true;
+          }
+        }
+      }
+#else
       {
         std::lock_guard reap_lock(reap_mutex_);
         if (!process_reaped_ && process_group_id_ > 0) {
@@ -849,6 +957,7 @@ class IpcChildProcess::Impl final {
       }
       int ignored = 0;
       (void)wait_for_exit(Clock::now() + std::chrono::seconds(1), ignored);
+#endif
 #endif
       close_input_noexcept();
       join_threads_noexcept();
@@ -888,6 +997,7 @@ class IpcChildProcess::Impl final {
   std::mutex reap_mutex_;
   std::mutex termination_mutex_;
   bool process_reaped_ = false;
+  bool process_exited_ = false;
   int exit_code_ = -1;
   std::atomic<bool> tree_cleared_{false};
   std::thread stdout_thread_;
