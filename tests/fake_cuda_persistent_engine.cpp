@@ -10,6 +10,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <vector>
 
 #ifdef _WIN32
 #define NOMINMAX
@@ -52,14 +53,18 @@ SearchResponse cancelled_response(const SearchRequest& request) {
 }
 
 SearchResponse complete_response(const SearchRequest& request, bool mismatch_request,
-                                 bool mismatch_engine) {
+                                 bool mismatch_engine, bool include_candidate) {
   const auto& work = request.work();
+  std::vector<Candidate> candidates;
+  if (include_candidate) {
+    candidates.push_back(Candidate{work.nonce_start(), {}});
+  }
   return SearchResponse{mismatch_engine ? "other-engine" : request.engine_instance_id(),
                         request.request_id() +
                             static_cast<std::uint64_t>(mismatch_request),
                         work.connection_generation(), work.job_generation(),
                         work.job_id(), TerminalStatus::Complete,
-                        work.nonce_count(), {}, std::nullopt};
+                        work.nonce_count(), std::move(candidates), std::nullopt};
 }
 
 bool has_mode(int argc, char** argv, const char* mode) {
@@ -99,13 +104,19 @@ int run(int argc, char** argv) {
   const bool late_cancel_ack = has_mode(argc, argv, "--late-cancel-ack");
   const bool late_cancel_ack_after_result =
       has_mode(argc, argv, "--late-cancel-ack-after-next-result");
+  const bool candidate_on_search = has_mode(argc, argv, "--candidate-on-search");
   bool cancellation_fixture_consumed = false;
   std::optional<std::string> late_ack_pending;
 
   bool fail_second_start = false;
+  bool withhold_second_ready = false;
   for (int i = 1; i + 1 < argc; ++i) {
     if (std::strcmp(argv[i], "--fail-second-ready") == 0) {
       fail_second_start = increment_start_counter(argv[i + 1]) == 2;
+      break;
+    }
+    if (std::strcmp(argv[i], "--withhold-second-ready") == 0) {
+      withhold_second_ready = increment_start_counter(argv[i + 1]) == 2;
       break;
     }
   }
@@ -113,6 +124,9 @@ int run(int argc, char** argv) {
   if (bad_version || fail_second_start) {
     send("{\"protocol_version\":99,\"type\":\"ready\"}");
     return 0;
+  }
+  if (withhold_second_ready) {
+    for (;;) std::this_thread::sleep_for(1s);
   }
   send("{\"protocol_version\":1,\"type\":\"ready\"}");
 
@@ -142,7 +156,8 @@ int run(int argc, char** argv) {
         continue;
       }
       send(encode_search_response(
-          complete_response(request, mismatch_request, mismatch_engine)));
+          complete_response(request, mismatch_request, mismatch_engine,
+                            candidate_on_search)));
       if (late_ack_pending) {
         send(*late_ack_pending);
         late_ack_pending.reset();

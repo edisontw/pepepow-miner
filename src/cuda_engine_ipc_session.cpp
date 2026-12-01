@@ -81,6 +81,11 @@ class PersistentEngineSession::Impl final {
           const auto completed_id = response.request_id;
           auto completion = state_.finish(response, current.connection_generation,
                                           current.job_generation);
+          if ((stopped_ || process_ != child) &&
+              completion.kind == CompletionKind::ReadyForCpuRecheck) {
+            completion.kind = CompletionKind::CancelledResultDiscarded;
+            completion.candidates.clear();
+          }
           last_terminal_request_id_ = completed_id;
           return completion;
         }
@@ -293,6 +298,10 @@ class PersistentEngineSession::Impl final {
       }
 
       try {
+        std::stop_callback session_handshake_stop(
+            stop_source_.get_token(), [replacement] { terminate_noexcept(replacement); });
+        std::stop_callback external_handshake_stop(
+            external_stop, [replacement] { terminate_noexcept(replacement); });
         await_ready(replacement, deadline);
       } catch (...) {
         last_start_failure = std::current_exception();

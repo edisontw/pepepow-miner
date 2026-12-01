@@ -3,9 +3,12 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <exception>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -174,6 +177,62 @@ void test_late_cancel_ack_after_next_search_starts(const std::string& engine,
   std::cerr << "  late-cancel: shutdown returned\n";
 }
 
+void test_stop_fences_candidate_after_generation_callback(const std::string& engine,
+                                                          const std::string& guard) {
+  auto session = PersistentEngineSession::launch(
+      config_for(engine, guard, {"--candidate-on-search"}), after(3s));
+  std::mutex callback_mutex;
+  std::condition_variable callback_condition;
+  bool callback_entered = false;
+  bool release_callback = false;
+  std::exception_ptr search_error;
+  InFlightCompletion completion;
+  std::thread search([&] {
+    try {
+      completion = session->search(
+          make_request(session->engine_instance_id(), 1),
+          [&] {
+            std::unique_lock lock(callback_mutex);
+            callback_entered = true;
+            callback_condition.notify_all();
+            callback_condition.wait(lock, [&] { return release_callback; });
+            return current();
+          },
+          after(4s));
+    } catch (...) {
+      search_error = std::current_exception();
+    }
+  });
+
+  bool entered = false;
+  {
+    std::unique_lock lock(callback_mutex);
+    entered = callback_condition.wait_for(lock, 3s, [&] { return callback_entered; });
+  }
+  if (!entered) {
+    session->stop();
+    {
+      std::lock_guard lock(callback_mutex);
+      release_callback = true;
+    }
+    callback_condition.notify_all();
+    search.join();
+    throw std::runtime_error("search did not reach its generation callback");
+  }
+
+  session->stop();
+  {
+    std::lock_guard lock(callback_mutex);
+    release_callback = true;
+  }
+  callback_condition.notify_all();
+  search.join();
+  if (search_error) std::rethrow_exception(search_error);
+  require(completion.kind == CompletionKind::CancelledResultDiscarded &&
+              completion.candidates.empty(),
+          "stopped session published candidates after its generation callback resumed");
+}
+
 void test_handshake_and_correlation_fail_closed(const std::string& engine,
                                                 const std::string& guard) {
   bool handshake_failed = false;
@@ -305,6 +364,62 @@ void test_restart_retries_failed_handshake(const std::string& engine,
   std::filesystem::remove(counter);
 }
 
+void test_external_stop_interrupts_replacement_handshake(const std::string& engine,
+                                                         const std::string& guard) {
+  const auto counter = std::filesystem::temp_directory_path() /
+      ("pepepow-ipc-handshake-stop-" +
+       std::to_string(PersistentEngineSession::Clock::now().time_since_epoch().count()) +
+       ".txt");
+  std::filesystem::remove(counter);
+  auto session = PersistentEngineSession::launch(
+      config_for(engine, guard,
+                 {"--crash-on-search", "--withhold-second-ready", counter.string()},
+                 2, 1ms, 10ms),
+      after(3s));
+  try {
+    (void)session->search(make_request(session->engine_instance_id(), 1),
+                          [] { return current(); }, after(3s));
+    throw std::runtime_error("fake engine did not crash before handshake Stop test");
+  } catch (const ProcessError&) {
+  }
+
+  std::stop_source external_stop;
+  std::atomic<bool> restart_result{true};
+  std::exception_ptr restart_error;
+  std::thread restart([&] {
+    try {
+      restart_result = session->restart_after_failure(after(8s), external_stop.get_token());
+    } catch (...) {
+      restart_error = std::current_exception();
+    }
+  });
+
+  bool replacement_started = false;
+  for (int attempt = 0; attempt < 400; ++attempt) {
+    std::ifstream input(counter);
+    unsigned starts = 0;
+    if (input >> starts && starts >= 2) {
+      replacement_started = true;
+      break;
+    }
+    std::this_thread::sleep_for(5ms);
+  }
+  const auto stop_requested_at = PersistentEngineSession::Clock::now();
+  external_stop.request_stop();
+  restart.join();
+  if (restart_error) std::rethrow_exception(restart_error);
+  std::filesystem::remove(counter);
+  require(replacement_started,
+          "replacement child did not start before handshake Stop test deadline");
+  require(!restart_result.load(),
+          "external Stop allowed a replacement without readiness to be installed");
+  require(PersistentEngineSession::Clock::now() - stop_requested_at < 2s,
+          "external Stop did not interrupt replacement readiness wait promptly");
+  require(session->restart_attempts() == 1,
+          "interrupted readiness wait exceeded the bounded restart budget");
+  session->stop();
+}
+
 void test_stop_interrupts_restart_backoff(const std::string& engine,
                                           const std::string& guard) {
   auto session = PersistentEngineSession::launch(
@@ -367,12 +482,16 @@ int main(int argc, char** argv) {
     test_cancel_during_search_and_backpressure(engine, guard);
     std::cerr << "session test: late cancellation acknowledgement\n";
     test_late_cancel_ack_after_next_search_starts(engine, guard);
+    std::cerr << "session test: Stop fences terminal candidates\n";
+    test_stop_fences_candidate_after_generation_callback(engine, guard);
     std::cerr << "session test: handshake and correlation failures\n";
     test_handshake_and_correlation_fail_closed(engine, guard);
     std::cerr << "session test: crash recovery and restart budget\n";
     test_child_crash_bounded_restart_and_budget(engine, guard);
     std::cerr << "session test: retries after failed handshake\n";
     test_restart_retries_failed_handshake(engine, guard);
+    std::cerr << "session test: Stop interrupts replacement readiness\n";
+    test_external_stop_interrupts_replacement_handshake(engine, guard);
     std::cerr << "session test: stop interrupts backoff\n";
     test_stop_interrupts_restart_backoff(engine, guard);
     std::cout << "C++ persistent engine protocol session contract passed\n";
