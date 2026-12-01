@@ -77,15 +77,41 @@ int main() {
       "ok", "found", "null", 7, 1, 1, 8, 1, 1, candidate(7, digest),
       "{\"job_prepare_us\":11,\"gpu_kernel_us\":22,"
       "\"host_to_device_us\":3,\"device_to_host_us\":4,"
-      "\"cpu_candidate_recheck_us\":5}");
+      "\"cpu_candidate_recheck_us\":5,"
+      "\"host_clock\":\"steady_clock_wall_us\","
+      "\"cuda_device_discovery_wall_us\":31,"
+      "\"cuda_context_init_wall_us\":32,"
+      "\"device_buffer_allocation_wall_us\":33,"
+      "\"cuda_event_creation_wall_us\":34,"
+      "\"job_prepare_wall_us\":11,"
+      "\"matrix_prepare_cuda_event_us\":12,"
+      "\"gpu_kernel_cuda_event_us\":22,"
+      "\"host_to_device_wall_us\":3,"
+      "\"device_to_host_wall_us\":4,"
+      "\"helper_cpu_candidate_recheck_wall_us\":5,"
+      "\"device_buffer_cleanup_wall_us\":35,"
+      "\"cuda_event_cleanup_wall_us\":36}");
   const auto timed_found = decode_cuda_search_result(timed_found_json, header, 7,
                                                       1, &decoded_timings);
   require(timed_found && decoded_timings.available &&
+              decoded_timings.lifecycle_available &&
               decoded_timings.job_prepare_us == 11 &&
               decoded_timings.gpu_kernel_us == 22 &&
               decoded_timings.host_to_device_us == 3 &&
               decoded_timings.device_to_host_us == 4 &&
-              decoded_timings.cpu_candidate_recheck_us == 5,
+              decoded_timings.cpu_candidate_recheck_us == 5 &&
+              decoded_timings.cuda_device_discovery_wall_us == 31 &&
+              decoded_timings.cuda_context_init_wall_us == 32 &&
+              decoded_timings.device_buffer_allocation_wall_us == 33 &&
+              decoded_timings.cuda_event_creation_wall_us == 34 &&
+              decoded_timings.job_prepare_wall_us == 11 &&
+              decoded_timings.matrix_prepare_cuda_event_us == 12 &&
+              decoded_timings.gpu_kernel_cuda_event_us == 22 &&
+              decoded_timings.host_to_device_wall_us == 3 &&
+              decoded_timings.device_to_host_wall_us == 4 &&
+              decoded_timings.helper_cpu_candidate_recheck_wall_us == 5 &&
+              decoded_timings.device_buffer_cleanup_wall_us == 35 &&
+              decoded_timings.cuda_event_cleanup_wall_us == 36,
           "bounded CUDA stage timings were not decoded");
   const auto incomplete_timing = result(
       "ok", "exhausted", "null", 8, 1, 1, 9, 1, 1, "",

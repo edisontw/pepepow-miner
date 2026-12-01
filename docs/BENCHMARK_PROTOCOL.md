@@ -45,6 +45,25 @@ Store timestamped start/end pairs with an `interval_kind`, process/request/gener
 
 Example: CUDA kernel and device-to-host timing may overlap in asynchronous streams; both can be enclosed by child wait and process wall. CPU socket polling may run during GPU execution. These values are useful for locating boundaries but are not mutually exclusive costs.
 
+### Current one-shot CUDA lifecycle fields
+
+The bounded-search helper's `timing` object retains the existing fields for compatibility and adds the following lifecycle measurements. `*_wall_us` fields use `std::chrono::steady_clock` on the helper host; `*_cuda_event_us` fields use CUDA event elapsed time. Older helpers may omit the added fields; report them as unavailable rather than zero in that case.
+
+| Field | Boundary | Relationship |
+| --- | --- | --- |
+| `cuda_device_discovery_wall_us` | Host wall around `cudaGetDeviceCount` | May include CUDA runtime/device-discovery initialization. |
+| `cuda_context_init_wall_us` | Host wall around `cudaSetDevice(0)` | Measures that API call, including primary-context initialization/current-device selection when needed; it is not an independent driver trace. |
+| `device_buffer_allocation_wall_us` | Host wall around bounded `cudaMalloc` calls | Partial-allocation cleanup is measured separately. |
+| `cuda_event_creation_wall_us` | Host wall around creation of the two timing events | Setup interval, before matrix work. |
+| `job_prepare_wall_us` | Host wall around matrix seed/build submission and completion | Encloses `matrix_prepare_cuda_event_us`; do not add them. |
+| `matrix_prepare_cuda_event_us` | CUDA event interval around matrix seed/build work | Device elapsed time nested in the host preparation wall interval. |
+| `gpu_kernel_cuda_event_us` | Sum of per-batch CUDA event intervals | Search kernels plus hash preparation/candidate collection boundaries; may overlap H2D/D2H host wall time. |
+| `host_to_device_wall_us`, `device_to_host_wall_us` | Host wall around synchronous copies | Preserve existing timing aliases; D2H can wait for queued kernels. |
+| `helper_cpu_candidate_recheck_wall_us` | Host wall around the helper-side pinned-Core recheck | Does not replace or include the parent-side recheck. |
+| `device_buffer_cleanup_wall_us`, `cuda_event_cleanup_wall_us` | Separate host walls around explicit `cudaFree` and event destruction | Excludes implicit CUDA runtime/context teardown at process exit. |
+
+The parent separately reports request preparation (`cuda_request_prepare_us`), child startup, child wait, child cleanup, and bounded result-file read/decode. Request preparation covers temporary-path setup and command-line argument construction; process startup covers executable/argument conversion, redirected-handle setup and process creation. The response-file read/decode is the measured return path. These parent intervals enclose or border helper work and are not additive with helper timings. There is no per-byte IPC timing, and CUDA context teardown is not separately measured.
+
 ## Required benchmark record
 
 Record source and binary SHA-256, profiler/fixture SHA-256, host and OS build, CPU/GPU model, driver/runtime/compiler versions, thermal/power policy as observed (no automatic adjustment), job/header profile, nonce count, batch size, thread count, warm-up policy, start/end timestamps, event counts, rate formulas, distributions, failures, and instrumentation gaps. Keep live-pool samples, localhost fixtures, offline benchmarks, and GPU hardware tests separate.

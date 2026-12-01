@@ -113,6 +113,22 @@ int find_and_emit_candidate(const pepepow::Header& header,
               << ",\"batch_count\":" << batch_count
               << ",\"target_encoding\":\"little_endian_uint256\","
                  "\"cpu_recheck\":\"pinned_core_full_digest_and_target\","
+                 "\"timing\":{\"job_prepare_us\":11,\"gpu_kernel_us\":22,"
+                 "\"host_to_device_us\":3,\"device_to_host_us\":4,"
+                 "\"cpu_candidate_recheck_us\":5,"
+                 "\"host_clock\":\"steady_clock_wall_us\","
+                 "\"cuda_device_discovery_wall_us\":31,"
+                 "\"cuda_context_init_wall_us\":32,"
+                 "\"device_buffer_allocation_wall_us\":33,"
+                 "\"cuda_event_creation_wall_us\":34,"
+                 "\"job_prepare_wall_us\":11,"
+                 "\"matrix_prepare_cuda_event_us\":12,"
+                 "\"gpu_kernel_cuda_event_us\":22,"
+                 "\"host_to_device_wall_us\":3,"
+                 "\"device_to_host_wall_us\":4,"
+                 "\"helper_cpu_candidate_recheck_wall_us\":5,"
+                 "\"device_buffer_cleanup_wall_us\":35,"
+                 "\"cuda_event_cleanup_wall_us\":36},"
                  "\"candidates\":[{\"nonce\":" << nonce << ",\"digest_hex\":\"";
     write_hex(std::cout, digest);
     std::cout << "\"}],\"error\":null}\n";

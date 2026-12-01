@@ -101,7 +101,20 @@ int mock_child(int argc, char** argv, bool wait_for_cancel, bool corrupt_digest,
               << (omit_timing ? "" :
                   ",\"timing\":{\"job_prepare_us\":11,\"gpu_kernel_us\":22,"
                   "\"host_to_device_us\":3,\"device_to_host_us\":4,"
-                  "\"cpu_candidate_recheck_us\":5}")
+                  "\"cpu_candidate_recheck_us\":5,"
+                  "\"host_clock\":\"steady_clock_wall_us\","
+                  "\"cuda_device_discovery_wall_us\":31,"
+                  "\"cuda_context_init_wall_us\":32,"
+                  "\"device_buffer_allocation_wall_us\":33,"
+                  "\"cuda_event_creation_wall_us\":34,"
+                  "\"job_prepare_wall_us\":11,"
+                  "\"matrix_prepare_cuda_event_us\":12,"
+                  "\"gpu_kernel_cuda_event_us\":22,"
+                  "\"host_to_device_wall_us\":3,"
+                  "\"device_to_host_wall_us\":4,"
+                  "\"helper_cpu_candidate_recheck_wall_us\":5,"
+                  "\"device_buffer_cleanup_wall_us\":35,"
+                  "\"cuda_event_cleanup_wall_us\":36}")
               << ",\"target_encoding\":\"little_endian_uint256\","
               << "\"cpu_recheck\":\"pinned_core_full_digest_and_target\","
               << "\"candidates\":" << candidates
@@ -294,9 +307,17 @@ int run_contract_tests(const char* executable) {
     return 1;
   }
   if (!process_timings.engine_timings_available ||
+      !process_timings.engine_lifecycle_timings_available ||
       process_timings.job_prepare_us != 11 || process_timings.gpu_kernel_us != 22 ||
       process_timings.host_to_device_us != 3 || process_timings.device_to_host_us != 4 ||
       process_timings.cpu_candidate_recheck_us != 5 ||
+      process_timings.cuda_device_discovery_wall_us != 31 ||
+      process_timings.cuda_context_init_wall_us != 32 ||
+      process_timings.device_buffer_allocation_wall_us != 33 ||
+      process_timings.cuda_event_creation_wall_us != 34 ||
+      process_timings.matrix_prepare_cuda_event_us != 12 ||
+      process_timings.device_buffer_cleanup_wall_us != 35 ||
+      process_timings.cuda_event_cleanup_wall_us != 36 ||
       process_timings.parent_cpu_candidate_recheck_us == 0 ||
       process_timings.cuda_child_startup_us == 0 || process_timings.cuda_child_wait_us == 0) {
     std::cerr << "CUDA process or candidate verification timings were not captured\n";
@@ -314,7 +335,8 @@ int run_contract_tests(const char* executable) {
       21, 1, pepepow::SearchClock::now() + std::chrono::seconds(3),
       nullptr, nullptr, &legacy_timings);
   if (result.status != pepepow::SearchStatus::Exhausted || result.hashes != 1 ||
-      legacy_timings.engine_timings_available) {
+      legacy_timings.engine_timings_available ||
+      legacy_timings.engine_lifecycle_timings_available) {
     std::cerr << "legacy CUDA engine without timing was not marked unavailable\n";
     return 1;
   }
@@ -354,25 +376,49 @@ int run_contract_tests(const char* executable) {
 
   options.engine_prefix_arguments = {"--mock-child-error"};
   std::string diagnostic;
+  pepepow::CudaSearchProcessTimings error_timings;
   result = pepepow::search_cuda_with_process(cpu, options, header, easy_target,
       7, 1, pepepow::SearchClock::now() + std::chrono::seconds(3), nullptr,
-      &diagnostic);
+      &diagnostic, &error_timings);
   if (result.status != pepepow::SearchStatus::Invalid || result.candidate ||
       diagnostic.find("mock CUDA engine: init \"failed\"") == std::string::npos ||
       diagnostic.find("[stderr truncated]") == std::string::npos ||
-      diagnostic.size() > 4200 || has_unsanitized_byte(diagnostic)) {
+      diagnostic.size() > 4200 || has_unsanitized_byte(diagnostic) ||
+      error_timings.engine_timings_available ||
+      error_timings.engine_lifecycle_timings_available ||
+      error_timings.cuda_device_discovery_wall_us != 0) {
     std::cerr << "child stderr diagnostic was not retained, bounded, or sanitized\n";
     return 1;
   }
 
   options.engine_prefix_arguments = {"--mock-child-oversized-output"};
   diagnostic.clear();
+  pepepow::CudaSearchProcessTimings oversized_timings;
   result = pepepow::search_cuda_with_process(cpu, options, header, easy_target,
       7, 1, pepepow::SearchClock::now() + std::chrono::seconds(3), nullptr,
-      &diagnostic);
+      &diagnostic, &oversized_timings);
   if (result.status != pepepow::SearchStatus::Invalid || result.candidate ||
-      diagnostic.find("did not produce bounded result JSON") == std::string::npos) {
+      diagnostic.find("did not produce bounded result JSON") == std::string::npos ||
+      oversized_timings.engine_timings_available ||
+      oversized_timings.engine_lifecycle_timings_available ||
+      oversized_timings.cuda_context_init_wall_us != 0) {
     std::cerr << "oversized CUDA result JSON was not rejected at the process boundary\n";
+    return 1;
+  }
+
+  const auto valid_engine = options.engine;
+  options.engine = mock_engine.directory() / "missing-cuda-engine";
+  options.engine_prefix_arguments.clear();
+  pepepow::CudaSearchProcessTimings launch_failure_timings;
+  result = pepepow::search_cuda_with_process(cpu, options, header, easy_target,
+      7, 1, pepepow::SearchClock::now() + std::chrono::seconds(3), nullptr,
+      nullptr, &launch_failure_timings);
+  options.engine = valid_engine;
+  if (result.status != pepepow::SearchStatus::Invalid || result.candidate ||
+      launch_failure_timings.engine_timings_available ||
+      launch_failure_timings.engine_lifecycle_timings_available ||
+      launch_failure_timings.cuda_device_discovery_wall_us != 0) {
+    std::cerr << "failed CUDA helper launch was reported as measured lifecycle timing\n";
     return 1;
   }
 
@@ -425,6 +471,7 @@ int run_contract_tests(const char* executable) {
   options.cancellation_grace = std::chrono::milliseconds(150);
   options.engine_prefix_arguments = {"--mock-child-ignore-cancel"};
   std::atomic_bool ignored_cancel{false};
+  pepepow::CudaSearchProcessTimings cancelled_timings;
   std::jthread ignore_cancel_request([&] {
     std::this_thread::sleep_for(std::chrono::milliseconds(80));
     ignored_cancel.store(true, std::memory_order_release);
@@ -432,12 +479,15 @@ int run_contract_tests(const char* executable) {
   const auto ignored_cancel_started = std::chrono::steady_clock::now();
   result = pepepow::search_cuda_with_process(cpu, options, header, easy_target,
       4, 100, pepepow::SearchClock::now() + std::chrono::seconds(3),
-      &ignored_cancel);
+      &ignored_cancel, nullptr, &cancelled_timings);
   ignore_cancel_request.join();
   const auto ignored_cancel_delay = std::chrono::steady_clock::now() -
                                    ignored_cancel_started;
   if (result.status != pepepow::SearchStatus::Cancelled || result.candidate ||
-      ignored_cancel_delay > std::chrono::milliseconds(600)) {
+      ignored_cancel_delay > std::chrono::milliseconds(600) ||
+      cancelled_timings.engine_timings_available ||
+      cancelled_timings.engine_lifecycle_timings_available ||
+      cancelled_timings.cuda_device_discovery_wall_us != 0) {
     std::cerr << "non-cooperative child exceeded cancellation grace\n";
     return 1;
   }

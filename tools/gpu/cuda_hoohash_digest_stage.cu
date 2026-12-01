@@ -807,6 +807,23 @@ enum class SearchError {
   invalid_arguments,
 };
 
+struct SearchLifecycleTimings {
+  // Host-side elapsed intervals use std::chrono::steady_clock. They are
+  // diagnostic boundaries and may enclose CUDA work measured separately.
+  std::uint64_t cuda_device_discovery_wall_us = 0U;
+  std::uint64_t cuda_context_init_wall_us = 0U;
+  std::uint64_t device_buffer_allocation_wall_us = 0U;
+  std::uint64_t cuda_event_creation_wall_us = 0U;
+  std::uint64_t job_prepare_wall_us = 0U;
+  std::uint64_t matrix_prepare_cuda_event_us = 0U;
+  std::uint64_t gpu_kernel_cuda_event_us = 0U;
+  std::uint64_t host_to_device_wall_us = 0U;
+  std::uint64_t device_to_host_wall_us = 0U;
+  std::uint64_t helper_cpu_candidate_recheck_wall_us = 0U;
+  std::uint64_t device_buffer_cleanup_wall_us = 0U;
+  std::uint64_t cuda_event_cleanup_wall_us = 0U;
+};
+
 const char *searchErrorName(SearchError error) {
   switch (error) {
     case SearchError::no_device: return "no_device";
@@ -934,10 +951,22 @@ struct SearchKernelEvents {
   cudaEvent_t started = nullptr;
   cudaEvent_t finished = nullptr;
 
-  ~SearchKernelEvents() {
-    if (finished != nullptr) (void)cudaEventDestroy(finished);
-    if (started != nullptr) (void)cudaEventDestroy(started);
+  cudaError_t release() {
+    cudaError_t first_error = cudaSuccess;
+    if (finished != nullptr) {
+      const cudaError_t error = cudaEventDestroy(finished);
+      if (first_error == cudaSuccess && error != cudaSuccess) first_error = error;
+      finished = nullptr;
+    }
+    if (started != nullptr) {
+      const cudaError_t error = cudaEventDestroy(started);
+      if (first_error == cudaSuccess && error != cudaSuccess) first_error = error;
+      started = nullptr;
+    }
+    return first_error;
   }
+
+  ~SearchKernelEvents() { (void)release(); }
 };
 
 struct SearchCandidate {
@@ -1196,6 +1225,7 @@ void emitSearchSuccess(const char *search_status, const char *stop_reason,
                        std::uint64_t host_to_device_us,
                        std::uint64_t device_to_host_us,
                        std::uint64_t cpu_candidate_recheck_us,
+                       const SearchLifecycleTimings& lifecycle_timings,
                        const cudaDeviceProp &properties, int driver_version,
                        int runtime_version) {
   std::cout << "{\"schema_version\":1,\"status\":\""
@@ -1215,7 +1245,32 @@ void emitSearchSuccess(const char *search_status, const char *stop_reason,
             << ",\"gpu_kernel_us\":" << gpu_kernel_us
             << ",\"host_to_device_us\":" << host_to_device_us
             << ",\"device_to_host_us\":" << device_to_host_us
-            << ",\"cpu_candidate_recheck_us\":" << cpu_candidate_recheck_us << '}'
+            << ",\"cpu_candidate_recheck_us\":" << cpu_candidate_recheck_us
+            << ",\"host_clock\":\"steady_clock_wall_us\""
+            << ",\"cuda_device_discovery_wall_us\":"
+            << lifecycle_timings.cuda_device_discovery_wall_us
+            << ",\"cuda_context_init_wall_us\":"
+            << lifecycle_timings.cuda_context_init_wall_us
+            << ",\"device_buffer_allocation_wall_us\":"
+            << lifecycle_timings.device_buffer_allocation_wall_us
+            << ",\"cuda_event_creation_wall_us\":"
+            << lifecycle_timings.cuda_event_creation_wall_us
+            << ",\"job_prepare_wall_us\":"
+            << lifecycle_timings.job_prepare_wall_us
+            << ",\"matrix_prepare_cuda_event_us\":"
+            << lifecycle_timings.matrix_prepare_cuda_event_us
+            << ",\"gpu_kernel_cuda_event_us\":"
+            << lifecycle_timings.gpu_kernel_cuda_event_us
+            << ",\"host_to_device_wall_us\":"
+            << lifecycle_timings.host_to_device_wall_us
+            << ",\"device_to_host_wall_us\":"
+            << lifecycle_timings.device_to_host_wall_us
+            << ",\"helper_cpu_candidate_recheck_wall_us\":"
+            << lifecycle_timings.helper_cpu_candidate_recheck_wall_us
+            << ",\"device_buffer_cleanup_wall_us\":"
+            << lifecycle_timings.device_buffer_cleanup_wall_us
+            << ",\"cuda_event_cleanup_wall_us\":"
+            << lifecycle_timings.cuda_event_cleanup_wall_us << '}'
             << ",\"matrix_cache\":{\"builds\":1,\"reuses\":"
             << (batch_count == 0U ? 0U : batch_count - 1U)
             << ",\"key\":\"80-byte header with nonce bytes 76..79 zeroed\"}"
@@ -1257,8 +1312,17 @@ int runBoundedSearch(const std::uint8_t header[80],
   g_search_cancel_requested = 0;
   g_search_cancel_file = cancel_file_path;
 
+  const auto elapsed_us = [](const auto& start, const auto& end) {
+    return static_cast<std::uint64_t>(std::chrono::duration_cast<
+        std::chrono::microseconds>(end - start).count());
+  };
+  SearchLifecycleTimings lifecycle_timings;
+
   int device_count = 0;
+  const auto discovery_started = std::chrono::steady_clock::now();
   cudaError_t error = cudaGetDeviceCount(&device_count);
+  lifecycle_timings.cuda_device_discovery_wall_us = elapsed_us(
+      discovery_started, std::chrono::steady_clock::now());
   if (error != cudaSuccess) {
     const SearchError code = classifySearchCudaError(error);
     emitSearchError(code, error, nonce_start, nonce_count, 0U);
@@ -1269,19 +1333,21 @@ int runBoundedSearch(const std::uint8_t header[80],
                     nonce_count, 0U);
     return searchErrorExitCode(SearchError::no_device);
   }
+  const auto context_started = std::chrono::steady_clock::now();
   error = cudaSetDevice(0);
+  lifecycle_timings.cuda_context_init_wall_us = elapsed_us(
+      context_started, std::chrono::steady_clock::now());
 
   SearchDeviceBuffers buffers;
+  const auto allocation_started = std::chrono::steady_clock::now();
   if (error == cudaSuccess) error = buffers.allocate(batch_size);
+  lifecycle_timings.device_buffer_allocation_wall_us = elapsed_us(
+      allocation_started, std::chrono::steady_clock::now());
   std::uint64_t job_prepare_us = 0U;
   std::uint64_t gpu_kernel_us = 0U;
   std::uint64_t host_to_device_us = 0U;
   std::uint64_t device_to_host_us = 0U;
   std::uint64_t cpu_candidate_recheck_us = 0U;
-  const auto elapsed_us = [](const auto& start, const auto& end) {
-    return static_cast<std::uint64_t>(std::chrono::duration_cast<
-        std::chrono::microseconds>(end - start).count());
-  };
   if (error == cudaSuccess) {
     const auto transfer_started = std::chrono::steady_clock::now();
     error = cudaMemcpy(buffers.header, header, 80U, cudaMemcpyHostToDevice);
@@ -1293,12 +1359,18 @@ int runBoundedSearch(const std::uint8_t header[80],
     host_to_device_us += elapsed_us(transfer_started, std::chrono::steady_clock::now());
   }
   SearchKernelEvents kernel_events;
+  const auto event_creation_started = std::chrono::steady_clock::now();
   if (error == cudaSuccess) error = cudaEventCreate(&kernel_events.started);
   if (error == cudaSuccess) error = cudaEventCreate(&kernel_events.finished);
+  lifecycle_timings.cuda_event_creation_wall_us = elapsed_us(
+      event_creation_started, std::chrono::steady_clock::now());
   const auto prepare_started = std::chrono::steady_clock::now();
   if (error == cudaSuccess) {
     // The zero-nonce header seed and its 32 KiB FP64 matrix are invariant for
     // this immutable job. Build once, then reuse them across every bounded batch.
+    error = cudaEventRecord(kernel_events.started);
+  }
+  if (error == cudaSuccess) {
     prepareHashInputs<<<1, 1>>>(buffers.header, nonce_start, 1U,
                                 buffers.first_passes, buffers.matrix_seed);
     error = cudaGetLastError();
@@ -1307,9 +1379,21 @@ int runBoundedSearch(const std::uint8_t header[80],
     generateMatrix<<<1, 1>>>(buffers.matrix_seed, buffers.matrix);
     error = cudaGetLastError();
   }
-  if (error == cudaSuccess) error = cudaDeviceSynchronize();
-  if (error == cudaSuccess)
+  if (error == cudaSuccess) error = cudaEventRecord(kernel_events.finished);
+  if (error == cudaSuccess) error = cudaEventSynchronize(kernel_events.finished);
+  if (error == cudaSuccess) {
+    float matrix_elapsed_ms = 0.0F;
+    error = cudaEventElapsedTime(&matrix_elapsed_ms, kernel_events.started,
+                                 kernel_events.finished);
+    if (error == cudaSuccess && matrix_elapsed_ms > 0.0F) {
+      lifecycle_timings.matrix_prepare_cuda_event_us =
+          static_cast<std::uint64_t>(matrix_elapsed_ms * 1000.0F + 0.5F);
+    }
+  }
+  if (error == cudaSuccess) {
     job_prepare_us = elapsed_us(prepare_started, std::chrono::steady_clock::now());
+    lifecycle_timings.job_prepare_wall_us = job_prepare_us;
+  }
 
   const auto started = std::chrono::steady_clock::now();
   const auto deadline = started + std::chrono::milliseconds(timeout_ms);
@@ -1402,6 +1486,7 @@ int runBoundedSearch(const std::uint8_t header[80],
     if (error != cudaSuccess) break;
     if (kernel_elapsed_ms > 0.0F)
       gpu_kernel_us += static_cast<std::uint64_t>(kernel_elapsed_ms * 1000.0F + 0.5F);
+    lifecycle_timings.gpu_kernel_cuda_event_us = gpu_kernel_us;
 
     processed_count += count;
     ++batch_count;
@@ -1474,6 +1559,8 @@ int runBoundedSearch(const std::uint8_t header[80],
           cpu_digest_hex);
       cpu_candidate_recheck_us += elapsed_us(recheck_started,
                                                std::chrono::steady_clock::now());
+      lifecycle_timings.helper_cpu_candidate_recheck_wall_us =
+          cpu_candidate_recheck_us;
       if (recheck != RecheckStatus::ok) {
         if (searchCancellationRequested()) {
           search_status = "cancelled";
@@ -1519,7 +1606,14 @@ int runBoundedSearch(const std::uint8_t header[80],
     }
   }
 
+  const auto buffer_cleanup_started = std::chrono::steady_clock::now();
   const cudaError_t release_error = buffers.release();
+  lifecycle_timings.device_buffer_cleanup_wall_us = elapsed_us(
+      buffer_cleanup_started, std::chrono::steady_clock::now());
+  const auto event_cleanup_started = std::chrono::steady_clock::now();
+  (void)kernel_events.release();
+  lifecycle_timings.cuda_event_cleanup_wall_us = elapsed_us(
+      event_cleanup_started, std::chrono::steady_clock::now());
   if (error == cudaSuccess && release_error != cudaSuccess) error = release_error;
   if (error != cudaSuccess) {
     const SearchError code = classifySearchCudaError(error);
@@ -1539,12 +1633,14 @@ int runBoundedSearch(const std::uint8_t header[80],
       stop_reason = "timeout";
     }
   }
+  lifecycle_timings.host_to_device_wall_us = host_to_device_us;
+  lifecycle_timings.device_to_host_wall_us = device_to_host_us;
   emitSearchSuccess(search_status, stop_reason, nonce_start, nonce_count,
                     processed_count, batch_size, batch_count,
                     verified_candidates, job_prepare_us, gpu_kernel_us,
                     host_to_device_us, device_to_host_us,
-                    cpu_candidate_recheck_us, properties, driver_version,
-                    runtime_version);
+                    cpu_candidate_recheck_us, lifecycle_timings, properties,
+                    driver_version, runtime_version);
   return std::string_view(search_status) == "cancelled" ? 130 : 0;
 }
 #endif

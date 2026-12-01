@@ -443,7 +443,9 @@ struct CudaSearchProcessOptions {
 };
 
 struct CudaSearchProcessTimings {
-  bool engine_timings_available = true;
+  bool engine_timings_available = false;
+  bool engine_lifecycle_timings_available = false;
+  std::uint64_t cuda_request_prepare_us = 0;
   std::uint64_t cuda_child_startup_us = 0;
   std::uint64_t cuda_child_wait_us = 0;
   std::uint64_t cuda_child_cleanup_us = 0;
@@ -454,6 +456,61 @@ struct CudaSearchProcessTimings {
   std::uint64_t device_to_host_us = 0;
   std::uint64_t cpu_candidate_recheck_us = 0;
   std::uint64_t parent_cpu_candidate_recheck_us = 0;
+  std::uint64_t cuda_device_discovery_wall_us = 0;
+  std::uint64_t cuda_context_init_wall_us = 0;
+  std::uint64_t device_buffer_allocation_wall_us = 0;
+  std::uint64_t cuda_event_creation_wall_us = 0;
+  std::uint64_t job_prepare_wall_us = 0;
+  std::uint64_t matrix_prepare_cuda_event_us = 0;
+  std::uint64_t gpu_kernel_cuda_event_us = 0;
+  std::uint64_t host_to_device_wall_us = 0;
+  std::uint64_t device_to_host_wall_us = 0;
+  std::uint64_t helper_cpu_candidate_recheck_wall_us = 0;
+  std::uint64_t device_buffer_cleanup_wall_us = 0;
+  std::uint64_t cuda_event_cleanup_wall_us = 0;
+};
+
+class CudaSearchInvocationTimingGuard {
+ public:
+  CudaSearchInvocationTimingGuard(CudaSearchProcessTimings* timings,
+                                  bool& aggregate_initialized)
+      : timings_(timings), aggregate_initialized_(aggregate_initialized) {}
+
+  CudaSearchInvocationTimingGuard(const CudaSearchInvocationTimingGuard&) = delete;
+  CudaSearchInvocationTimingGuard& operator=(
+      const CudaSearchInvocationTimingGuard&) = delete;
+
+  ~CudaSearchInvocationTimingGuard() {
+    if (timings_ && !recorded_) {
+      timings_->engine_timings_available = false;
+      timings_->engine_lifecycle_timings_available = false;
+    }
+  }
+
+  void record(const detail::CudaSearchEngineTimings& engine_timings) {
+    if (!timings_) {
+      recorded_ = true;
+      return;
+    }
+    if (!aggregate_initialized_) {
+      timings_->engine_timings_available = engine_timings.available;
+      timings_->engine_lifecycle_timings_available =
+          engine_timings.lifecycle_available;
+      aggregate_initialized_ = true;
+    } else {
+      timings_->engine_timings_available = timings_->engine_timings_available &&
+                                           engine_timings.available;
+      timings_->engine_lifecycle_timings_available =
+          timings_->engine_lifecycle_timings_available &&
+          engine_timings.lifecycle_available;
+    }
+    recorded_ = true;
+  }
+
+ private:
+  CudaSearchProcessTimings* timings_ = nullptr;
+  bool& aggregate_initialized_;
+  bool recorded_ = false;
 };
 
 inline SearchResult search_cuda_with_process(
@@ -480,6 +537,7 @@ inline SearchResult search_cuda_with_process(
     return cancel && cancel->load(std::memory_order_acquire);
   };
   std::uint32_t completed = 0;
+  bool timing_aggregate_initialized = false;
   while (completed < count) {
     if (cancelled()) return {SearchStatus::Cancelled, std::nullopt, completed};
     if (SearchClock::now() >= deadline)
@@ -494,6 +552,7 @@ inline SearchResult search_cuda_with_process(
         remaining_ms.count(), std::int64_t{1},
         static_cast<std::int64_t>(options.timeout_ms)));
 
+    const auto request_prepare_started = SearchClock::now();
     detail::CudaSearchTempDirectory temporary;
     if (!temporary) return {SearchStatus::Invalid, std::nullopt, completed};
     const auto output_path = temporary.path() / "result.json";
@@ -508,8 +567,13 @@ inline SearchResult search_cuda_with_process(
         nonce, remaining, options.batch_size, invocation_timeout,
         options.cpu_oracle, cancel_path);
     arguments.insert(arguments.end(), engine_arguments.begin(), engine_arguments.end());
+    if (timings) timings->cuda_request_prepare_us += static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(
+            SearchClock::now() - request_prepare_started).count());
 
     detail::CudaChildProcess child;
+    CudaSearchInvocationTimingGuard timing_guard(timings,
+                                                  timing_aggregate_initialized);
     const auto child_startup_started = SearchClock::now();
     if (!child.start(options.engine, arguments, output_path, error_path))
       return invalid("failed to launch CUDA search engine");
@@ -566,18 +630,36 @@ inline SearchResult search_cuda_with_process(
     auto result = decode_cuda_search_result(json, header, nonce, remaining,
                                             &engine_timings);
     if (!result) return invalid("CUDA search engine result failed validation");
+    timing_guard.record(engine_timings);
     if (timings) {
       timings->cuda_result_read_decode_us += static_cast<std::uint64_t>(
           std::chrono::duration_cast<std::chrono::microseconds>(
               SearchClock::now() - result_decode_started).count());
-      timings->engine_timings_available = timings->engine_timings_available &&
-                                           engine_timings.available;
       if (engine_timings.available) {
         timings->job_prepare_us += engine_timings.job_prepare_us;
         timings->gpu_kernel_us += engine_timings.gpu_kernel_us;
         timings->host_to_device_us += engine_timings.host_to_device_us;
         timings->device_to_host_us += engine_timings.device_to_host_us;
         timings->cpu_candidate_recheck_us += engine_timings.cpu_candidate_recheck_us;
+      }
+      if (engine_timings.lifecycle_available) {
+        timings->cuda_device_discovery_wall_us +=
+            engine_timings.cuda_device_discovery_wall_us;
+        timings->cuda_context_init_wall_us += engine_timings.cuda_context_init_wall_us;
+        timings->device_buffer_allocation_wall_us +=
+            engine_timings.device_buffer_allocation_wall_us;
+        timings->cuda_event_creation_wall_us += engine_timings.cuda_event_creation_wall_us;
+        timings->job_prepare_wall_us += engine_timings.job_prepare_wall_us;
+        timings->matrix_prepare_cuda_event_us +=
+            engine_timings.matrix_prepare_cuda_event_us;
+        timings->gpu_kernel_cuda_event_us += engine_timings.gpu_kernel_cuda_event_us;
+        timings->host_to_device_wall_us += engine_timings.host_to_device_wall_us;
+        timings->device_to_host_wall_us += engine_timings.device_to_host_wall_us;
+        timings->helper_cpu_candidate_recheck_wall_us +=
+            engine_timings.helper_cpu_candidate_recheck_wall_us;
+        timings->device_buffer_cleanup_wall_us +=
+            engine_timings.device_buffer_cleanup_wall_us;
+        timings->cuda_event_cleanup_wall_us += engine_timings.cuda_event_cleanup_wall_us;
       }
     }
     if (*exit_code != 0 && *exit_code != 130)

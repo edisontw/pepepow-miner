@@ -161,11 +161,24 @@ struct CudaSearchDecodedCandidate {
 
 struct CudaSearchEngineTimings {
   bool available = false;
+  bool lifecycle_available = false;
   std::uint64_t job_prepare_us = 0;
   std::uint64_t gpu_kernel_us = 0;
   std::uint64_t host_to_device_us = 0;
   std::uint64_t device_to_host_us = 0;
   std::uint64_t cpu_candidate_recheck_us = 0;
+  std::uint64_t cuda_device_discovery_wall_us = 0;
+  std::uint64_t cuda_context_init_wall_us = 0;
+  std::uint64_t device_buffer_allocation_wall_us = 0;
+  std::uint64_t cuda_event_creation_wall_us = 0;
+  std::uint64_t job_prepare_wall_us = 0;
+  std::uint64_t matrix_prepare_cuda_event_us = 0;
+  std::uint64_t gpu_kernel_cuda_event_us = 0;
+  std::uint64_t host_to_device_wall_us = 0;
+  std::uint64_t device_to_host_wall_us = 0;
+  std::uint64_t helper_cpu_candidate_recheck_wall_us = 0;
+  std::uint64_t device_buffer_cleanup_wall_us = 0;
+  std::uint64_t cuda_event_cleanup_wall_us = 0;
 };
 
 inline bool decode_digest_hex(std::string_view text, Digest& digest) {
@@ -217,33 +230,84 @@ inline bool decode_cuda_timings(CudaSearchJsonCursor& cursor,
                                 CudaSearchEngineTimings& timings) {
   if (!cursor.take('{')) return false;
   bool prepare = false, kernel = false, h2d = false, d2h = false, recheck = false;
+  bool discovery = false, context = false, allocation = false, event_create = false;
+  bool host_clock = false, prepare_wall = false;
+  bool matrix_event = false, kernel_event = false, h2d_wall = false, d2h_wall = false;
+  bool recheck_wall = false, buffer_cleanup = false, event_cleanup = false;
   if (cursor.take('}')) return false;
   while (true) {
     std::string_view key;
-    std::uint64_t value = 0;
     if (!cursor.string(key) || !cursor.take(':')) return false;
-    if (key == "job_prepare_us") {
-      if (prepare || !cursor.unsigned_integer(value)) return false;
-      timings.job_prepare_us = value; prepare = true;
-    } else if (key == "gpu_kernel_us") {
-      if (kernel || !cursor.unsigned_integer(value)) return false;
-      timings.gpu_kernel_us = value; kernel = true;
-    } else if (key == "host_to_device_us") {
-      if (h2d || !cursor.unsigned_integer(value)) return false;
-      timings.host_to_device_us = value; h2d = true;
-    } else if (key == "device_to_host_us") {
-      if (d2h || !cursor.unsigned_integer(value)) return false;
-      timings.device_to_host_us = value; d2h = true;
-    } else if (key == "cpu_candidate_recheck_us") {
-      if (recheck || !cursor.unsigned_integer(value)) return false;
-      timings.cpu_candidate_recheck_us = value; recheck = true;
-    } else if (!cursor.skip_value(1)) {
-      return false;
+    if (key == "host_clock") {
+      std::string_view clock;
+      if (host_clock || !cursor.string(clock) ||
+          clock != "steady_clock_wall_us") return false;
+      host_clock = true;
+    } else {
+      std::uint64_t value = 0;
+      if (key == "job_prepare_us") {
+        if (prepare || !cursor.unsigned_integer(value)) return false;
+        timings.job_prepare_us = value; prepare = true;
+      } else if (key == "gpu_kernel_us") {
+        if (kernel || !cursor.unsigned_integer(value)) return false;
+        timings.gpu_kernel_us = value; kernel = true;
+      } else if (key == "host_to_device_us") {
+        if (h2d || !cursor.unsigned_integer(value)) return false;
+        timings.host_to_device_us = value; h2d = true;
+      } else if (key == "device_to_host_us") {
+        if (d2h || !cursor.unsigned_integer(value)) return false;
+        timings.device_to_host_us = value; d2h = true;
+      } else if (key == "cpu_candidate_recheck_us") {
+        if (recheck || !cursor.unsigned_integer(value)) return false;
+        timings.cpu_candidate_recheck_us = value; recheck = true;
+      } else if (key == "cuda_device_discovery_wall_us") {
+        if (discovery || !cursor.unsigned_integer(value)) return false;
+        timings.cuda_device_discovery_wall_us = value; discovery = true;
+      } else if (key == "cuda_context_init_wall_us") {
+        if (context || !cursor.unsigned_integer(value)) return false;
+        timings.cuda_context_init_wall_us = value; context = true;
+      } else if (key == "device_buffer_allocation_wall_us") {
+        if (allocation || !cursor.unsigned_integer(value)) return false;
+        timings.device_buffer_allocation_wall_us = value; allocation = true;
+      } else if (key == "cuda_event_creation_wall_us") {
+        if (event_create || !cursor.unsigned_integer(value)) return false;
+        timings.cuda_event_creation_wall_us = value; event_create = true;
+      } else if (key == "job_prepare_wall_us") {
+        if (prepare_wall || !cursor.unsigned_integer(value)) return false;
+        timings.job_prepare_wall_us = value; prepare_wall = true;
+      } else if (key == "matrix_prepare_cuda_event_us") {
+        if (matrix_event || !cursor.unsigned_integer(value)) return false;
+        timings.matrix_prepare_cuda_event_us = value; matrix_event = true;
+      } else if (key == "gpu_kernel_cuda_event_us") {
+        if (kernel_event || !cursor.unsigned_integer(value)) return false;
+        timings.gpu_kernel_cuda_event_us = value; kernel_event = true;
+      } else if (key == "host_to_device_wall_us") {
+        if (h2d_wall || !cursor.unsigned_integer(value)) return false;
+        timings.host_to_device_wall_us = value; h2d_wall = true;
+      } else if (key == "device_to_host_wall_us") {
+        if (d2h_wall || !cursor.unsigned_integer(value)) return false;
+        timings.device_to_host_wall_us = value; d2h_wall = true;
+      } else if (key == "helper_cpu_candidate_recheck_wall_us") {
+        if (recheck_wall || !cursor.unsigned_integer(value)) return false;
+        timings.helper_cpu_candidate_recheck_wall_us = value; recheck_wall = true;
+      } else if (key == "device_buffer_cleanup_wall_us") {
+        if (buffer_cleanup || !cursor.unsigned_integer(value)) return false;
+        timings.device_buffer_cleanup_wall_us = value; buffer_cleanup = true;
+      } else if (key == "cuda_event_cleanup_wall_us") {
+        if (event_cleanup || !cursor.unsigned_integer(value)) return false;
+        timings.cuda_event_cleanup_wall_us = value; event_cleanup = true;
+      } else if (!cursor.skip_value(1)) {
+        return false;
+      }
     }
     if (cursor.take('}')) break;
     if (!cursor.take(',')) return false;
   }
   timings.available = prepare && kernel && h2d && d2h && recheck;
+  timings.lifecycle_available = host_clock && discovery && context && allocation &&
+      event_create && prepare_wall &&
+      matrix_event && kernel_event && h2d_wall && d2h_wall && recheck_wall &&
+      buffer_cleanup && event_cleanup;
   return timings.available;
 }
 
