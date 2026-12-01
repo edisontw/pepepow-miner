@@ -35,7 +35,15 @@ def pid_is_running(pid):
         return False
     except PermissionError:
         return True
-    return True
+    try:
+        with open(f"/proc/{pid}/stat", encoding="ascii") as process_stat:
+            stat = process_stat.read()
+        closing_name = stat.rfind(")")
+        if closing_name < 0 or closing_name + 2 >= len(stat):
+            return True
+        return stat[closing_name + 2] not in {"Z", "X"}
+    except (FileNotFoundError, ProcessLookupError):
+        return False
 
 
 def stop_own_processes(pids):

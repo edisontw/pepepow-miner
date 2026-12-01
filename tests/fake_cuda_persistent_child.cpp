@@ -143,9 +143,9 @@ int run(int argc, char** argv) {
     return 0;
   }
   if (broken_pipe) {
+    (void)std::fclose(stdin);
     std::cerr << "fake persistent child: stdin closed\n";
     (void)std::fflush(stderr);
-    (void)std::fclose(stdin);
     std::this_thread::sleep_for(std::chrono::seconds(2));
     return 0;
   }
