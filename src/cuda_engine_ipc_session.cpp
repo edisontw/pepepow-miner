@@ -145,8 +145,8 @@ class PersistentEngineSession::Impl final {
     }
   }
 
-  std::uint64_t cancel(Deadline deadline) {
-    CancelRequest cancellation;
+  std::optional<std::uint64_t> cancel_if_in_flight(Deadline deadline) {
+    std::optional<CancelRequest> cancellation;
     std::shared_ptr<IpcChildProcess> child;
     std::exception_ptr send_failure;
     {
@@ -154,11 +154,12 @@ class PersistentEngineSession::Impl final {
       {
         std::lock_guard state_lock(state_mutex_);
         require_running();
+        if (!state_.has_in_flight_request()) return std::nullopt;
         cancellation = state_.request_cancel();
         child = process_;
       }
       try {
-        child->send_frame(encode_cancel_request(cancellation), deadline);
+        child->send_frame(encode_cancel_request(*cancellation), deadline);
       } catch (...) {
         send_failure = std::current_exception();
       }
@@ -167,8 +168,13 @@ class PersistentEngineSession::Impl final {
       terminate_noexcept(child);
       std::rethrow_exception(send_failure);
     }
-    const auto request_id = cancellation.request_id;
-    return request_id;
+    return cancellation->request_id;
+  }
+
+  std::uint64_t cancel(Deadline deadline) {
+    const auto request_id = cancel_if_in_flight(deadline);
+    if (!request_id) throw ProtocolError("no search request is active");
+    return *request_id;
   }
 
   void graceful_shutdown(Deadline deadline,
@@ -532,6 +538,11 @@ InFlightCompletion PersistentEngineSession::search(
 
 std::uint64_t PersistentEngineSession::cancel(Deadline deadline) {
   return impl_->cancel(deadline);
+}
+
+std::optional<std::uint64_t> PersistentEngineSession::cancel_if_in_flight(
+    Deadline deadline) {
+  return impl_->cancel_if_in_flight(deadline);
 }
 
 void PersistentEngineSession::graceful_shutdown(

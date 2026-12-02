@@ -48,6 +48,7 @@ class PersistentEngineSession final {
                             CurrentGenerations current_generations,
                             Deadline deadline);
   std::uint64_t cancel(Deadline deadline);
+  std::optional<std::uint64_t> cancel_if_in_flight(Deadline deadline);
   void graceful_shutdown(Deadline deadline,
                         std::chrono::milliseconds escalation_grace);
 

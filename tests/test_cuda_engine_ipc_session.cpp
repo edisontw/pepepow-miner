@@ -156,6 +156,25 @@ void test_cancel_during_search_and_backpressure(const std::string& engine,
   session->graceful_shutdown(after(3s), 100ms);
 }
 
+void test_cancel_if_in_flight_after_terminal_is_benign(
+    const std::string& engine, const std::string& guard) {
+  auto session = PersistentEngineSession::launch(config_for(engine, guard), after(3s));
+  const auto first = session->search(make_request(session->engine_instance_id(), 1),
+                                     [] { return current(); }, after(3s));
+  require(first.kind == CompletionKind::ReadyForCpuRecheck,
+          "fixture search did not complete before the conditional cancel");
+  require(!session->cancel_if_in_flight(after(1s)),
+          "conditional cancel claimed a request after its terminal response");
+  require(!session->search_in_flight(),
+          "conditional cancel changed the retired request state");
+
+  const auto next = session->search(make_request(session->engine_instance_id(), 2),
+                                    [] { return current(); }, after(3s));
+  require(next.kind == CompletionKind::ReadyForCpuRecheck,
+          "late conditional cancel poisoned reuse of the healthy child");
+  session->graceful_shutdown(after(3s), 100ms);
+}
+
 void test_late_cancel_ack_after_next_search_starts(const std::string& engine,
                                                    const std::string& guard) {
   auto session = PersistentEngineSession::launch(
@@ -523,6 +542,8 @@ int main(int argc, char** argv) {
     test_ready_handshake_search_staleness_and_shutdown(engine, guard);
     std::cerr << "session test: active cancellation and backpressure\n";
     test_cancel_during_search_and_backpressure(engine, guard);
+    std::cerr << "session test: terminal/cancel retirement race\n";
+    test_cancel_if_in_flight_after_terminal_is_benign(engine, guard);
     std::cerr << "session test: late cancellation acknowledgement\n";
     test_late_cancel_ack_after_next_search_starts(engine, guard);
     std::cerr << "session test: Stop fences terminal candidates\n";

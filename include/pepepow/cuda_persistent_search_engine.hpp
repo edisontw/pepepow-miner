@@ -84,6 +84,7 @@ class PersistentCudaSearchEngine final : public ICudaSearchEngine {
           engine_instance_id_, next_request_id_++, std::move(immutable_work));
 
       std::atomic_bool completed{false};
+      std::atomic_bool cancellation_watch_stopped_session{false};
       std::jthread cancellation_watch([&](std::stop_token stop) {
         while (!stop.stop_requested() &&
                !completed.load(std::memory_order_acquire)) {
@@ -91,10 +92,18 @@ class PersistentCudaSearchEngine final : public ICudaSearchEngine {
           const bool expired = SearchClock::now() >= deadline;
           if ((requested || expired) && session_ && session_->search_in_flight()) {
             try {
-              (void)session_->cancel(cuda_engine_ipc::PersistentEngineSession::Clock::now() +
-                                     options_.cancellation_grace);
+              // The request can retire after search_in_flight() but before
+              // cancellation acquires the session state lock. Treat that as
+              // an already-completed request; do not stop a healthy child.
+              (void)session_->cancel_if_in_flight(
+                  cuda_engine_ipc::PersistentEngineSession::Clock::now() +
+                  options_.cancellation_grace);
             } catch (...) {
-              if (session_) session_->stop();
+              if (session_) {
+                session_->stop();
+                cancellation_watch_stopped_session.store(
+                    true, std::memory_order_release);
+              }
             }
             return;
           }
@@ -122,6 +131,14 @@ class PersistentCudaSearchEngine final : public ICudaSearchEngine {
       // request_stop() only signals the watcher; it does not synchronize its
       // access to session_. Join before any completion branch can reset it.
       if (cancellation_watch.joinable()) cancellation_watch.join();
+      if (cancellation_watch_stopped_session.load(std::memory_order_acquire)) {
+        reset_session();
+        if (cancel && cancel->load(std::memory_order_acquire))
+          return {SearchStatus::Cancelled, std::nullopt};
+        if (SearchClock::now() >= deadline)
+          return {SearchStatus::Timeout, std::nullopt};
+        return {SearchStatus::Invalid, std::nullopt};
+      }
       if (timings) {
         timings->persistent_request_timings = completion.persistent_timings;
         timings->persistent_ipc_timings = completion.persistent_ipc_timings;
