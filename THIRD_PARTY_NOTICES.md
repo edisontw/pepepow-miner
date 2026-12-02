@@ -1,6 +1,6 @@
 # Distribution license compliance and third-party notices
 
-**Updated: 2026-11-27.** This document tracks package-specific distribution
+**Updated: 2026-12-02.** This document tracks package-specific distribution
 notices and provenance. It is not a legal opinion or a grant of rights. Its
 open items do not block local development, offline tests, or G0 Technical
 Validation. No source bundle or binary package has been released.
@@ -46,10 +46,47 @@ Observed candidate metadata includes Qt 6.12.0-2, MinGW GCC/libstdc++
 the license `custom`). The local Microsoft VC runtime files report version
 14.52.37029.0; the CUDA overlay is 13.3.1 and includes NVIDIA's CUDA Software
 License Agreement. These are environment/package metadata observations, not
-license conclusions. Exact deployed DLL/plugin closure, applicable texts and
-notices, Windows OpenLibm link-member map, full bundle checksums, and
-package-specific review remain pending. Distribution License Compliance stays
-pending; no Owner bundle or package was generated.
+license conclusions. See the separate candidate report for the later exact
+runtime and package inventory.
+
+## Windows v0.1.4 local review-only bundle candidate (2026-12-02)
+
+The [candidate evidence report](docs/VALIDATION_EVIDENCE/G3/windows-v014-owner-bundle-candidate-2026-12-02.md)
+records a locally staged package built from clean main source
+`60fa41c043599162d336b300516865e5494bb085` with bundle tooling at
+`a3755c47d1f94e5567ff78fbf6b549cd4f601379`. Its SHA-256 manifest is
+`3f53d2c5745bcced55574fcb6bd961404e03d5f019a9ac0d4a5b21401bc50bff` and
+covers 140 files, including 54 x64 PE modules. The recursive PE import closure,
+restricted-PATH executable load checks, GUI mock/settings/privacy smoke,
+manifest/SBOM file coverage, and relocation smoke passed. This package has not
+been transferred or released. `LICENSE-REVIEW.txt` is included and explicitly
+holds the candidate local pending package-specific review.
+
+The staged runtime includes Qt 6.12.0-2 libraries and plugins, GCC runtime DLLs,
+bzip2/libpng, OpenSSL, and other MSYS2 UCRT64 DLL packages. Its package-owned Qt
+SPDX inventory is preserved in the candidate. Qt's documentation explains
+that Qt modules and third-party components can have different license terms
+and that installed SBOMs identify component licenses and source repositories;
+the Qt alternatives in this SBOM do not themselves establish a license choice
+or compliance route for this exact bundle. Review the exact staged modules,
+plugins, source, notice, and replacement obligations against the [Qt 6.12
+licensing](https://doc.qt.io/qt-6.12/licensing.html) and [Qt SBOM
+documentation](https://doc.qt.io/qt-6.12/sbom.html).
+
+The package metadata labels bzip2 and libpng `custom`; their package license
+texts are copied but still need exact review. GCC `COPYING3` and
+`COPYING.RUNTIME` are included for both `libgcc` and `libstdc++`; verify the
+runtime exception against the DLL-only package contents using the [GCC runtime
+license documentation](https://gcc.gnu.org/onlinedocs/gcc-13.4.0/libstdc++/manual/manual/license.html).
+The OpenLibm link maps and exact archive member names are recorded, while
+member-specific attribution/license notices still need review. Core/HooHash and
+BLAKE3 notices and source pins are included as provenance; this record does not
+make a package-wide legal conclusion.
+
+Until those exact-package questions are resolved and Owner review is recorded
+against the manifest hash, do not transfer the staged package. Distribution
+License Compliance remains pending; formal G0–G5 and ADR-0001 Proposed status
+are unchanged.
 
 ## Components and handling
 
