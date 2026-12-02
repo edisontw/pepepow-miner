@@ -56,6 +56,10 @@ Persistent profiling currently exposes child startup, child wait and process wal
 
 The memory figures are `nvidia-smi` device-wide observations and include the baseline and any other GPU processes; they are not process-attributed VRAM. They are not a persistent-process peak allocation measurement. No clocks or power limits were changed.
 
+## Later telemetry follow-up
+
+The limits above describe the earlier `f5ae27f` measurement. Persistent startup/request/IPC/teardown timing and the two-pair RTX 3060 validation were added later at candidate `6c6bbbb58070aea078f98eb830bbe86d74f184de`; see [persistent CUDA telemetry validation](persistent-cuda-rtx3060-telemetry-validation-2026-12-02.md). The original profiles remain historical evidence for that earlier source and are not the current paired measurements.
+
 These results document one short pair only. The observed whole-session rates do not establish a speedup or a performance target. A controlled cold/warm series and persistent component instrumentation remain follow-up work.
 
 ## Provenance

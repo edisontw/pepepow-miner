@@ -1,12 +1,13 @@
 {
+  "base_main": "4b825db66d44db60f998649e6e35776a00aadb92",
   "bounded_cancellation_timing": {
     "batch_size": 128,
-    "cancel_frame_write_us": 57.7,
-    "cancel_write_to_ack_us": 118.2,
-    "cancel_write_to_terminal_us": 10922.4,
+    "cancel_frame_write_us": 39.1,
+    "cancel_write_to_ack_us": 111.2,
+    "cancel_write_to_terminal_us": 14472.3,
     "method": "Python perf_counter_ns; one live RTX 3060 persistent IPC cancellation sample",
     "pre_cancel_workload_wait_ms": 500,
-    "processed_nonce_count": 2432,
+    "processed_nonce_count": 2560,
     "requested_nonce_count": 10000000
   },
   "child_stderr": [
@@ -16,7 +17,42 @@
     "persistent_cuda_request request_id=4 matrix_cache=hit",
     "persistent_cuda_request request_id=5 matrix_cache=miss"
   ],
+  "crash_cleanup": {
+    "child_pid": 2472,
+    "forced_exit_code": 1,
+    "nvidia_smi_child_visible_after_exit": false,
+    "nvidia_smi_child_visible_before_kill": true,
+    "nvidia_smi_observation_note": "Windows WDDM may not expose per-process compute memory; process exit and subsequent CUDA reinitialization are checked independently.",
+    "nvidia_smi_query_available": true,
+    "stderr_tail": [],
+    "stdout_reader_stopped": true
+  },
+  "cuda_build": "CUDA Toolkit 13.3.1 (nvcc 13.3.73), MSVC 19.44.35230, sm_86",
+  "device": "NVIDIA GeForce RTX 3060, driver 610.88, runtime 13.3",
   "engine": "cuda-persistent-stdio",
+  "legacy_protocol_compatibility": {
+    "ready": [
+      "protocol_version",
+      "type"
+    ],
+    "result": [
+      "protocol_version",
+      "type",
+      "engine_instance_id",
+      "request_id",
+      "connection_generation",
+      "job_generation",
+      "job_id",
+      "status",
+      "processed_nonce_count",
+      "candidates"
+    ],
+    "shutdown": [
+      "protocol_version",
+      "type",
+      "engine_instance_id"
+    ]
+  },
   "matrix_cache_outcomes": [
     "miss",
     "hit",
@@ -37,6 +73,16 @@
       "engine_instance_id": "pepepow-persistent-cuda-validation",
       "job_generation": 1,
       "job_id": "persistent-kat-1",
+      "persistent_cuda_timings": {
+        "device_to_host_wall_us": 1455,
+        "gpu_kernel_cuda_event_us": 1506,
+        "helper_cpu_candidate_recheck_wall_us": 16988,
+        "helper_verified_candidate_count": 1,
+        "host_to_device_wall_us": 36,
+        "job_prepare_wall_us": 1674,
+        "matrix_cache_hit": false,
+        "matrix_prepare_cuda_event_us": 1652
+      },
       "processed_nonce_count": 1,
       "protocol_version": 1,
       "request_id": 1,
@@ -54,6 +100,16 @@
       "engine_instance_id": "pepepow-persistent-cuda-validation",
       "job_generation": 1,
       "job_id": "persistent-kat-1",
+      "persistent_cuda_timings": {
+        "device_to_host_wall_us": 1367,
+        "gpu_kernel_cuda_event_us": 1375,
+        "helper_cpu_candidate_recheck_wall_us": 14805,
+        "helper_verified_candidate_count": 1,
+        "host_to_device_wall_us": 47,
+        "job_prepare_wall_us": 0,
+        "matrix_cache_hit": true,
+        "matrix_prepare_cuda_event_us": 0
+      },
       "processed_nonce_count": 1,
       "protocol_version": 1,
       "request_id": 2,
@@ -71,6 +127,16 @@
       "engine_instance_id": "pepepow-persistent-cuda-validation",
       "job_generation": 2,
       "job_id": "persistent-kat-2",
+      "persistent_cuda_timings": {
+        "device_to_host_wall_us": 1889,
+        "gpu_kernel_cuda_event_us": 1865,
+        "helper_cpu_candidate_recheck_wall_us": 15389,
+        "helper_verified_candidate_count": 1,
+        "host_to_device_wall_us": 57,
+        "job_prepare_wall_us": 1123,
+        "matrix_cache_hit": false,
+        "matrix_prepare_cuda_event_us": 1109
+      },
       "processed_nonce_count": 1,
       "protocol_version": 1,
       "request_id": 3,
@@ -82,7 +148,17 @@
       "engine_instance_id": "pepepow-persistent-cuda-validation",
       "job_generation": 2,
       "job_id": "persistent-kat-2",
-      "processed_nonce_count": 2432,
+      "persistent_cuda_timings": {
+        "device_to_host_wall_us": 513635,
+        "gpu_kernel_cuda_event_us": 512888,
+        "helper_cpu_candidate_recheck_wall_us": 0,
+        "helper_verified_candidate_count": 0,
+        "host_to_device_wall_us": 35,
+        "job_prepare_wall_us": 0,
+        "matrix_cache_hit": true,
+        "matrix_prepare_cuda_event_us": 0
+      },
+      "processed_nonce_count": 2560,
       "protocol_version": 1,
       "request_id": 4,
       "status": "cancelled",
@@ -99,6 +175,16 @@
       "engine_instance_id": "pepepow-persistent-cuda-validation",
       "job_generation": 3,
       "job_id": "persistent-kat-3",
+      "persistent_cuda_timings": {
+        "device_to_host_wall_us": 1333,
+        "gpu_kernel_cuda_event_us": 1311,
+        "helper_cpu_candidate_recheck_wall_us": 16529,
+        "helper_verified_candidate_count": 1,
+        "host_to_device_wall_us": 39,
+        "job_prepare_wall_us": 1082,
+        "matrix_cache_hit": false,
+        "matrix_prepare_cuda_event_us": 1071
+      },
       "processed_nonce_count": 1,
       "protocol_version": 1,
       "request_id": 5,
@@ -106,5 +192,6 @@
       "type": "search_result"
     }
   ],
-  "schema_version": 1
+  "schema_version": 1,
+  "source_head": "6c6bbbb58070aea078f98eb830bbe86d74f184de"
 }
