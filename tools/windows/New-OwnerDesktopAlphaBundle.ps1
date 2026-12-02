@@ -56,7 +56,7 @@ $guiSource = Resolve-ArtifactPath $GuiExecutablePath (Join-Path $buildDirectoryP
 $cpuMinerSource = Resolve-ArtifactPath $CpuMinerExecutablePath (Join-Path $buildDirectoryPath "pepepow-live-cpu-miner.exe")
 $cudaMinerSource = Resolve-ArtifactPath $CudaMinerExecutablePath (Join-Path $buildDirectoryPath "pepepow-live-miner.exe")
 $cudaEngineSource = Resolve-ArtifactPath $CudaEngineExecutablePath (Join-Path $cudaBuildDirectoryPath "Release\pepepow-cuda-hoohash-search.exe")
-$cpuOracleSource = Resolve-ArtifactPath $CpuOracleExecutablePath (Join-Path $cudaBuildDirectoryPath "Release\pepepow-hoohash-blake3-cpu-oracle.exe")
+$cpuOracleSource = Resolve-ArtifactPath $CpuOracleExecutablePath (Join-Path $cudaBuildDirectoryPath "pepepow-hoohash-digest-core-oracle.exe")
 $requiredSources = @($guiSource, $cpuMinerSource, $cudaMinerSource, $cudaEngineSource, $cpuOracleSource)
 foreach ($source in $requiredSources) {
   if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
@@ -392,7 +392,7 @@ $requiredRelativePaths = @(
   "platforms\qwindows.dll", "libgcc_s_seh-1.dll", "libstdc++-6.dll",
   "bin\pepepow-live-cpu-miner.exe", "bin\pepepow-live-miner.exe",
   "bin\libcrypto-4-x64.dll", "cuda\pepepow-cuda-hoohash-search.exe",
-  "cuda\pepepow-hoohash-blake3-cpu-oracle.exe", "cuda\msvcp140.dll",
+  "cuda\pepepow-hoohash-digest-core-oracle.exe", "cuda\msvcp140.dll",
   "cuda\vcruntime140.dll", "cuda\vcruntime140_1.dll"
 )
 $requiredRelativePaths += $rootDependencyNames

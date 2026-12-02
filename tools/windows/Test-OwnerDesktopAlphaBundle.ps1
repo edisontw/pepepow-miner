@@ -87,7 +87,7 @@ $required = @(
   "Qt6Widgets.dll", "platforms\qwindows.dll", "platforms\qoffscreen.dll",
   "imageformats\qjpeg.dll",
   "bin\pepepow-live-cpu-miner.exe", "bin\pepepow-live-miner.exe",
-  "cuda\pepepow-cuda-hoohash-search.exe", "cuda\pepepow-hoohash-blake3-cpu-oracle.exe",
+  "cuda\pepepow-cuda-hoohash-search.exe", "cuda\pepepow-hoohash-digest-core-oracle.exe",
   "cuda\msvcp140.dll", "cuda\vcruntime140.dll", "cuda\vcruntime140_1.dll",
   "README.txt", "OWNER-TESTING.txt", "THIRD-PARTY-DLLS.txt", "SHA256SUMS.txt",
   "Start-OwnerDesktopAlpha.cmd"
@@ -228,7 +228,7 @@ Invoke-CleanPathSmoke "pepepow-desktop-alpha.exe" `
 Invoke-CleanPathSmoke "bin\pepepow-live-cpu-miner.exe" @("--help") 0 "Usage:"
 Invoke-CleanPathSmoke "bin\pepepow-live-miner.exe" @("--help") 0 "Usage:"
 Invoke-CleanPathSmoke "cuda\pepepow-cuda-hoohash-search.exe" @() 64 "invalid_arguments"
-Invoke-CleanPathSmoke "cuda\pepepow-hoohash-blake3-cpu-oracle.exe" @() 64 "usage: oracle"
+Invoke-CleanPathSmoke "cuda\pepepow-hoohash-digest-core-oracle.exe" @() 64 "usage: oracle"
 if ($CudaDeviceSmoke) {
   $cancelFile = Join-Path ([System.IO.Path]::GetTempPath()) `
     ("pepepow-owner-alpha-cuda-smoke-" + [Guid]::NewGuid().ToString("N") + ".cancel")
@@ -239,7 +239,7 @@ if ($CudaDeviceSmoke) {
     "--target-hex", ("ff" * 32),
     "--batch-size", "1",
     "--timeout-ms", "5000",
-    "--cpu-oracle", (Join-Path $bundle "cuda\pepepow-hoohash-blake3-cpu-oracle.exe"),
+    "--cpu-oracle", (Join-Path $bundle "cuda\pepepow-hoohash-digest-core-oracle.exe"),
     "--cancel-file", $cancelFile
   )
   Invoke-CleanPathSmoke "cuda\pepepow-cuda-hoohash-search.exe" $cudaEngineArguments 0 `
