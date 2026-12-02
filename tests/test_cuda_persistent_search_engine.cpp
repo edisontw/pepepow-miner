@@ -1,4 +1,5 @@
 #include "pepepow/cuda_persistent_search_engine.hpp"
+#include "pepepow/cuda_search_deadline.hpp"
 
 #include <algorithm>
 #include <array>
@@ -22,6 +23,19 @@ using namespace std::chrono_literals;
 
 void require(bool condition, const char* message) {
   if (!condition) throw std::runtime_error(message);
+}
+
+void search_deadline_policy_keeps_parent_managed_requests_open() {
+  using DeadlineClock = pepepow::cuda_search_detail::SearchDeadlineClock;
+  const auto started = DeadlineClock::time_point{} + 3s;
+  const auto one_shot = pepepow::cuda_search_detail::make_search_deadline(
+      started, 60s, false);
+  const auto persistent = pepepow::cuda_search_detail::make_search_deadline(
+      started, 60s, true);
+  require(one_shot == started + 60s,
+          "one-shot CUDA search must retain its bounded helper deadline");
+  require(persistent == DeadlineClock::time_point::max(),
+          "persistent CUDA search must be bounded by parent cancellation/deadline");
 }
 
 std::filesystem::path counter_path() {
@@ -231,6 +245,7 @@ void native_cuda_child_adapter_roundtrip(
 int main(int argc, char** argv) {
   try {
     require(argc >= 2, "test requires the fake persistent engine path");
+    search_deadline_policy_keeps_parent_managed_requests_open();
     const std::filesystem::path fake_engine(argv[1]);
     const auto reuse_counter = counter_path();
     persistent_session_reuses_child_and_rechecks_candidates(

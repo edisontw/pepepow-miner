@@ -193,7 +193,10 @@ def run_loopback(miner: Path, engine: Path, oracle: Path,
     if server_thread.is_alive():
         raise AssertionError("local Stratum mock server did not stop")
     if server_errors:
-        raise AssertionError("local Stratum mock failed: " + "; ".join(server_errors))
+        raise AssertionError(
+            "local Stratum mock failed: " + "; ".join(server_errors) +
+            f"\nminer stdout:\n{stdout}\nminer stderr:\n{stderr}"
+        )
     if process.returncode != 0:
         raise AssertionError(f"miner failed ({process.returncode}):\n{stdout}\n{stderr}")
     events = [json.loads(line) for line in stdout.splitlines() if line.startswith("{")]

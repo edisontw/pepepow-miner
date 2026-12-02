@@ -34,6 +34,7 @@
 #include "pepepow/cuda_engine_ipc_frame.hpp"
 #include "pepepow/cuda_engine_ipc_protocol.hpp"
 #include "pepepow/bounded_cpu_search.hpp"
+#include "pepepow/cuda_search_deadline.hpp"
 #include "pepepow/cuda_search_result_decoder.hpp"
 #include "pepepow/uint256_target.h"
 #endif
@@ -1550,7 +1551,13 @@ int runBoundedSearch(const std::uint8_t header[80],
   }
 
   const auto started = std::chrono::steady_clock::now();
-  const auto deadline = started + std::chrono::milliseconds(timeout_ms);
+  // Persistent requests are bounded by their owning parent, which sends the
+  // external cancellation flag at the session deadline. Keep the helper-local
+  // 60-second cap for one-shot calls, where no parent can resume a timeout.
+  const bool parent_manages_deadline =
+      retained_resources != nullptr && external_cancel != nullptr;
+  const auto deadline = pepepow::cuda_search_detail::make_search_deadline(
+      started, std::chrono::milliseconds(timeout_ms), parent_manages_deadline);
   std::uint64_t processed_count = 0U;
   std::uint64_t batch_count = 0U;
   std::vector<SearchCandidate> verified_candidates;

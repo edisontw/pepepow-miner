@@ -637,7 +637,13 @@ inline SearchResult search_cuda_with_process(
     detail::CudaSearchEngineTimings engine_timings;
     auto result = decode_cuda_search_result(json, header, nonce, remaining,
                                             &engine_timings);
-    if (!result) return invalid("CUDA search engine result failed validation");
+    if (!result) {
+      constexpr std::size_t diagnostic_json_limit = 512U;
+      std::string message = "CUDA search engine result failed validation: ";
+      message.append(json.data(), (std::min)(json.size(), diagnostic_json_limit));
+      if (json.size() > diagnostic_json_limit) message += " [JSON excerpt truncated]";
+      return invalid(message);
+    }
     timing_guard.record(engine_timings);
     if (timings) {
       timings->cuda_result_read_decode_us += static_cast<std::uint64_t>(
