@@ -103,7 +103,17 @@ if ($InspectInputsOnly) {
     $hash = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant()
     Write-Output "$([System.IO.Path]::GetFileName($source)) | SHA256 $hash | $source"
   }
-  Write-Output "CMake source directory: $((Select-String -LiteralPath (Join-Path $cudaBuildDirectoryPath 'CMakeCache.txt') -Pattern '^CMAKE_HOME_DIRECTORY:INTERNAL=' | Select-Object -First 1).Line)"
+  $cachePath = Join-Path $cudaBuildDirectoryPath "CMakeCache.txt"
+  if (Test-Path -LiteralPath $cachePath -PathType Leaf) {
+    $cacheEntry = Select-String -LiteralPath $cachePath -Pattern '^CMAKE_HOME_DIRECTORY:INTERNAL=' | Select-Object -First 1
+    if ($null -ne $cacheEntry) {
+      Write-Output "CMake source directory: $($cacheEntry.Line)"
+    } else {
+      Write-Output "CMake source directory: unavailable (cache entry not found)"
+    }
+  } else {
+    Write-Output "CMake source directory: unavailable (optional cache not found at $cachePath)"
+  }
   return
 }
 
