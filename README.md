@@ -10,7 +10,7 @@ PEPEPOW Miner aims to make mining on everyday Windows and Linux computers easier
 
 [PEPEPOW website](https://pepepow.net/) · [Development status](docs/DEVELOPMENT_STATUS.md) · [Research (English / Traditional Chinese)](docs/research/README.md) · [Issues](https://github.com/edisontw/pepepow-miner/issues)
 
-> **Desktop Alpha v0.1.3 reliability integration — pre-release source only.** There is no supported public binary, installer or production release. Experimental real-pool operation has been demonstrated on an Owner's Windows machine, but formal pool, desktop, GPU and distribution acceptance remains open.
+> **Desktop Alpha v0.1.4 validation candidate — pre-release source only.** There is no supported public binary, installer or production release. Experimental real-pool operation has been demonstrated on an Owner's Windows machine, but formal pool, desktop, GPU and distribution acceptance remains open.
 
 ## For users
 
@@ -28,7 +28,7 @@ Real mining is opt-in: select the actual CLI backend and mining mode, configure 
 
 ## Current platform and feature status
 
-Snapshot: 2026-11-29, source baseline [6b0d0c9](https://github.com/edisontw/pepepow-miner/commit/6b0d0c9572e44e0e232f50f2eaca3ae5a243b45c).
+Snapshot: 2026-12-02, source baseline [1c4cd84](https://github.com/edisontw/pepepow-miner/commit/1c4cd84ba4b7b709c1c3a6448e19b72d88d515d2).
 
 | Component | Evidence and limits |
 | --- | --- |
@@ -36,9 +36,9 @@ Snapshot: 2026-11-29, source baseline [6b0d0c9](https://github.com/edisontw/pepe
 | Windows CPU | Native Windows 11 technical evidence and experimental live pool operation. Windows 10 accepted by Owner equivalence, not a separate physical run. |
 | Linux CPU | Native Ubuntu 22.04/24.04 technical evidence; full live-pool/product acceptance remains open. |
 | CPU Stratum (G1) | Offline/mock transport, reconnect, failover, CPU workers and explicit bounded/continuous live operation implemented; formal G1 not accepted. |
-| Desktop (G2) | Windows Desktop Alpha v0.1.2 integrated; Qt mock/process tests, Windows Owner live tests, WSL offscreen tests. Native Linux desktop/tray, clean installation, sleep/resume and soak still pending. |
+| Desktop (G2) | The v0.1.4 candidate adds a manual opt-in CUDA engine selector and persistent-cache diagnostics; one-shot stays the default. Local Windows GUI regression passed 30/30. Owner acceptance, private bundle/runtime closure, clean-install, sleep/resume, native Linux desktop/tray and long stability remain pending. |
 | Beta / packaging (G3) | Not accepted; no public binaries. |
-| NVIDIA CUDA (G4) | Experimental RTX 3060 parity, loopback and Owner POOL/SOLO evidence with full-digest CPU candidate recheck. Broader hardware/OS, larger samples and stability remain pending. |
+| NVIDIA CUDA (G4) | Persistent and one-shot paths have focused RTX 3060 validation, 10,005 complete 32-byte digest comparisons and localhost loopbacks with full-digest CPU rechecks. Paired profiles are workload-specific and not a speedup claim. Broader hardware/OS, resource-recovery and stability evidence remain pending. |
 | AMD (G5) | Planned; no validated HIP/OpenCL mining backend or supported-card claims. |
 
 ### Real-pool evidence (separate sessions)

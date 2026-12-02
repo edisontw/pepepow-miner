@@ -26,6 +26,7 @@ struct LiveCliSettings {
   QString cuda_executable;
   QString cuda_engine;
   QString cpu_oracle;
+  QString cuda_engine_mode = QStringLiteral("one-shot");
   int threads = 1;
   bool continuous = true;
   int retries = 10;
@@ -74,6 +75,7 @@ class LiveCliBackend final : public QObject {
   QByteArray stderr_buffer_;
   QString login_for_redaction_;
   QString stop_file_path_;
+  QString cuda_process_guard_path_;
   bool finished_callback_sent_ = false;
   bool process_started_ = false;
   bool session_finishing_ = false;

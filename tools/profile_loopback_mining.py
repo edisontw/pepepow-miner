@@ -5,10 +5,12 @@ from __future__ import annotations
 
 import argparse
 import csv
+import ctypes
 import datetime
 import hashlib
 import math
 import json
+import os
 import platform
 import random
 import socket
@@ -32,6 +34,7 @@ MAX_METRIC_SAMPLES = 10000
 RSS_SAMPLE_INTERVAL_SECONDS = 10
 MAX_STDERR_TAIL_LINES = 100
 MAX_DIAGNOSTIC_LINE_CHARS = 4096
+DEFAULT_HEARTBEAT_SECONDS = 30
 CUMULATIVE_TIMING_FIELDS = ("job_wait_us",)
 TIMING_UNITS = {"socket_poll_interval_samples": "count"}
 PERSISTENT_FIELDS_WITHOUT_ENGINE_TIMINGS = frozenset({
@@ -179,16 +182,499 @@ def digest(path: Path) -> str:
     return hasher.hexdigest()
 
 
-def process_rss_bytes(pid: int) -> int | None:
-    """Read Linux resident-set size when /proc is available."""
+def process_resource_observation(pid: int) -> dict:
+    """Return process-attributed memory, handle and thread counters when supported."""
+    if os.name == "nt":
+        try:
+            from ctypes import wintypes
+
+            class ProcessMemoryCountersEx(ctypes.Structure):
+                _fields_ = [
+                    ("cb", wintypes.DWORD),
+                    ("PageFaultCount", wintypes.DWORD),
+                    ("PeakWorkingSetSize", ctypes.c_size_t),
+                    ("WorkingSetSize", ctypes.c_size_t),
+                    ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                    ("PagefileUsage", ctypes.c_size_t),
+                    ("PeakPagefileUsage", ctypes.c_size_t),
+                    ("PrivateUsage", ctypes.c_size_t),
+                ]
+
+            class ThreadEntry32(ctypes.Structure):
+                _fields_ = [
+                    ("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD),
+                    ("th32ThreadID", wintypes.DWORD),
+                    ("th32OwnerProcessID", wintypes.DWORD),
+                    ("tpBasePri", wintypes.LONG), ("tpDeltaPri", wintypes.LONG),
+                    ("dwFlags", wintypes.DWORD),
+                ]
+
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            psapi = ctypes.WinDLL("psapi", use_last_error=True)
+            kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+            kernel32.OpenProcess.restype = wintypes.HANDLE
+            kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+            kernel32.CloseHandle.restype = wintypes.BOOL
+            kernel32.GetProcessHandleCount.argtypes = [wintypes.HANDLE,
+                                                       ctypes.POINTER(wintypes.DWORD)]
+            kernel32.GetProcessHandleCount.restype = wintypes.BOOL
+            kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+            kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+            kernel32.Thread32First.argtypes = [wintypes.HANDLE, ctypes.POINTER(ThreadEntry32)]
+            kernel32.Thread32First.restype = wintypes.BOOL
+            kernel32.Thread32Next.argtypes = [wintypes.HANDLE, ctypes.POINTER(ThreadEntry32)]
+            kernel32.Thread32Next.restype = wintypes.BOOL
+            psapi.GetProcessMemoryInfo.argtypes = [wintypes.HANDLE,
+                                                   ctypes.POINTER(ProcessMemoryCountersEx),
+                                                   wintypes.DWORD]
+            psapi.GetProcessMemoryInfo.restype = wintypes.BOOL
+
+            handle = kernel32.OpenProcess(0x1000, False, pid)  # QUERY_LIMITED_INFORMATION
+            if not handle:
+                return {"available": False, "source": "Win32 process APIs",
+                        "reason": f"OpenProcess failed with WinError {ctypes.get_last_error()}"}
+            try:
+                counters = ProcessMemoryCountersEx()
+                counters.cb = ctypes.sizeof(counters)
+                memory_ok = bool(psapi.GetProcessMemoryInfo(
+                    handle, ctypes.byref(counters), counters.cb))
+                handle_count = wintypes.DWORD()
+                handles_ok = bool(kernel32.GetProcessHandleCount(
+                    handle, ctypes.byref(handle_count)))
+                thread_snapshot = kernel32.CreateToolhelp32Snapshot(0x00000004, 0)
+                thread_count = None
+                if thread_snapshot and thread_snapshot != ctypes.c_void_p(-1).value:
+                    try:
+                        entry = ThreadEntry32()
+                        entry.dwSize = ctypes.sizeof(entry)
+                        count = 0
+                        if kernel32.Thread32First(thread_snapshot, ctypes.byref(entry)):
+                            while True:
+                                if entry.th32OwnerProcessID == pid:
+                                    count += 1
+                                entry.dwSize = ctypes.sizeof(entry)
+                                if not kernel32.Thread32Next(thread_snapshot,
+                                                             ctypes.byref(entry)):
+                                    break
+                            thread_count = count
+                    finally:
+                        kernel32.CloseHandle(thread_snapshot)
+                return {
+                    "available": memory_ok or handles_ok or thread_count is not None,
+                    "source": "Win32 GetProcessMemoryInfo/GetProcessHandleCount/Toolhelp32",
+                    "rss_bytes": int(counters.WorkingSetSize) if memory_ok else None,
+                    "private_bytes": int(counters.PrivateUsage) if memory_ok else None,
+                    "handle_count": int(handle_count.value) if handles_ok else None,
+                    "thread_count": thread_count,
+                    "errors": {
+                        "memory": None if memory_ok else ctypes.get_last_error(),
+                        "handles": None if handles_ok else ctypes.get_last_error(),
+                        "threads": None if thread_count is not None else "Toolhelp snapshot unavailable",
+                    },
+                }
+            finally:
+                kernel32.CloseHandle(handle)
+        except (AttributeError, OSError, ValueError) as error:
+            return {"available": False, "source": "Win32 process APIs",
+                    "reason": str(error)}
+
     status = Path(f"/proc/{pid}/status")
+    values: dict[str, int | None] = {
+        "rss_bytes": None, "private_bytes": None,
+        "handle_count": None, "thread_count": None,
+    }
     try:
         for line in status.read_text(encoding="ascii").splitlines():
             if line.startswith("VmRSS:"):
-                return int(line.split()[1]) * 1024
+                values["rss_bytes"] = int(line.split()[1]) * 1024
+            elif line.startswith("Threads:"):
+                values["thread_count"] = int(line.split()[1])
+        fd_path = Path(f"/proc/{pid}/fd")
+        values["handle_count"] = len(list(fd_path.iterdir()))
+        rollup = Path(f"/proc/{pid}/smaps_rollup")
+        private_kib = 0
+        found_private = False
+        for line in rollup.read_text(encoding="ascii").splitlines():
+            if line.startswith(("Private_Clean:", "Private_Dirty:")):
+                private_kib += int(line.split()[1])
+                found_private = True
+        if found_private:
+            values["private_bytes"] = private_kib * 1024
     except (OSError, ValueError, IndexError):
-        return None
-    return None
+        pass
+    values.update({"available": any(value is not None for value in values.values()),
+                   "source": "/proc/<pid>/status, fd, and smaps_rollup"})
+    return values
+
+
+def process_child_pids_from_tasks(task_root: Path) -> tuple[list[int], bool]:
+    """Read child lists from every Linux task, not just the thread-group leader."""
+    try:
+        task_paths = sorted(path for path in task_root.iterdir()
+                            if path.is_dir() and path.name.isdecimal())
+    except OSError:
+        return [], False
+    if not task_paths:
+        return [], False
+
+    child_pids: set[int] = set()
+    complete = True
+    for task_path in task_paths:
+        try:
+            child_pids.update(
+                int(item) for item in
+                (task_path / "children").read_text(encoding="ascii").split())
+        except (OSError, ValueError):
+            complete = False
+    return sorted(child_pids), complete
+
+
+def select_process_tree_pids(entries: dict[int, dict], root_pid: int,
+                             explicit_child_traversal: bool) -> set[int]:
+    """Select descendants from task-child traversal or a global parent-ID snapshot."""
+    if explicit_child_traversal:
+        # A Linux child may report its creating worker TID as PPID. The recursive
+        # per-task children walk already proves membership in this process tree.
+        return set(entries)
+    selected = {root_pid}
+    changed = True
+    while changed:
+        changed = False
+        for pid, entry in entries.items():
+            if pid not in selected and entry["parent_pid"] in selected:
+                selected.add(pid)
+                changed = True
+    return selected
+
+
+def process_tree_resource_observation(root_pid: int) -> dict:
+    """Sample the miner and its current descendants without process-name guessing."""
+    entries: dict[int, dict] = {}
+    explicit_child_traversal = os.name != "nt"
+    children_observation_available = True
+    if os.name == "nt":
+        try:
+            from ctypes import wintypes
+
+            class ProcessEntry32W(ctypes.Structure):
+                _fields_ = [
+                    ("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD),
+                    ("th32ProcessID", wintypes.DWORD),
+                    ("th32DefaultHeapID", ctypes.c_size_t),
+                    ("th32ModuleID", wintypes.DWORD),
+                    ("cntThreads", wintypes.DWORD),
+                    ("th32ParentProcessID", wintypes.DWORD),
+                    ("pcPriClassBase", wintypes.LONG), ("dwFlags", wintypes.DWORD),
+                    ("szExeFile", wintypes.WCHAR * 260),
+                ]
+
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+            kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+            kernel32.Process32FirstW.argtypes = [wintypes.HANDLE,
+                                                 ctypes.POINTER(ProcessEntry32W)]
+            kernel32.Process32FirstW.restype = wintypes.BOOL
+            kernel32.Process32NextW.argtypes = [wintypes.HANDLE,
+                                                ctypes.POINTER(ProcessEntry32W)]
+            kernel32.Process32NextW.restype = wintypes.BOOL
+            kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+            kernel32.CloseHandle.restype = wintypes.BOOL
+            snapshot = kernel32.CreateToolhelp32Snapshot(0x00000002, 0)  # SNAPPROCESS
+            if not snapshot or snapshot == ctypes.c_void_p(-1).value:
+                return {"available": False, "source": "Win32 Toolhelp32 process snapshot",
+                        "reason": f"CreateToolhelp32Snapshot failed with WinError {ctypes.get_last_error()}",
+                        "scope_available": False, "children_observation_available": False,
+                        "root_pid": root_pid, "processes": []}
+            try:
+                entry = ProcessEntry32W()
+                entry.dwSize = ctypes.sizeof(entry)
+                if kernel32.Process32FirstW(snapshot, ctypes.byref(entry)):
+                    while True:
+                        entries[int(entry.th32ProcessID)] = {
+                            "pid": int(entry.th32ProcessID),
+                            "parent_pid": int(entry.th32ParentProcessID),
+                            "executable": str(entry.szExeFile),
+                        }
+                        entry.dwSize = ctypes.sizeof(entry)
+                        if not kernel32.Process32NextW(snapshot, ctypes.byref(entry)):
+                            break
+            finally:
+                kernel32.CloseHandle(snapshot)
+        except (AttributeError, OSError, ValueError) as error:
+            return {"available": False, "source": "Win32 Toolhelp32 process snapshot",
+                    "reason": str(error), "scope_available": False,
+                    "children_observation_available": False,
+                    "root_pid": root_pid, "processes": []}
+    else:
+        pending = [root_pid]
+        seen: set[int] = set()
+        while pending:
+            pid = pending.pop()
+            if pid in seen:
+                continue
+            seen.add(pid)
+            process_path = Path(f"/proc/{pid}")
+            try:
+                executable = (process_path / "comm").read_text(encoding="utf-8").strip()
+                parent_pid = int((process_path / "stat").read_text(encoding="ascii")
+                                 .rsplit(")", 1)[1].split()[1])
+            except (OSError, ValueError, IndexError):
+                if process_liveness_observation(pid).get("status") != "dead":
+                    children_observation_available = False
+                continue
+            child_pids, task_children_complete = process_child_pids_from_tasks(
+                process_path / "task")
+            if not task_children_complete:
+                children_observation_available = False
+            entries[pid] = {"pid": pid, "parent_pid": parent_pid,
+                            "executable": executable}
+            pending.extend(child_pids)
+
+    root_alive = root_pid in entries
+    selected = select_process_tree_pids(
+        entries, root_pid, explicit_child_traversal=explicit_child_traversal)
+    processes = []
+    for pid in sorted(selected.intersection(entries)):
+        entry = entries[pid]
+        resources = process_resource_observation(pid)
+        processes.append({**entry, "resources": resources})
+    scope_available = bool(root_alive and children_observation_available and processes)
+    return {
+        "available": (scope_available and all(
+            item["resources"].get("available") for item in processes)),
+        "scope_available": scope_available,
+        "children_observation_available": children_observation_available,
+        "source": "Win32 Toolhelp32 + per-process Win32 APIs" if os.name == "nt"
+                  else "/proc per-task child lists + per-process /proc counters",
+        "root_pid": root_pid,
+        "root_alive": root_alive,
+        "process_count": len(processes),
+        "descendant_count": len([pid for pid in processes if pid["pid"] != root_pid]),
+        "processes": processes,
+    }
+
+
+def process_liveness_observation(pid: int) -> dict:
+    """Check a retained PID after its original parent has exited.
+
+    PID reuse can conservatively report a surviving process, but an unavailable
+    liveness probe is never treated as proof that a child was cleaned up.
+    """
+    if os.name == "nt":
+        try:
+            from ctypes import wintypes
+
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL,
+                                             wintypes.DWORD]
+            kernel32.OpenProcess.restype = wintypes.HANDLE
+            kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+            kernel32.WaitForSingleObject.restype = wintypes.DWORD
+            kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+            kernel32.CloseHandle.restype = wintypes.BOOL
+            handle = kernel32.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+            if not handle:
+                error = ctypes.get_last_error()
+                status = "dead" if error in (87, 1168) else "unknown"
+                return {"pid": pid, "status": status,
+                        "source": "Win32 OpenProcess/WaitForSingleObject",
+                        "error": error}
+            try:
+                result = kernel32.WaitForSingleObject(handle, 0)
+                if result == 0:
+                    status = "dead"  # WAIT_OBJECT_0
+                elif result == 0x102:
+                    status = "alive"  # WAIT_TIMEOUT
+                else:
+                    status = "unknown"  # WAIT_FAILED or an unexpected result
+                return {"pid": pid, "status": status,
+                        "source": "Win32 OpenProcess/WaitForSingleObject",
+                        "wait_result": int(result)}
+            finally:
+                kernel32.CloseHandle(handle)
+        except (AttributeError, OSError, ValueError) as error:
+            return {"pid": pid, "status": "unknown",
+                    "source": "Win32 OpenProcess/WaitForSingleObject",
+                    "reason": str(error)}
+
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        status = "dead"
+    except PermissionError:
+        status = "alive"
+    except OSError as error:
+        return {"pid": pid, "status": "unknown",
+                "source": "POSIX kill(pid, 0)", "reason": str(error)}
+    else:
+        status = "alive"
+    return {"pid": pid, "status": status, "source": "POSIX kill(pid, 0)"}
+
+
+def process_tree_teardown_observation(samples: list[dict],
+                                      liveness_probe=None) -> dict:
+    """Verify every descendant seen during the run after the root is reaped."""
+    latest = samples[-1] if samples else {}
+    scope_known = bool(latest.get("scope_available", latest.get("available")) and
+                       latest.get("root_alive"))
+    root_pid = latest.get("root_pid")
+    observed: dict[int, dict] = {}
+    for sample in samples:
+        for process in sample.get("processes", []):
+            pid = process.get("pid")
+            if isinstance(pid, int) and pid != root_pid:
+                observed[pid] = {
+                    "pid": pid,
+                    "parent_pid": process.get("parent_pid"),
+                    "executable": process.get("executable"),
+                }
+
+    probe = liveness_probe or process_liveness_observation
+    descendants = []
+    for pid, identity in sorted(observed.items()):
+        liveness = probe(pid)
+        descendants.append({**identity, "liveness": liveness})
+    remaining = [item for item in descendants
+                 if item["liveness"].get("status") != "dead"]
+    cleanup_confirmed = (
+        scope_known and all(item["liveness"].get("status") == "dead"
+                            for item in descendants))
+    return {
+        "available": scope_known and all(
+            item["liveness"].get("status") != "unknown" for item in descendants),
+        "source": "retained process-tree descendants plus post-exit PID liveness",
+        "root_pid": root_pid,
+        "root_alive": False,
+        "observed_descendant_count": len(descendants),
+        "descendant_count": len(remaining),
+        "descendants": descendants,
+        "cleanup_confirmed": cleanup_confirmed,
+        "post_exit_observation": True,
+    }
+
+
+def process_resource_summary(samples: list[dict]) -> dict:
+    fields = ("rss_bytes", "private_bytes", "handle_count", "thread_count")
+    summaries = {}
+    for field in fields:
+        values = [sample[field] for sample in samples
+                  if isinstance(sample.get(field), (int, float)) and
+                  not isinstance(sample.get(field), bool)]
+        summaries[field] = {
+            "samples": len(values),
+            "first": values[0] if values else None,
+            "median": statistics.median(values) if values else None,
+            "p95_nearest_rank": percentile(values, 0.95),
+            "max": max(values) if values else None,
+            "last": values[-1] if values else None,
+            "last_minus_first": values[-1] - values[0] if values else None,
+        }
+    return {
+        "available": any(sample.get("available") for sample in samples),
+        "source": samples[0].get("source") if samples else None,
+        "sample_interval_seconds": RSS_SAMPLE_INTERVAL_SECONDS,
+        "sample_count": len(samples),
+        "fields": summaries,
+    }
+
+
+def process_tree_resource_summary(samples: list[dict]) -> dict:
+    by_identity: dict[str, list[dict]] = {}
+    for sample in samples:
+        for process in sample.get("processes", []):
+            identity = f"{process.get('pid')}:{process.get('executable')}"
+            by_identity.setdefault(identity, []).append(process)
+    process_summaries = {}
+    for identity, observations in by_identity.items():
+        fields = {}
+        for field in ("rss_bytes", "private_bytes", "handle_count", "thread_count"):
+            values = [item.get("resources", {}).get(field) for item in observations
+                      if isinstance(item.get("resources", {}).get(field), (int, float)) and
+                      not isinstance(item.get("resources", {}).get(field), bool)]
+            fields[field] = {
+                "samples": len(values),
+                "first": values[0] if values else None,
+                "median": statistics.median(values) if values else None,
+                "max": max(values) if values else None,
+                "last": values[-1] if values else None,
+            }
+        process_summaries[identity] = {
+            "parent_pid": observations[0].get("parent_pid"),
+            "executable": observations[0].get("executable"),
+            "fields": fields,
+        }
+    return {
+        "available": bool(samples) and any(sample.get("available") for sample in samples),
+        "source": samples[0].get("source") if samples else None,
+        "sample_count": len(samples),
+        "max_process_count": max((sample.get("process_count", 0)
+                                   for sample in samples), default=0),
+        "max_descendant_count": max((sample.get("descendant_count", 0)
+                                     for sample in samples), default=0),
+        "processes": process_summaries,
+    }
+
+
+def utc_now() -> str:
+    return datetime.datetime.now(datetime.timezone.utc).isoformat(
+        timespec="seconds").replace("+00:00", "Z")
+
+
+class IncrementalProfileEvidence:
+    """Durably append JSONL events and heartbeats with a replace-safe checkpoint."""
+
+    def __init__(self, events_path: Path, heartbeat_path: Path,
+                 checkpoint_path: Path) -> None:
+        self.events_path = events_path
+        self.heartbeat_path = heartbeat_path
+        self.checkpoint_path = checkpoint_path
+        self._lock = threading.Lock()
+        self._events = events_path.open("x", encoding="utf-8", newline="\n")
+        try:
+            self._heartbeats = heartbeat_path.open("x", encoding="utf-8", newline="\n")
+        except BaseException:
+            self._events.close()
+            raise
+        self._heartbeat_sequence = 0
+
+    def record_event(self, item: dict) -> None:
+        row = dict(item)
+        row["observed_utc"] = utc_now()
+        with self._lock:
+            self._events.write(json.dumps(row, separators=(",", ":"), sort_keys=True) + "\n")
+            self._events.flush()
+
+    def record_heartbeat(self, snapshot: dict) -> None:
+        with self._lock:
+            self._heartbeat_sequence += 1
+            row = {"sequence": self._heartbeat_sequence, "observed_utc": utc_now(),
+                   **snapshot}
+            encoded = json.dumps(row, separators=(",", ":"), sort_keys=True) + "\n"
+            self._heartbeats.write(encoded)
+            self._heartbeats.flush()
+            os.fsync(self._heartbeats.fileno())
+            self._events.flush()
+            os.fsync(self._events.fileno())
+            temporary = self.checkpoint_path.with_name(
+                self.checkpoint_path.name + f".{os.getpid()}.tmp")
+            with temporary.open("w", encoding="utf-8", newline="\n") as checkpoint:
+                checkpoint.write(json.dumps(row, indent=2, sort_keys=True) + "\n")
+                checkpoint.flush()
+                os.fsync(checkpoint.fileno())
+            os.replace(temporary, self.checkpoint_path)
+
+    def close(self) -> None:
+        with self._lock:
+            for stream in (self._events, self._heartbeats):
+                if not stream.closed:
+                    stream.flush()
+                    stream.close()
+
+
+ACTIVE_EVIDENCE: IncrementalProfileEvidence | None = None
 
 
 def numeric_or_none(value: str) -> float | None:
@@ -456,6 +942,14 @@ def main() -> int:
     parser.add_argument("--cpu-oracle", type=Path)
     parser.add_argument("--cuda-batch-size", type=int, default=128)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--events-jsonl", type=Path,
+                        help="append each miner event as it arrives")
+    parser.add_argument("--heartbeat-jsonl", type=Path,
+                        help="append bounded-run progress and resource heartbeats")
+    parser.add_argument("--checkpoint-json", type=Path,
+                        help="atomically replace the latest run checkpoint")
+    parser.add_argument("--heartbeat-seconds", type=float,
+                        default=DEFAULT_HEARTBEAT_SECONDS)
     args = parser.parse_args()
 
     miner = args.miner.resolve()
@@ -485,7 +979,29 @@ def main() -> int:
         parser.error("--cuda-process-guard applies only to POSIX persistent CUDA profiles")
     if output.exists():
         parser.error(f"refusing to overwrite profile output: {output}")
+    evidence_arguments = (args.events_jsonl, args.heartbeat_jsonl, args.checkpoint_json)
+    if any(path is not None for path in evidence_arguments) and not all(
+            path is not None for path in evidence_arguments):
+        parser.error("--events-jsonl, --heartbeat-jsonl, and --checkpoint-json must be used together")
+    if not 5.0 <= args.heartbeat_seconds <= 300.0:
+        parser.error("--heartbeat-seconds must be in 5..300")
+    evidence_paths = [output.resolve()]
+    evidence_paths.extend(path.resolve() for path in evidence_arguments if path is not None)
+    if len(set(evidence_paths)) != len(evidence_paths):
+        parser.error("profile summary, JSONL, and checkpoint paths must be distinct")
+    for path in evidence_paths[1:]:
+        if path.exists():
+            parser.error(f"refusing to overwrite incremental evidence: {path}")
+    for path in evidence_paths:
+        path.parent.mkdir(parents=True, exist_ok=True)
     profiler_sha256 = digest(Path(__file__).resolve())
+
+    global ACTIVE_EVIDENCE
+    ACTIVE_EVIDENCE = None
+    if all(path is not None for path in evidence_arguments):
+        ACTIVE_EVIDENCE = IncrementalProfileEvidence(
+            args.events_jsonl.resolve(), args.heartbeat_jsonl.resolve(),
+            args.checkpoint_json.resolve())
 
     transcript = [json.loads(line) for line in
                   (FIXTURE_DIR / "pool-loopback.jsonl").read_text(encoding="ascii").splitlines()]
@@ -498,6 +1014,8 @@ def main() -> int:
     gpu_metadata = query_gpu_metadata()
     gpu_sampler = None
     gpu_samples = None
+    resource_samples: list[dict] = []
+    process_tree_samples: list[dict] = []
     stdout_error: list[str] = []
     stdout_error_event = threading.Event()
 
@@ -520,6 +1038,7 @@ def main() -> int:
         profile_started = None
         stop_requested_at = None
         process_exited_at = None
+        process_tree_teardown = None
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
             listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             listener.bind(("127.0.0.1", 0))
@@ -543,6 +1062,8 @@ def main() -> int:
                         item = json.loads(line)
                         if not isinstance(item, dict):
                             raise RuntimeError("miner JSONL event is not an object")
+                        if ACTIVE_EVIDENCE is not None:
+                            ACTIVE_EVIDENCE.record_event(item)
                         collector.record(item)
                     except json.JSONDecodeError as error:
                         preview = line[:MAX_DIAGNOSTIC_LINE_CHARS]
@@ -607,8 +1128,40 @@ def main() -> int:
                     gpu_sampler = NvidiaSmiSampler.start()
                     profile_started = time.monotonic()
                     profile_deadline = profile_started + args.seconds
-                    next_rss_sample = profile_started
-                    rss_samples: list[int] = []
+                    next_rss_sample = profile_started + RSS_SAMPLE_INTERVAL_SECONDS
+                    next_heartbeat = profile_started + args.heartbeat_seconds
+                    last_resources = process_resource_observation(process.pid)
+                    resource_samples.append(last_resources)
+                    last_process_tree = process_tree_resource_observation(process.pid)
+                    process_tree_samples.append(last_process_tree)
+
+                    def write_heartbeat(state: str) -> None:
+                        if ACTIVE_EVIDENCE is None:
+                            return
+                        ACTIVE_EVIDENCE.record_heartbeat({
+                            "state": state,
+                            "source_head": source_head(),
+                            "miner_pid": process.pid,
+                            "miner_exit_code": process.poll(),
+                            "elapsed_profile_seconds": round(
+                                time.monotonic() - profile_started, 3),
+                            "event_counts": dict(collector.event_counts),
+                            "search_metrics_samples_observed": collector.metric_samples_seen,
+                            "persistent_matrix_cache_outcomes": {
+                                "hits": collector.persistent_matrix_cache_hits,
+                                "misses": collector.persistent_matrix_cache_misses,
+                            },
+                            "persistent_cuda_teardown": collector.persistent_cuda_teardown,
+                            "latest_search_metrics": collector.last_metrics,
+                            "process_resources": last_resources,
+                            "process_tree_resources": last_process_tree,
+                            "process_attributed_vram": {
+                                "available": False,
+                                "reason": "Per-process VRAM attribution is unavailable in this WDDM run; device-wide samples are reported separately.",
+                            },
+                        })
+
+                    write_heartbeat("running")
                     while time.monotonic() < profile_deadline:
                         remaining = profile_deadline - time.monotonic()
                         if stdout_error_event.wait(min(0.25, remaining)):
@@ -618,12 +1171,22 @@ def main() -> int:
                                 f"miner exited during profile: {list(collector.stderr_tail)}")
                         now = time.monotonic()
                         if now >= next_rss_sample:
-                            rss = process_rss_bytes(process.pid)
-                            if rss is not None:
-                                rss_samples.append(rss)
+                            last_resources = process_resource_observation(process.pid)
+                            resource_samples.append(last_resources)
+                            last_process_tree = process_tree_resource_observation(process.pid)
+                            process_tree_samples.append(last_process_tree)
                             next_rss_sample += RSS_SAMPLE_INTERVAL_SECONDS
+                        if now >= next_heartbeat:
+                            write_heartbeat("running")
+                            next_heartbeat = now + args.heartbeat_seconds
+                    # Retain one complete pre-stop tree as the scope for the
+                    # post-exit liveness check; a tree walk from the root is no
+                    # longer possible after wait() reaps it.
+                    last_process_tree = process_tree_resource_observation(process.pid)
+                    process_tree_samples.append(last_process_tree)
                     stop_file.touch()
                     stop_requested_at = time.monotonic()
+                    write_heartbeat("stop_requested")
                     try:
                         process.wait(timeout=20)
                         process_exited_at = time.monotonic()
@@ -640,6 +1203,15 @@ def main() -> int:
                 if gpu_sampler is not None:
                     gpu_samples = gpu_sampler.stop()
 
+            cleanup_deadline = time.monotonic() + 5.0
+            process_tree_teardown = process_tree_teardown_observation(
+                process_tree_samples)
+            while (not process_tree_teardown["cleanup_confirmed"] and
+                   time.monotonic() < cleanup_deadline):
+                time.sleep(0.1)
+                process_tree_teardown = process_tree_teardown_observation(
+                    process_tree_samples)
+
     if process.returncode != 130:
         raise RuntimeError(
             f"expected cooperative stop exit 130, got {process.returncode}: "
@@ -652,6 +1224,10 @@ def main() -> int:
         raise RuntimeError(
             "profile did not produce search metrics and summary: "
             f"{list(collector.stderr_tail)}")
+
+    process_resources = process_resource_summary(resource_samples)
+    process_tree_resources = process_tree_resource_summary(process_tree_samples)
+    rss = process_resources["fields"]["rss_bytes"]
 
     event_counts: dict[str, int] = {}
     event_counts.update(collector.event_counts)
@@ -703,15 +1279,24 @@ def main() -> int:
         "process_lifetime_wall_seconds": time.monotonic() - started,
         "profile_window_wall_seconds": time.monotonic() - profile_started,
         "process_rss_observation": {
-            "source": "/proc/<pid>/status VmRSS when available",
+            "source": process_resources["source"],
             "sample_interval_seconds": RSS_SAMPLE_INTERVAL_SECONDS,
-            "sample_count": len(rss_samples),
-            "first_bytes": rss_samples[0] if rss_samples else None,
-            "median_bytes": statistics.median(rss_samples) if rss_samples else None,
-            "p95_nearest_rank_bytes": percentile(rss_samples, 0.95) if rss_samples else None,
-            "max_bytes": max(rss_samples) if rss_samples else None,
-            "last_bytes": rss_samples[-1] if rss_samples else None,
-            "last_minus_first_bytes": (rss_samples[-1] - rss_samples[0]) if rss_samples else None,
+            "sample_count": rss["samples"],
+            "first_bytes": rss["first"],
+            "median_bytes": rss["median"],
+            "p95_nearest_rank_bytes": rss["p95_nearest_rank"],
+            "max_bytes": rss["max"],
+            "last_bytes": rss["last"],
+            "last_minus_first_bytes": rss["last_minus_first"],
+        },
+        "process_resource_observation": process_resources,
+        "process_tree_resource_observation": process_tree_resources,
+        "process_tree_teardown_observation": {
+            **process_tree_teardown,
+        },
+        "process_attributed_vram_observation": {
+            "available": False,
+            "reason": "Windows WDDM process-attributed VRAM was unavailable; device-wide nvidia-smi memory is kept separate.",
         },
         "event_counts": event_counts,
         "event_count_policy": {
@@ -767,6 +1352,27 @@ def main() -> int:
     }
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    if ACTIVE_EVIDENCE is not None:
+        ACTIVE_EVIDENCE.record_heartbeat({
+            "state": "completed" if process_tree_teardown["cleanup_confirmed"]
+                     else "cleanup_failed",
+            "source_head": record["source_head"],
+            "miner_pid": process.pid,
+            "miner_exit_code": process.returncode,
+            "elapsed_profile_seconds": record["profile_window_wall_seconds"],
+            "event_counts": event_counts,
+            "search_metrics_samples_observed": collector.metric_samples_seen,
+            "persistent_matrix_cache_outcomes": record["persistent_matrix_cache_outcomes"],
+            "persistent_cuda_teardown": collector.persistent_cuda_teardown,
+            "process_resources": process_resources,
+            "process_tree_resources": process_tree_resources,
+            "process_tree_teardown_observation": record[
+                "process_tree_teardown_observation"],
+            "process_attributed_vram": record["process_attributed_vram_observation"],
+            "summary": record["summary"],
+        })
+        ACTIVE_EVIDENCE.close()
+        ACTIVE_EVIDENCE = None
     print(json.dumps({
         "output": str(output),
         "device": args.device,
@@ -775,7 +1381,7 @@ def main() -> int:
         "summary": record["summary"],
         "timing_distributions": distributions,
     }, indent=2, sort_keys=True))
-    return 0
+    return 0 if process_tree_teardown["cleanup_confirmed"] else 1
 
 
 if __name__ == "__main__":
@@ -783,4 +1389,13 @@ if __name__ == "__main__":
         raise SystemExit(main())
     except (OSError, RuntimeError, subprocess.SubprocessError) as error:
         print(f"profile failed: {error}", file=sys.stderr)
+        if ACTIVE_EVIDENCE is not None:
+            try:
+                ACTIVE_EVIDENCE.record_heartbeat({
+                    "state": "failed", "observed_error": str(error)[:2048],
+                })
+            except (OSError, ValueError):
+                pass
+            ACTIVE_EVIDENCE.close()
+            ACTIVE_EVIDENCE = None
         raise SystemExit(1)

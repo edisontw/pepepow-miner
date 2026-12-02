@@ -3,6 +3,10 @@
 Date: 2026-11-29 (Asia/Taipei)
 Status: **Qt 6 is selected; the Desktop Alpha has a default mock backend, explicit CLI-process adapter, and a native system-tray menu. Packaging and distribution clearance remain open.** This decision does not mark G2 accepted or authorize a binary release.
 
+## v0.1.4 persistent CUDA GUI integration candidate
+
+Against main `1c4cd84ba4b7b709c1c3a6448e19b72d88d515d2`, the current Desktop Alpha candidate adds a manual CUDA engine-mode selector. One-shot is selected by default; persistent is labeled experimental and is passed explicitly to the existing CLI. The GUI surfaces the selected engine and persistent matrix-cache hit/miss diagnostic while keeping full-digest CPU verification in the CLI. English and Traditional Chinese labels are included. Windows UCRT64 GUI regressions passed 30/30 on the candidate branch, including GPU-free fake-CLI Start/Stop checks for both UI languages. This implementation does not change ADR-0001's Proposed status or pass G2/G4.
+
 ## Decision
 
 Build the Desktop Alpha as a Qt Widgets application in C++, with the GUI as a separate optional CMake target. Keep the mining implementation in the existing CLI. `LiveCliBackend` owns a `QProcess`, consumes the CLI's JSONL event stream through an allowlist, passes the public payout login only in the child process environment, and requests cooperative shutdown through a private temporary stop-file path. On Windows, the backend owns a kill-on-close Job Object for the CLI process tree. It closes that job when the CLI exits, so surviving descendants are cleaned up even while the GUI remains open; abrupt GUI exit also closes the handle. If containment cannot be established, the backend fails before launching the CLI. The UI defaults to a clearly labeled mock simulation; the user must select the CLI backend and explicitly press Start before any miner process is launched.
