@@ -1,0 +1,13 @@
+{
+  "engine": "cuda_hoohash_v110_bounded_search",
+  "error": {
+    "code": "invalid_arguments",
+    "cuda_error": "cudaSuccess",
+    "exit_code": 64
+  },
+  "nonce_count": 2,
+  "nonce_start": 4294967295,
+  "processed_count": 0,
+  "schema_version": 1,
+  "status": "error"
+}

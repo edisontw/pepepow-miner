@@ -1,0 +1,52 @@
+{
+  "batch_count": 1,
+  "batch_size": 1,
+  "candidates": [],
+  "cpu_recheck": "pinned_core_full_digest_and_target",
+  "cuda_versions": {
+    "driver_api": 13030,
+    "runtime_api": 13030,
+    "toolkit_build": "13.3.1"
+  },
+  "device": {
+    "compute_capability": "8.6",
+    "index": 0,
+    "name": "NVIDIA GeForce RTX 3060"
+  },
+  "engine": "cuda_hoohash_v110_bounded_search",
+  "error": null,
+  "matrix_cache": {
+    "builds": 1,
+    "key": "80-byte header with nonce bytes 76..79 zeroed",
+    "reuses": 0
+  },
+  "next_nonce": 4294967296,
+  "nonce_count": 1,
+  "nonce_start": 4294967295,
+  "processed_count": 1,
+  "schema_version": 1,
+  "search_status": "exhausted",
+  "status": "ok",
+  "stop_reason": null,
+  "target_encoding": "little_endian_uint256",
+  "timing": {
+    "cpu_candidate_recheck_us": 0,
+    "cuda_context_init_wall_us": 46715,
+    "cuda_device_discovery_wall_us": 17452,
+    "cuda_event_cleanup_wall_us": 3,
+    "cuda_event_creation_wall_us": 14,
+    "device_buffer_allocation_wall_us": 102,
+    "device_buffer_cleanup_wall_us": 150,
+    "device_to_host_us": 1429,
+    "device_to_host_wall_us": 1429,
+    "gpu_kernel_cuda_event_us": 1534,
+    "gpu_kernel_us": 1534,
+    "helper_cpu_candidate_recheck_wall_us": 0,
+    "host_clock": "steady_clock_wall_us",
+    "host_to_device_us": 273,
+    "host_to_device_wall_us": 273,
+    "job_prepare_us": 1812,
+    "job_prepare_wall_us": 1812,
+    "matrix_prepare_cuda_event_us": 1785
+  }
+}
