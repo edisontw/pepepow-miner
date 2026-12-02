@@ -8,6 +8,8 @@
 
 **v0.1.4 persistent CUDA:** The [RTX 3060 bounded validation report](VALIDATION_EVIDENCE/G4/persistent-cuda-rtx3060-bounded-validation-2026-12-02.md) records the opt-in child, correctness results, one short paired localhost profile, and its instrumentation limits. It is not a performance acceptance or G4 pass.
 
+**Persistent CUDA review follow-up:** The [parent-managed deadline validation](VALIDATION_EVIDENCE/G4/persistent-cuda-parent-deadline-followup-2026-12-02.md) records the fix for long persistent requests and the latest focused RTX 3060 checks. The candidate remains opt-in and awaits exact-head CI and Codex review.
+
 ## Canonical reading order
 
 ### Engineering sequence

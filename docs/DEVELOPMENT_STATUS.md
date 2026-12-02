@@ -14,6 +14,10 @@ CUDA Release compilation succeeded with a matching local CUDA Toolkit 13.3.1 ove
 
 The [RTX 3060 validation report](VALIDATION_EVIDENCE/G4/persistent-cuda-rtx3060-bounded-validation-2026-12-02.md) records a short one-pair localhost profile and its limitations. Persistent active-search rate, persistent kernel/matrix/cache timings, separate frame IPC cost, candidate verification duration, and process-attributed VRAM are not measured by that profile. Its device-wide `nvidia-smi` memory observations are not process usage. This is not a performance acceptance or G4 pass. Preserve HooHash FP64/compiler/OpenLibm semantics, formal gates and ADR-0001 Proposed status. The 24-hour WSL CPU soak remains INCOMPLETE; do not restart it.
 
+### PR #79 deadline review follow-up
+
+Implementation commit `2ed4d69a6ce68bce1d5952a495046888456c8513` fixes the reviewed persistent-search timeout behavior: one-shot retains the 60-second helper cap, while persistent work is bounded by its parent session deadline/cancellation and remains cancellable at a batch boundary. The [follow-up validation report](VALIDATION_EVIDENCE/G4/persistent-cuda-parent-deadline-followup-2026-12-02.md) records UCRT64/WSL IPC tests, native Release tests, CUDA Release build, RTX 3060 parity/cache checks, and both localhost mining modes. Keep PR #79 open until the final pushed head has passing applicable checks, a clean exact-head Codex Review, and no unresolved review threads. This fix does not change HooHash arithmetic or acceptance status.
+
 ## Integrated implementation
 
 - [PR #22](https://github.com/edisontw/pepepow-miner/pull/22) merged as `718b71a45aa6b24c2ab9ae82a964ebac014bbba9`. It integrates the local-only pinned-Core CPU miner and transport reliability fixes. The miner uses absolute monotonic frame and request deadlines, bounded subscribe/authorize/submit waits, generation invalidation and cleanup, and cooperative cancellation. All three Codex review findings were resolved. Codex reported no major issues on the final reviewed head `37d263554233559635ae8f44ae776434bfcc0233`.
