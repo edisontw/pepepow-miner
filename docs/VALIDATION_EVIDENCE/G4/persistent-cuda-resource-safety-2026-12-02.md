@@ -1,7 +1,7 @@
 # Persistent CUDA resource safety follow-up
 
-**Recorded:** 2026-12-02 (Asia/Taipei)  
-**Code source:** `8b335dc6b00db9be094b1df0111ad6ab332d7270`  
+**Recorded:** 2026-12-02 (Asia/Taipei)
+**Code source:** `8b335dc6b00db9be094b1df0111ad6ab332d7270`
 **Scope:** Focused Windows native RTX 3060 helper and parent/session lifecycle validation. No live pool or full parity-corpus run.
 
 ## Results
