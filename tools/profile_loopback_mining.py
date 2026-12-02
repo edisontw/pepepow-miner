@@ -412,6 +412,104 @@ def process_tree_resource_observation(root_pid: int) -> dict:
     }
 
 
+def process_liveness_observation(pid: int) -> dict:
+    """Check a retained PID after its original parent has exited.
+
+    PID reuse can conservatively report a surviving process, but an unavailable
+    liveness probe is never treated as proof that a child was cleaned up.
+    """
+    if os.name == "nt":
+        try:
+            from ctypes import wintypes
+
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL,
+                                             wintypes.DWORD]
+            kernel32.OpenProcess.restype = wintypes.HANDLE
+            kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+            kernel32.WaitForSingleObject.restype = wintypes.DWORD
+            kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+            kernel32.CloseHandle.restype = wintypes.BOOL
+            handle = kernel32.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+            if not handle:
+                error = ctypes.get_last_error()
+                status = "dead" if error in (87, 1168) else "unknown"
+                return {"pid": pid, "status": status,
+                        "source": "Win32 OpenProcess/WaitForSingleObject",
+                        "error": error}
+            try:
+                result = kernel32.WaitForSingleObject(handle, 0)
+                if result == 0:
+                    status = "dead"  # WAIT_OBJECT_0
+                elif result == 0x102:
+                    status = "alive"  # WAIT_TIMEOUT
+                else:
+                    status = "unknown"  # WAIT_FAILED or an unexpected result
+                return {"pid": pid, "status": status,
+                        "source": "Win32 OpenProcess/WaitForSingleObject",
+                        "wait_result": int(result)}
+            finally:
+                kernel32.CloseHandle(handle)
+        except (AttributeError, OSError, ValueError) as error:
+            return {"pid": pid, "status": "unknown",
+                    "source": "Win32 OpenProcess/WaitForSingleObject",
+                    "reason": str(error)}
+
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        status = "dead"
+    except PermissionError:
+        status = "alive"
+    except OSError as error:
+        return {"pid": pid, "status": "unknown",
+                "source": "POSIX kill(pid, 0)", "reason": str(error)}
+    else:
+        status = "alive"
+    return {"pid": pid, "status": status, "source": "POSIX kill(pid, 0)"}
+
+
+def process_tree_teardown_observation(samples: list[dict],
+                                      liveness_probe=None) -> dict:
+    """Verify every descendant seen during the run after the root is reaped."""
+    latest = samples[-1] if samples else {}
+    scope_known = bool(latest.get("available") and latest.get("root_alive"))
+    root_pid = latest.get("root_pid")
+    observed: dict[int, dict] = {}
+    for sample in samples:
+        for process in sample.get("processes", []):
+            pid = process.get("pid")
+            if isinstance(pid, int) and pid != root_pid:
+                observed[pid] = {
+                    "pid": pid,
+                    "parent_pid": process.get("parent_pid"),
+                    "executable": process.get("executable"),
+                }
+
+    probe = liveness_probe or process_liveness_observation
+    descendants = []
+    for pid, identity in sorted(observed.items()):
+        liveness = probe(pid)
+        descendants.append({**identity, "liveness": liveness})
+    remaining = [item for item in descendants
+                 if item["liveness"].get("status") != "dead"]
+    cleanup_confirmed = (
+        scope_known and all(item["liveness"].get("status") == "dead"
+                            for item in descendants))
+    return {
+        "available": scope_known and all(
+            item["liveness"].get("status") != "unknown" for item in descendants),
+        "source": "retained process-tree descendants plus post-exit PID liveness",
+        "root_pid": root_pid,
+        "root_alive": False,
+        "observed_descendant_count": len(descendants),
+        "descendant_count": len(remaining),
+        "descendants": descendants,
+        "cleanup_confirmed": cleanup_confirmed,
+        "post_exit_observation": True,
+    }
+
+
 def process_resource_summary(samples: list[dict]) -> dict:
     fields = ("rss_bytes", "private_bytes", "handle_count", "thread_count")
     summaries = {}
@@ -1031,6 +1129,11 @@ def main() -> int:
                         if now >= next_heartbeat:
                             write_heartbeat("running")
                             next_heartbeat = now + args.heartbeat_seconds
+                    # Retain one complete pre-stop tree as the scope for the
+                    # post-exit liveness check; a tree walk from the root is no
+                    # longer possible after wait() reaps it.
+                    last_process_tree = process_tree_resource_observation(process.pid)
+                    process_tree_samples.append(last_process_tree)
                     stop_file.touch()
                     stop_requested_at = time.monotonic()
                     write_heartbeat("stop_requested")
@@ -1051,11 +1154,13 @@ def main() -> int:
                     gpu_samples = gpu_sampler.stop()
 
             cleanup_deadline = time.monotonic() + 5.0
-            process_tree_teardown = process_tree_resource_observation(process.pid)
-            while (process_tree_teardown["descendant_count"] > 0 and
+            process_tree_teardown = process_tree_teardown_observation(
+                process_tree_samples)
+            while (not process_tree_teardown["cleanup_confirmed"] and
                    time.monotonic() < cleanup_deadline):
                 time.sleep(0.1)
-                process_tree_teardown = process_tree_resource_observation(process.pid)
+                process_tree_teardown = process_tree_teardown_observation(
+                    process_tree_samples)
 
     if process.returncode != 130:
         raise RuntimeError(
@@ -1138,8 +1243,6 @@ def main() -> int:
         "process_tree_resource_observation": process_tree_resources,
         "process_tree_teardown_observation": {
             **process_tree_teardown,
-            "cleanup_confirmed": process_tree_teardown["descendant_count"] == 0,
-            "post_exit_observation": True,
         },
         "process_attributed_vram_observation": {
             "available": False,
@@ -1201,7 +1304,7 @@ def main() -> int:
     output.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     if ACTIVE_EVIDENCE is not None:
         ACTIVE_EVIDENCE.record_heartbeat({
-            "state": "completed" if process_tree_teardown["descendant_count"] == 0
+            "state": "completed" if process_tree_teardown["cleanup_confirmed"]
                      else "cleanup_failed",
             "source_head": record["source_head"],
             "miner_pid": process.pid,
@@ -1228,7 +1331,7 @@ def main() -> int:
         "summary": record["summary"],
         "timing_distributions": distributions,
     }, indent=2, sort_keys=True))
-    return 0 if process_tree_teardown["descendant_count"] == 0 else 1
+    return 0 if process_tree_teardown["cleanup_confirmed"] else 1
 
 
 if __name__ == "__main__":

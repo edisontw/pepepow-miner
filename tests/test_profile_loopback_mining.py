@@ -17,8 +17,10 @@ from profile_loopback_mining import (  # noqa: E402
     IncrementalProfileEvidence,
     cuda_engine_arguments,
     gpu_observation,
+    process_liveness_observation,
     process_resource_observation,
     process_tree_resource_observation,
+    process_tree_teardown_observation,
     timing_distributions,
 )
 
@@ -187,6 +189,41 @@ def main() -> int:
     assert process_tree["root_pid"] == os.getpid()
     assert process_tree["process_count"] >= 1
     assert any(item["pid"] == os.getpid() for item in process_tree["processes"])
+
+    # Descendants are retained from live samples because the process tree cannot
+    # be walked from the root after wait() reaps it. Unknown probes fail closed.
+    own_liveness = process_liveness_observation(os.getpid())
+    assert own_liveness["status"] == "alive", own_liveness
+    observed_tree = {
+        "available": True, "root_alive": True, "root_pid": 900,
+        "processes": [
+            {"pid": 900, "parent_pid": 1, "executable": "miner"},
+            {"pid": 901, "parent_pid": 900, "executable": "cuda-child"},
+        ],
+    }
+    final_root_only = {
+        "available": True, "root_alive": True, "root_pid": 900,
+        "processes": [{"pid": 900, "parent_pid": 1, "executable": "miner"}],
+    }
+    dead_children = process_tree_teardown_observation(
+        [observed_tree, final_root_only],
+        liveness_probe=lambda pid: {"pid": pid, "status": "dead"})
+    assert dead_children["observed_descendant_count"] == 1
+    assert dead_children["descendant_count"] == 0
+    assert dead_children["cleanup_confirmed"] is True
+    surviving_child = process_tree_teardown_observation(
+        [observed_tree],
+        liveness_probe=lambda pid: {"pid": pid, "status": "alive"})
+    assert surviving_child["descendant_count"] == 1
+    assert surviving_child["cleanup_confirmed"] is False
+    unknown_child = process_tree_teardown_observation(
+        [observed_tree],
+        liveness_probe=lambda pid: {"pid": pid, "status": "unknown"})
+    assert unknown_child["available"] is False
+    assert unknown_child["cleanup_confirmed"] is False
+    missing_scope = process_tree_teardown_observation(
+        [], liveness_probe=lambda pid: {"pid": pid, "status": "dead"})
+    assert missing_scope["cleanup_confirmed"] is False
     with tempfile.TemporaryDirectory(prefix="pepepow-profile-evidence-") as temporary:
         evidence_root = Path(temporary)
         event_path = evidence_root / "events.jsonl"
