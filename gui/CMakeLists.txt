@@ -75,6 +75,16 @@ if(BUILD_TESTING)
   set_tests_properties(desktop_alpha_cli_process_smoke PROPERTIES
     TIMEOUT 8
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+  add_test(NAME desktop_alpha_cli_cuda_persistent_mode_smoke
+    COMMAND pepepow-desktop-alpha --self-test-cli-cuda-persistent-mode
+            "$<TARGET_FILE:desktop-alpha-fake-cli>" --self-test-en)
+  add_test(NAME desktop_alpha_cli_cuda_persistent_mode_traditional_chinese_smoke
+    COMMAND pepepow-desktop-alpha --self-test-cli-cuda-persistent-mode
+            "$<TARGET_FILE:desktop-alpha-fake-cli>" --self-test-zh)
+  set_tests_properties(
+    desktop_alpha_cli_cuda_persistent_mode_smoke
+    desktop_alpha_cli_cuda_persistent_mode_traditional_chinese_smoke
+    PROPERTIES TIMEOUT 8 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
   add_test(NAME desktop_alpha_cli_exit_smoke
     COMMAND pepepow-desktop-alpha --self-test-cli-exit "$<TARGET_FILE:desktop-alpha-fake-cli>")
   set_tests_properties(desktop_alpha_cli_exit_smoke PROPERTIES

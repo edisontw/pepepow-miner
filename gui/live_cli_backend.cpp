@@ -206,6 +206,7 @@ QStringList safe_event_fields() {
       QStringLiteral("invalid"), QStringLiteral("class"),
       QStringLiteral("responses"), QStringLiteral("attempt"),
       QStringLiteral("backoff_ms"), QStringLiteral("device"),
+      QStringLiteral("cuda_engine_mode"), QStringLiteral("persistent_cuda_request"),
       QStringLiteral("simulated")};
 }
 
@@ -246,6 +247,7 @@ void LiveCliBackend::disconnect_session_connections() {
 }
 
 bool LiveCliBackend::start(const LiveCliSettings& settings) {
+  cuda_process_guard_path_.clear();
   if (is_running() || session_finishing_) {
     emit_diagnostic(QCoreApplication::translate("LiveCliBackend", "A miner process is already running."));
     return false;
@@ -279,6 +281,12 @@ bool LiveCliBackend::start(const LiveCliSettings& settings) {
     return false;
   }
   if (settings.device == QStringLiteral("cuda")) {
+    if (settings.cuda_engine_mode != QStringLiteral("one-shot") &&
+        settings.cuda_engine_mode != QStringLiteral("persistent")) {
+      emit_diagnostic(QCoreApplication::translate(
+          "LiveCliBackend", "Select one-shot or persistent CUDA engine mode."));
+      return false;
+    }
     if (!QFileInfo(settings.cuda_engine).isFile()) {
       emit_diagnostic(QCoreApplication::translate(
           "LiveCliBackend",
@@ -291,6 +299,20 @@ bool LiveCliBackend::start(const LiveCliSettings& settings) {
           "CPU recheck executable was not found. Keep it beside the Desktop Alpha app or choose it with Browse."));
       return false;
     }
+#ifndef Q_OS_WIN
+    if (settings.cuda_engine_mode == QStringLiteral("persistent")) {
+      const auto guard_path = QDir(QFileInfo(settings.cuda_executable).absolutePath())
+          .filePath(QStringLiteral("pepepow-v014-ipc-child-guard"));
+      const QFileInfo guard(guard_path);
+      if (!guard.isFile() || !guard.isExecutable()) {
+        emit_diagnostic(QCoreApplication::translate(
+            "LiveCliBackend",
+            "Persistent CUDA requires an executable pepepow-v014-ipc-child-guard beside the selected CUDA miner."));
+        return false;
+      }
+      cuda_process_guard_path_ = guard.absoluteFilePath();
+    }
+#endif
   } else if (settings.device != QStringLiteral("cpu")) {
     emit_diagnostic(QCoreApplication::translate("LiveCliBackend", "Select CPU or NVIDIA CUDA."));
     return false;
@@ -488,7 +510,13 @@ QStringList LiveCliBackend::build_arguments(const LiveCliSettings& settings) con
     arguments << QStringLiteral("--device") << QStringLiteral("cuda")
               << QStringLiteral("--cuda-engine") << QFileInfo(settings.cuda_engine).absoluteFilePath()
               << QStringLiteral("--cpu-oracle") << QFileInfo(settings.cpu_oracle).absoluteFilePath()
-              << QStringLiteral("--cuda-batch-size") << QString::number(settings.cuda_batch_size);
+              << QStringLiteral("--cuda-batch-size") << QString::number(settings.cuda_batch_size)
+              << QStringLiteral("--cuda-engine-mode") << settings.cuda_engine_mode;
+#ifndef Q_OS_WIN
+    if (settings.cuda_engine_mode == QStringLiteral("persistent")) {
+      arguments << QStringLiteral("--cuda-process-guard") << cuda_process_guard_path_;
+    }
+#endif
   }
   return arguments;
 }

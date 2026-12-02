@@ -4,20 +4,36 @@
 from __future__ import annotations
 
 import sys
+import json
+import os
+import subprocess
+import tempfile
+import threading
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
+import profile_loopback_mining as profile_module  # noqa: E402
 from profile_loopback_mining import (  # noqa: E402
+    ACTIVE_EVIDENCE,
     BoundedProfileCollector,
+    IncrementalProfileEvidence,
     cuda_engine_arguments,
     gpu_observation,
+    process_liveness_observation,
+    process_child_pids_from_tasks,
+    process_resource_observation,
+    select_process_tree_pids,
+    process_tree_resource_observation,
+    process_tree_teardown_observation,
     timing_distributions,
 )
 
 
 def main() -> int:
+    assert ACTIVE_EVIDENCE is None
     guard_file = Path(__file__).resolve()
     posix_persistent_args = cuda_engine_arguments(
         Path("engine"), Path("oracle"), 128, "persistent", guard_file,
@@ -170,6 +186,158 @@ def main() -> int:
     assert gpu["available"] is True
     assert gpu["fields"]["memory_used_mib"]["max"] == 900.0
     assert len(gpu["samples"]) == 1
+
+    resources = process_resource_observation(os.getpid())
+    if os.name == "nt":
+        assert resources["available"] is True, resources
+        assert resources["rss_bytes"] > 0
+        assert resources["handle_count"] > 0
+        assert resources["thread_count"] > 0
+    process_tree = process_tree_resource_observation(os.getpid())
+    assert process_tree["root_pid"] == os.getpid()
+    assert process_tree["process_count"] >= 1
+    assert any(item["pid"] == os.getpid() for item in process_tree["processes"])
+    with mock.patch.object(profile_module, "process_resource_observation",
+                           return_value={"available": False}):
+        resource_race = process_tree_resource_observation(os.getpid())
+    assert resource_race["available"] is False
+    assert resource_race["scope_available"] is True
+    if os.name != "nt":
+        spawned = threading.Event()
+        release_worker = threading.Event()
+        child_processes = []
+        spawn_errors = []
+
+        def spawn_from_worker() -> None:
+            try:
+                child_processes.append(subprocess.Popen(
+                    [sys.executable, "-c", "import time; time.sleep(10)"]))
+            except OSError as error:
+                spawn_errors.append(error)
+            finally:
+                spawned.set()
+            release_worker.wait(timeout=5)
+
+        worker = threading.Thread(target=spawn_from_worker)
+        worker.start()
+        try:
+            assert spawned.wait(timeout=5), "worker did not start child process"
+            assert not spawn_errors, spawn_errors
+            assert child_processes, "worker did not retain child process handle"
+            worker_tree = process_tree_resource_observation(os.getpid())
+            worker_child_pid = child_processes[0].pid
+            assert worker_tree["children_observation_available"] is True, worker_tree
+            assert worker_child_pid in {
+                item["pid"] for item in worker_tree["processes"]
+            }, worker_tree
+        finally:
+            release_worker.set()
+            worker.join(timeout=5)
+            for child in child_processes:
+                if child.poll() is None:
+                    child.terminate()
+                child.wait(timeout=5)
+
+    # Descendants are retained from live samples because the process tree cannot
+    # be walked from the root after wait() reaps it. Unknown probes fail closed.
+    own_liveness = process_liveness_observation(os.getpid())
+    assert own_liveness["status"] == "alive", own_liveness
+    with tempfile.TemporaryDirectory(prefix="pepepow-task-children-") as temporary:
+        task_root = Path(temporary)
+        (task_root / "100").mkdir()
+        (task_root / "100" / "children").write_text("301 302", encoding="ascii")
+        (task_root / "200").mkdir()
+        (task_root / "200" / "children").write_text("303", encoding="ascii")
+        child_pids, complete = process_child_pids_from_tasks(task_root)
+        assert child_pids == [301, 302, 303]
+        assert complete is True
+        (task_root / "200" / "children").unlink()
+        child_pids, complete = process_child_pids_from_tasks(task_root)
+        assert child_pids == [301, 302]
+        assert complete is False
+    thread_parent_entries = {
+        900: {"pid": 900, "parent_pid": 1, "executable": "miner"},
+        901: {"pid": 901, "parent_pid": 910, "executable": "cuda-child"},
+    }
+    assert select_process_tree_pids(
+        thread_parent_entries, 900, explicit_child_traversal=True) == {900, 901}
+    assert select_process_tree_pids(
+        thread_parent_entries, 900, explicit_child_traversal=False) == {900}
+    observed_tree = {
+        "available": True, "scope_available": True,
+        "root_alive": True, "root_pid": 900,
+        "processes": [
+            {"pid": 900, "parent_pid": 1, "executable": "miner"},
+            {"pid": 901, "parent_pid": 900, "executable": "cuda-child"},
+        ],
+    }
+    final_root_only = {
+        "available": True, "scope_available": True,
+        "root_alive": True, "root_pid": 900,
+        "processes": [{"pid": 900, "parent_pid": 1, "executable": "miner"}],
+    }
+    dead_children = process_tree_teardown_observation(
+        [observed_tree, final_root_only],
+        liveness_probe=lambda pid: {"pid": pid, "status": "dead"})
+    assert dead_children["observed_descendant_count"] == 1
+    assert dead_children["descendant_count"] == 0
+    assert dead_children["cleanup_confirmed"] is True
+    child_counter_race = {
+        "available": False, "scope_available": True,
+        "root_alive": True, "root_pid": 900,
+        "processes": [
+            {"pid": 900, "parent_pid": 1, "executable": "miner",
+             "resources": {"available": True}},
+            {"pid": 901, "parent_pid": 900, "executable": "cuda-child",
+             "resources": {"available": False}},
+        ],
+    }
+    cleanup_after_counter_race = process_tree_teardown_observation(
+        [observed_tree, child_counter_race],
+        liveness_probe=lambda pid: {"pid": pid, "status": "dead"})
+    assert cleanup_after_counter_race["available"] is True
+    assert cleanup_after_counter_race["cleanup_confirmed"] is True
+    incomplete_latest_scope = {
+        **child_counter_race, "scope_available": False,
+    }
+    cleanup_after_scope_failure = process_tree_teardown_observation(
+        [observed_tree, incomplete_latest_scope],
+        liveness_probe=lambda pid: {"pid": pid, "status": "dead"})
+    assert cleanup_after_scope_failure["cleanup_confirmed"] is False
+    surviving_child = process_tree_teardown_observation(
+        [observed_tree],
+        liveness_probe=lambda pid: {"pid": pid, "status": "alive"})
+    assert surviving_child["descendant_count"] == 1
+    assert surviving_child["cleanup_confirmed"] is False
+    unknown_child = process_tree_teardown_observation(
+        [observed_tree],
+        liveness_probe=lambda pid: {"pid": pid, "status": "unknown"})
+    assert unknown_child["available"] is False
+    assert unknown_child["cleanup_confirmed"] is False
+    missing_scope = process_tree_teardown_observation(
+        [], liveness_probe=lambda pid: {"pid": pid, "status": "dead"})
+    assert missing_scope["cleanup_confirmed"] is False
+    with tempfile.TemporaryDirectory(prefix="pepepow-profile-evidence-") as temporary:
+        evidence_root = Path(temporary)
+        event_path = evidence_root / "events.jsonl"
+        heartbeat_path = evidence_root / "heartbeat.jsonl"
+        checkpoint_path = evidence_root / "checkpoint.json"
+        writer = IncrementalProfileEvidence(event_path, heartbeat_path, checkpoint_path)
+        writer.record_event({"event": "search_started", "job_id": "fixture"})
+        writer.record_heartbeat({"state": "running", "metric_samples": 2})
+        writer.close()
+        event = json.loads(event_path.read_text(encoding="utf-8").splitlines()[0])
+        heartbeat = json.loads(heartbeat_path.read_text(encoding="utf-8").splitlines()[0])
+        checkpoint = json.loads(checkpoint_path.read_text(encoding="utf-8"))
+        assert event["event"] == "search_started" and event["observed_utc"].endswith("Z")
+        assert heartbeat["state"] == checkpoint["state"] == "running"
+        assert checkpoint["metric_samples"] == 2
+        try:
+            IncrementalProfileEvidence(event_path, heartbeat_path, checkpoint_path)
+        except FileExistsError:
+            pass
+        else:
+            raise AssertionError("incremental evidence must refuse to overwrite prior runs")
     print("PASS bounded deterministic loopback profile collector")
     return 0
 
