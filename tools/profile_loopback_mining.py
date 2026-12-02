@@ -386,7 +386,7 @@ def process_tree_resource_observation(root_pid: int) -> dict:
             if not snapshot or snapshot == ctypes.c_void_p(-1).value:
                 return {"available": False, "source": "Win32 Toolhelp32 process snapshot",
                         "reason": f"CreateToolhelp32Snapshot failed with WinError {ctypes.get_last_error()}",
-                        "children_observation_available": False,
+                        "scope_available": False, "children_observation_available": False,
                         "root_pid": root_pid, "processes": []}
             try:
                 entry = ProcessEntry32W()
@@ -405,7 +405,8 @@ def process_tree_resource_observation(root_pid: int) -> dict:
                 kernel32.CloseHandle(snapshot)
         except (AttributeError, OSError, ValueError) as error:
             return {"available": False, "source": "Win32 Toolhelp32 process snapshot",
-                    "reason": str(error), "children_observation_available": False,
+                    "reason": str(error), "scope_available": False,
+                    "children_observation_available": False,
                     "root_pid": root_pid, "processes": []}
     else:
         pending = [root_pid]
@@ -440,9 +441,11 @@ def process_tree_resource_observation(root_pid: int) -> dict:
         entry = entries[pid]
         resources = process_resource_observation(pid)
         processes.append({**entry, "resources": resources})
+    scope_available = bool(root_alive and children_observation_available and processes)
     return {
-        "available": (bool(processes) and children_observation_available and all(
+        "available": (scope_available and all(
             item["resources"].get("available") for item in processes)),
+        "scope_available": scope_available,
         "children_observation_available": children_observation_available,
         "source": "Win32 Toolhelp32 + per-process Win32 APIs" if os.name == "nt"
                   else "/proc per-task child lists + per-process /proc counters",
@@ -515,7 +518,8 @@ def process_tree_teardown_observation(samples: list[dict],
                                       liveness_probe=None) -> dict:
     """Verify every descendant seen during the run after the root is reaped."""
     latest = samples[-1] if samples else {}
-    scope_known = bool(latest.get("available") and latest.get("root_alive"))
+    scope_known = bool(latest.get("scope_available", latest.get("available")) and
+                       latest.get("root_alive"))
     root_pid = latest.get("root_pid")
     observed: dict[int, dict] = {}
     for sample in samples:

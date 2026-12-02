@@ -9,11 +9,13 @@ import os
 import subprocess
 import tempfile
 import threading
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
+import profile_loopback_mining as profile_module  # noqa: E402
 from profile_loopback_mining import (  # noqa: E402
     ACTIVE_EVIDENCE,
     BoundedProfileCollector,
@@ -195,6 +197,11 @@ def main() -> int:
     assert process_tree["root_pid"] == os.getpid()
     assert process_tree["process_count"] >= 1
     assert any(item["pid"] == os.getpid() for item in process_tree["processes"])
+    with mock.patch.object(profile_module, "process_resource_observation",
+                           return_value={"available": False}):
+        resource_race = process_tree_resource_observation(os.getpid())
+    assert resource_race["available"] is False
+    assert resource_race["scope_available"] is True
     if os.name != "nt":
         spawned = threading.Event()
         release_worker = threading.Event()
@@ -257,14 +264,16 @@ def main() -> int:
     assert select_process_tree_pids(
         thread_parent_entries, 900, explicit_child_traversal=False) == {900}
     observed_tree = {
-        "available": True, "root_alive": True, "root_pid": 900,
+        "available": True, "scope_available": True,
+        "root_alive": True, "root_pid": 900,
         "processes": [
             {"pid": 900, "parent_pid": 1, "executable": "miner"},
             {"pid": 901, "parent_pid": 900, "executable": "cuda-child"},
         ],
     }
     final_root_only = {
-        "available": True, "root_alive": True, "root_pid": 900,
+        "available": True, "scope_available": True,
+        "root_alive": True, "root_pid": 900,
         "processes": [{"pid": 900, "parent_pid": 1, "executable": "miner"}],
     }
     dead_children = process_tree_teardown_observation(
@@ -273,6 +282,28 @@ def main() -> int:
     assert dead_children["observed_descendant_count"] == 1
     assert dead_children["descendant_count"] == 0
     assert dead_children["cleanup_confirmed"] is True
+    child_counter_race = {
+        "available": False, "scope_available": True,
+        "root_alive": True, "root_pid": 900,
+        "processes": [
+            {"pid": 900, "parent_pid": 1, "executable": "miner",
+             "resources": {"available": True}},
+            {"pid": 901, "parent_pid": 900, "executable": "cuda-child",
+             "resources": {"available": False}},
+        ],
+    }
+    cleanup_after_counter_race = process_tree_teardown_observation(
+        [observed_tree, child_counter_race],
+        liveness_probe=lambda pid: {"pid": pid, "status": "dead"})
+    assert cleanup_after_counter_race["available"] is True
+    assert cleanup_after_counter_race["cleanup_confirmed"] is True
+    incomplete_latest_scope = {
+        **child_counter_race, "scope_available": False,
+    }
+    cleanup_after_scope_failure = process_tree_teardown_observation(
+        [observed_tree, incomplete_latest_scope],
+        liveness_probe=lambda pid: {"pid": pid, "status": "dead"})
+    assert cleanup_after_scope_failure["cleanup_confirmed"] is False
     surviving_child = process_tree_teardown_observation(
         [observed_tree],
         liveness_probe=lambda pid: {"pid": pid, "status": "alive"})
