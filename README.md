@@ -28,7 +28,7 @@ Real mining is opt-in: select the actual CLI backend and mining mode, configure 
 
 ## Current platform and feature status
 
-Snapshot: 2026-12-02, source baseline [8b335dc](https://github.com/edisontw/pepepow-miner/commit/8b335dc6b00db9be094b1df0111ad6ab332d7270), which merges PR #82 from reviewed head `05425df2f669349f4f30600392760648a5721a79` (11/11 exact-head checks, Codex Review found no major issues).
+Snapshot: 2026-12-02, current main [4d8b71f](https://github.com/edisontw/pepepow-miner/commit/4d8b71f10db93403110b3e7e8cd710f89ade73f5), which includes PR #82 from reviewed head `05425df2f669349f4f30600392760648a5721a79` (11/11 exact-head checks, Codex Review found no major issues) and PR #83's bundle input preflight/documentation update. The executable input hashes were recorded from source head `8b335dc`; PR #83 did not change C/C++/CUDA build sources.
 
 | Component | Evidence and limits |
 | --- | --- |

@@ -35,6 +35,22 @@ Validation. No source bundle or binary package has been released.
 - Owner approval governs project work and is not itself a third-party license
   grant. See the [current Owner authorization](https://github.com/edisontw/pepepow-miner/issues/1#issuecomment-7239984084).
 
+## Windows v0.1.4 candidate input preflight (2026-12-02)
+
+The [Windows input preflight report](docs/VALIDATION_EVIDENCE/G3/windows-v014-owner-input-preflight-2026-12-02.md)
+records five executable input hashes and the build provenance for those files.
+It is not a complete package inventory, notice set, or distribution review.
+Observed candidate metadata includes Qt 6.12.0-2, MinGW GCC/libstdc++
+16.2.0-7, libwinpthread 14.0.0.r598.ge3d18511f-1, OpenSSL 4.1.0-1
+(package metadata declares Apache-2.0), and libpng 1.6.59-2 (metadata marks
+the license `custom`). The local Microsoft VC runtime files report version
+14.52.37029.0; the CUDA overlay is 13.3.1 and includes NVIDIA's CUDA Software
+License Agreement. These are environment/package metadata observations, not
+license conclusions. Exact deployed DLL/plugin closure, applicable texts and
+notices, Windows OpenLibm link-member map, full bundle checksums, and
+package-specific review remain pending. Distribution License Compliance stays
+pending; no Owner bundle or package was generated.
+
 ## Components and handling
 
 | Component | Observed source or build evidence | Notice and distribution handling |
