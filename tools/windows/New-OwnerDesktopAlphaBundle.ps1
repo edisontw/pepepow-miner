@@ -1,18 +1,37 @@
 param(
-  [string]$BuildDirectory = "v013-windows-release",
-  [string]$CudaBuildDirectory = "cuda-v013-release",
-  [string]$BundleVersion = "0.1.3",
+  [string]$BuildDirectory = "v014-windows-release",
+  [string]$CudaBuildDirectory = "cuda-v014-release",
+  [string]$BundleVersion = "0.1.4",
   [string]$OutputDirectory = "",
   [string]$QtBin = "D:\Dev\msys64\ucrt64\bin",
   [string]$Msys2Root = "D:\Dev\msys64",
-  [string]$CudaToolkitRoot = "D:\Dev\pepepow-cuda-toolkit-13.3.1-overlay"
+  [string]$CudaToolkitRoot = "D:\Dev\pepepow-cuda-toolkit-13.3.1-overlay",
+  [string]$GuiExecutablePath = "",
+  [string]$CpuMinerExecutablePath = "",
+  [string]$CudaMinerExecutablePath = "",
+  [string]$CudaEngineExecutablePath = "",
+  [string]$CpuOracleExecutablePath = "",
+  [switch]$InspectInputsOnly
 )
 
 $ErrorActionPreference = "Stop"
 $repoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot "..\.."))
 $buildRoot = [System.IO.Path]::GetFullPath((Join-Path $repoRoot "build"))
-$buildDirectoryPath = [System.IO.Path]::GetFullPath((Join-Path $buildRoot $BuildDirectory))
-$cudaBuildDirectoryPath = [System.IO.Path]::GetFullPath((Join-Path $buildRoot $CudaBuildDirectory))
+function Resolve-BuildDirectory([string]$Path) {
+  if ([System.IO.Path]::IsPathRooted($Path)) {
+    return [System.IO.Path]::GetFullPath($Path)
+  }
+  return [System.IO.Path]::GetFullPath((Join-Path $buildRoot $Path))
+}
+function Resolve-ArtifactPath([string]$Path, [string]$Fallback) {
+  if ([string]::IsNullOrWhiteSpace($Path)) { $Path = $Fallback }
+  if ([System.IO.Path]::IsPathRooted($Path)) {
+    return [System.IO.Path]::GetFullPath($Path)
+  }
+  return [System.IO.Path]::GetFullPath((Join-Path $repoRoot $Path))
+}
+$buildDirectoryPath = Resolve-BuildDirectory $BuildDirectory
+$cudaBuildDirectoryPath = Resolve-BuildDirectory $CudaBuildDirectory
 if ([string]::IsNullOrWhiteSpace($OutputDirectory)) {
   $OutputDirectory = "desktop-alpha-owner-$((Get-Date).ToString('yyyyMMdd-HHmmss'))"
 }
@@ -33,11 +52,11 @@ if (Test-Path -LiteralPath $outputPath) {
   throw "Refusing to overwrite an existing Owner bundle: $outputPath"
 }
 
-$guiSource = Join-Path $buildDirectoryPath "gui\pepepow-desktop-alpha.exe"
-$cpuMinerSource = Join-Path $buildDirectoryPath "pepepow-live-cpu-miner.exe"
-$cudaMinerSource = Join-Path $buildDirectoryPath "pepepow-live-miner.exe"
-$cudaEngineSource = Join-Path $cudaBuildDirectoryPath "Release\pepepow-cuda-hoohash-search.exe"
-$cpuOracleSource = Join-Path $cudaBuildDirectoryPath "pepepow-hoohash-digest-core-oracle.exe"
+$guiSource = Resolve-ArtifactPath $GuiExecutablePath (Join-Path $buildDirectoryPath "gui\pepepow-desktop-alpha.exe")
+$cpuMinerSource = Resolve-ArtifactPath $CpuMinerExecutablePath (Join-Path $buildDirectoryPath "pepepow-live-cpu-miner.exe")
+$cudaMinerSource = Resolve-ArtifactPath $CudaMinerExecutablePath (Join-Path $buildDirectoryPath "pepepow-live-miner.exe")
+$cudaEngineSource = Resolve-ArtifactPath $CudaEngineExecutablePath (Join-Path $cudaBuildDirectoryPath "Release\pepepow-cuda-hoohash-search.exe")
+$cpuOracleSource = Resolve-ArtifactPath $CpuOracleExecutablePath (Join-Path $cudaBuildDirectoryPath "pepepow-hoohash-digest-core-oracle.exe")
 $requiredSources = @($guiSource, $cpuMinerSource, $cudaMinerSource, $cudaEngineSource, $cpuOracleSource)
 foreach ($source in $requiredSources) {
   if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
@@ -76,6 +95,26 @@ foreach ($name in $vcRuntimeNames) {
   if (-not (Test-Path -LiteralPath (Join-Path $env:WINDIR "System32\$name") -PathType Leaf)) {
     throw "The local Windows installation lacks required CUDA engine runtime: $name"
   }
+}
+
+if ($InspectInputsOnly) {
+  Write-Output "Owner Desktop Alpha v$BundleVersion input preflight (no package files created)"
+  foreach ($source in $requiredSources) {
+    $hash = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant()
+    Write-Output "$([System.IO.Path]::GetFileName($source)) | SHA256 $hash | $source"
+  }
+  $cachePath = Join-Path $cudaBuildDirectoryPath "CMakeCache.txt"
+  if (Test-Path -LiteralPath $cachePath -PathType Leaf) {
+    $cacheEntry = Select-String -LiteralPath $cachePath -Pattern '^CMAKE_HOME_DIRECTORY:INTERNAL=' | Select-Object -First 1
+    if ($null -ne $cacheEntry) {
+      Write-Output "CMake source directory: $($cacheEntry.Line)"
+    } else {
+      Write-Output "CMake source directory: unavailable (cache entry not found)"
+    }
+  } else {
+    Write-Output "CMake source directory: unavailable (optional cache not found at $cachePath)"
+  }
+  return
 }
 
 New-Item -ItemType Directory -Path $outputPath | Out-Null
@@ -317,6 +356,12 @@ days. Choose POOL or SOLO; the PEPEPOW LAB preset selects its matching endpoint,
 Custom endpoint for another Stratum pool. Enter a public payout address, select CPU
 or NVIDIA CUDA, then press Start mining explicitly.
 
+When CUDA is selected, One-shot remains the default engine. Persistent is an
+experimental opt-in mode; the GUI displays the selected engine and matrix-cache
+hit/miss diagnostics. The app does not silently switch engines if one fails. A
+candidate must pass both helper-side and parent-side complete pinned-Core CPU
+digest verification before it can be submitted.
+
 The payout address is not saved by default. Enable “Remember public payout address
 on this device” only if you want it in local user settings. It is excluded from the
 event log and diagnostics. CUDA candidates continue to receive CPU full-digest recheck.
@@ -346,8 +391,12 @@ Setup: extract the complete folder to any writable location and keep its content
 together. Start with Start-OwnerDesktopAlpha.cmd. The GUI opens without starting
 mining. Choose POOL or SOLO, CPU or NVIDIA CUDA, configure a public payout address,
 then press Start mining explicitly. Mock simulation is a local UI test mode and
-never contacts a pool. CUDA results are checked by the pinned-Core CPU full-digest
-path before they can be submitted.
+never contacts a pool. CUDA candidates must pass both helper-side and parent-side
+pinned-Core full-digest verification before they can be submitted.
+
+CUDA uses One-shot by default. Persistent is experimental and must be selected
+manually; the GUI shows the selected engine and matrix-cache diagnostics and does
+not silently fall back to another engine.
 
 Contents include the Desktop Alpha GUI, CPU and CUDA CLI programs, CUDA search
 engine, CPU digest oracle, required application DLLs, third-party DLL provenance,

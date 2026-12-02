@@ -1,6 +1,6 @@
 # PEPEPOW Miner v0.1.4 Desktop Alpha
 
-**Baseline:** main `1c4cd84ba4b7b709c1c3a6448e19b72d88d515d2` (2026-12-02, Asia/Taipei). PR #79 integrated the opt-in persistent CUDA child and deadline/cancellation fixes. PRs #80–#81 preserve paired-profile and RTX 3060 native validation records. ADR-0001 remains Proposed; formal G0–G5 and Distribution License Compliance status are unchanged.
+**Baseline:** main `8b335dc6b00db9be094b1df0111ad6ab332d7270` (2026-12-02, Asia/Taipei). PR #79 integrated the opt-in persistent CUDA child and deadline/cancellation fixes. PRs #80–#81 preserve paired-profile and RTX 3060 native validation records. PR #82 merged the Desktop Alpha engine selector and diagnostics from exact head `05425df2f669349f4f30600392760648a5721a79` after 11/11 exact-head checks and a no-major-issues Codex review. ADR-0001 remains Proposed; formal G0–G5 and Distribution License Compliance status are unchanged.
 
 ## Persistent CUDA implementation
 
@@ -10,7 +10,7 @@ Merged-main evidence includes Windows native Release CTest 14/14, RTX 3060 focus
 
 ## Desktop Alpha candidate
 
-The current Desktop Alpha candidate adds a manual CUDA engine-mode selector and explicit CLI mode argument, with one-shot selected by default. It displays the selected engine and the persistent matrix-cache hit/miss state, preserves settings, supports English and Traditional Chinese, and does not silently change backend. Local Windows GUI CTest passed 30/30, including GPU-free fake-CLI sessions for persistent selection and cache diagnostics in both languages.
+The merged Desktop Alpha candidate adds a manual CUDA engine-mode selector and explicit CLI mode argument, with one-shot selected by default. It displays the selected engine and the persistent matrix-cache hit/miss state, preserves settings, supports English and Traditional Chinese, and does not silently change backend. Local Windows GUI CTest passed 30/30, including GPU-free fake-CLI sessions for persistent selection and cache diagnostics in both languages.
 
 The candidate also adds test-only CUDA allocation/event failure hooks. A Windows RTX 3060 Release run injected failure at all nine device-buffer and both event initialization points and verified partial cleanup counters (11/11); the persistent search/cache KAT test passed 1/1 with injection disabled. These focused regressions do not replace the separately recorded full parity corpus.
 
