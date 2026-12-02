@@ -27,4 +27,10 @@ The three RTX 3060 CUDA CTests passed 3/3 after configuring the helper build ide
 
 The IPC/lifecycle checks cover the request-completion handoff and cancellation-watcher/session-reset regression through deterministic fake children. WSL emitted shared-mount clock-skew warnings during incremental build; all nine tests passed.
 
+## Native miner loopback after review fixes
+
+Rebuilt `pepepow-live-miner` from the source code head above and reran the native RTX 3060 Stratum mock in one-shot and persistent modes. Both modes returned nonce `00000000` with digest `b40d446bfa316d0dfe903e3e793c203c8a5459db275ef07ff671499fd8941a9c`; the independent pinned-Core recheck matched all 32 bytes. Each run processed 128 hashes, received one mocked local-share acceptance, and had zero rejected shares, pool errors, or stale candidates.
+
+The persistent run reported 128 helper-side full-digest rechecks and an 81 µs parent-side recheck. Its one-request telemetry recorded a matrix miss, 22,740 µs helper recheck wall time, and orderly teardown. These are single-run observations, not benchmark estimates. Raw outputs: [one-shot summary](persistent-cuda-native-miner-review-followup-2026-12-02/one-shot/summary.json), [one-shot events](persistent-cuda-native-miner-review-followup-2026-12-02/one-shot/events.jsonl), [persistent summary](persistent-cuda-native-miner-review-followup-2026-12-02/persistent/summary.json), [persistent events](persistent-cuda-native-miner-review-followup-2026-12-02/persistent/events.jsonl).
+
 These focused follow-up tests do not alter G0–G5 acceptance gates, restart the 24-hour soak, or imply public-pool validation or binary distribution.
