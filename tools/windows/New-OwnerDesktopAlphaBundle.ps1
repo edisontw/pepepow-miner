@@ -346,6 +346,12 @@ days. Choose POOL or SOLO; the PEPEPOW LAB preset selects its matching endpoint,
 Custom endpoint for another Stratum pool. Enter a public payout address, select CPU
 or NVIDIA CUDA, then press Start mining explicitly.
 
+When CUDA is selected, One-shot remains the default engine. Persistent is an
+experimental opt-in mode; the GUI displays the selected engine and matrix-cache
+hit/miss diagnostics. The app does not silently switch engines if one fails. A
+candidate must pass both helper-side and parent-side complete pinned-Core CPU
+digest verification before it can be submitted.
+
 The payout address is not saved by default. Enable “Remember public payout address
 on this device” only if you want it in local user settings. It is excluded from the
 event log and diagnostics. CUDA candidates continue to receive CPU full-digest recheck.
@@ -375,8 +381,12 @@ Setup: extract the complete folder to any writable location and keep its content
 together. Start with Start-OwnerDesktopAlpha.cmd. The GUI opens without starting
 mining. Choose POOL or SOLO, CPU or NVIDIA CUDA, configure a public payout address,
 then press Start mining explicitly. Mock simulation is a local UI test mode and
-never contacts a pool. CUDA results are checked by the pinned-Core CPU full-digest
-path before they can be submitted.
+never contacts a pool. CUDA candidates must pass both helper-side and parent-side
+pinned-Core full-digest verification before they can be submitted.
+
+CUDA uses One-shot by default. Persistent is experimental and must be selected
+manually; the GUI shows the selected engine and matrix-cache diagnostics and does
+not silently fall back to another engine.
 
 Contents include the Desktop Alpha GUI, CPU and CUDA CLI programs, CUDA search
 engine, CPU digest oracle, required application DLLs, third-party DLL provenance,
