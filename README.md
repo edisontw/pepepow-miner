@@ -28,7 +28,7 @@ Real mining is opt-in: select the actual CLI backend and mining mode, configure 
 
 ## Current platform and feature status
 
-Snapshot: 2026-12-02, current main [4d8b71f](https://github.com/edisontw/pepepow-miner/commit/4d8b71f10db93403110b3e7e8cd710f89ade73f5), which includes PR #82 from reviewed head `05425df2f669349f4f30600392760648a5721a79` (11/11 exact-head checks, Codex Review found no major issues) and PR #83's bundle input preflight/documentation update. The executable input hashes were recorded from source head `8b335dc`; PR #83 did not change C/C++/CUDA build sources.
+Snapshot: 2026-12-02, current main [60fa41c](https://github.com/edisontw/pepepow-miner/commit/60fa41c043599162d336b300516865e5494bb085), which includes PR #82 from reviewed head `05425df2f669349f4f30600392760648a5721a79` (11/11 exact-head checks, Codex Review found no major issues) and PRs #83–#84's bundle preflight/evidence updates. The original executable input hashes were recorded from source head `8b335dc`; PRs #83–#84 did not change C/C++/CUDA build sources.
 
 | Component | Evidence and limits |
 | --- | --- |
@@ -36,8 +36,8 @@ Snapshot: 2026-12-02, current main [4d8b71f](https://github.com/edisontw/pepepow
 | Windows CPU | Native Windows 11 technical evidence and experimental live pool operation. Windows 10 accepted by Owner equivalence, not a separate physical run. |
 | Linux CPU | Native Ubuntu 22.04/24.04 technical evidence; full live-pool/product acceptance remains open. |
 | CPU Stratum (G1) | Offline/mock transport, reconnect, failover, CPU workers and explicit bounded/continuous live operation implemented; formal G1 not accepted. |
-| Desktop (G2) | The merged v0.1.4 candidate adds a manual opt-in CUDA engine selector and persistent-cache diagnostics; one-shot stays the default. Local Windows GUI regression passed 30/30. A 10-minute RTX 3060 persistent localhost stability run completed with descendant cleanup confirmed; it does not meet the 24-hour criterion. Owner acceptance, private bundle/runtime closure, clean-install, sleep/resume, native Linux desktop/tray and longer stability remain pending. |
-| Beta / packaging (G3) | Not accepted; no public binaries. |
+| Desktop (G2) | The merged v0.1.4 candidate adds a manual opt-in CUDA engine selector and persistent-cache diagnostics; one-shot stays the default. Local Windows GUI regression passed 30/30. A 10-minute RTX 3060 persistent localhost stability run completed with descendant cleanup confirmed; it does not meet the 24-hour criterion. A local review-only bundle now has exact runtime closure, provenance, checksum/SBOM, and relocation smoke; Owner GUI acceptance, package-specific license review, clean-install, sleep/resume, native Linux desktop/tray and longer stability remain pending. |
+| Beta / packaging (G3) | Review-only private candidate generated and smoke-tested; package-specific license/Owner review remains pending. Not accepted; no public binaries. |
 | NVIDIA CUDA (G4) | Persistent and one-shot paths have focused RTX 3060 validation, 10,005 complete 32-byte digest comparisons and localhost loopbacks with full-digest CPU rechecks. Paired profiles are workload-specific and not a speedup claim. The 10-minute persistent localhost run adds bounded-session cleanup evidence; broader hardware/OS, process-attributed VRAM and longer stability evidence remain pending. |
 | AMD (G5) | Planned; no validated HIP/OpenCL mining backend or supported-card claims. |
 

@@ -24,14 +24,14 @@ foreach ($file in Get-ChildItem -LiteralPath $systemDirectory -File) {
 $modules = @(Get-ChildItem -LiteralPath $bundle -File -Recurse |
   Where-Object { $_.Extension -in @(".exe", ".dll") })
 if ($modules.Count -eq 0) { throw "No EXE or DLL files found under $bundle" }
-$allowedExtensions = @(".exe", ".dll", ".txt", ".cmd")
+$allowedExtensions = @(".exe", ".dll", ".txt", ".cmd", ".spdx")
 $unexpectedFiles = @(Get-ChildItem -LiteralPath $bundle -File -Recurse | Where-Object {
   $relative = $_.FullName.Substring($bundle.Length).TrimStart('\')
   if ($relative.StartsWith("THIRD-PARTY-LICENSES\", [System.StringComparison]::OrdinalIgnoreCase)) {
     $leaf = $_.Name
     $extension = $_.Extension.ToLowerInvariant()
-    $extension -notin @(".txt", ".md", ".ijg", ".runtime", ".lib") -and
-      $leaf -notmatch '^(LICENSE|LICENCE|COPYING|COPYRIGHT|NOTICE|README)([._-].*)?$'
+    $extension -notin @(".txt", ".md", ".ijg", ".runtime", ".lib", ".spdx", ".patch") -and
+    $leaf -notmatch '^(LICENSE|LICENCE|COPYING|COPYRIGHT|NOTICE|README)([._-].*|[0-9].*)?$'
   } else {
     $_.Extension.ToLowerInvariant() -notin $allowedExtensions
   }
@@ -88,14 +88,36 @@ $required = @(
   "imageformats\qjpeg.dll",
   "bin\pepepow-live-cpu-miner.exe", "bin\pepepow-live-miner.exe",
   "cuda\pepepow-cuda-hoohash-search.exe", "cuda\pepepow-hoohash-digest-core-oracle.exe",
-  "cuda\msvcp140.dll", "cuda\vcruntime140.dll", "cuda\vcruntime140_1.dll",
-  "README.txt", "OWNER-TESTING.txt", "THIRD-PARTY-DLLS.txt", "SHA256SUMS.txt",
+  "README.txt", "OWNER-TESTING.txt", "THIRD-PARTY-DLLS.txt", "RUNTIME-REQUIREMENTS.txt",
+  "BUILD-PROVENANCE.txt", "SBOM.spdx", "LICENSE-REVIEW.txt",
+  "THIRD-PARTY-LICENSES\OpenLibm\LICENSE.md",
+  "THIRD-PARTY-LICENSES\pinned-core-sources\PePe-core-COPYING.txt",
+  "THIRD-PARTY-LICENSES\BLAKE3-1.5.1\LICENSE", "SHA256SUMS.txt",
+  "THIRD-PARTY-LICENSES\mingw-w64-ucrt-x86_64-qt6-base\qtbase-6.12.0.spdx",
+  "THIRD-PARTY-LICENSES\mingw-w64-ucrt-x86_64-libgcc\libgcc\COPYING3",
+  "THIRD-PARTY-LICENSES\mingw-w64-ucrt-x86_64-libgcc\libgcc\COPYING.RUNTIME",
+  "THIRD-PARTY-LICENSES\mingw-w64-ucrt-x86_64-libstdc++\libstdc++\COPYING3",
+  "THIRD-PARTY-LICENSES\mingw-w64-ucrt-x86_64-libstdc++\libstdc++\COPYING.RUNTIME",
   "Start-OwnerDesktopAlpha.cmd"
 )
 foreach ($relative in $required) {
   if (-not (Test-Path -LiteralPath (Join-Path $bundle $relative) -PathType Leaf)) {
     throw "Required bundle file is missing: $relative"
   }
+}
+
+foreach ($name in @("msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll")) {
+  if (Test-Path -LiteralPath (Join-Path $bundle "cuda\$name") -PathType Leaf) {
+    throw "Microsoft CRT DLLs must remain an external prerequisite, not be copied from System32 into the bundle: $name"
+  }
+  $hostRuntime = Join-Path $systemDirectory $name
+  if (-not (Test-Path -LiteralPath $hostRuntime -PathType Leaf)) {
+    throw "The target host is missing the required Microsoft Visual C++ v14 x64 runtime: $name"
+  }
+}
+$runtimeVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $systemDirectory "vcruntime140.dll")).FileVersion
+if ([version]$runtimeVersion -lt [version]"14.44.0.0") {
+  throw "The installed Microsoft Visual C++ runtime $runtimeVersion is older than the build-toolchain minimum 14.44."
 }
 
 $manifest = Join-Path $bundle "SHA256SUMS.txt"
@@ -127,6 +149,18 @@ foreach ($dll in Get-ChildItem -LiteralPath $bundle -File -Recurse -Filter "*.dl
 }
 if ((Get-ChildItem -LiteralPath (Join-Path $bundle "THIRD-PARTY-LICENSES") -File -Recurse).Count -eq 0) {
   throw "No third-party license texts were bundled"
+}
+$spdx = Get-Content -LiteralPath (Join-Path $bundle "SBOM.spdx") -Raw
+if ($spdx -notmatch 'SPDXVersion: SPDX-2\.3' -or $spdx -notmatch 'PackageLicenseDeclared: NOASSERTION') {
+  throw "SBOM.spdx is missing SPDX 2.3 metadata or the explicit no-conclusion license status."
+}
+foreach ($file in Get-ChildItem -LiteralPath $bundle -File -Recurse | Where-Object {
+    $_.Name -notin @("SBOM.spdx", "SHA256SUMS.txt")
+  }) {
+  $relative = $file.FullName.Substring($bundle.Length).TrimStart('\').Replace('\', '/')
+  if ($spdx -notmatch [regex]::Escape("FileName: ./$relative")) {
+    throw "SPDX inventory omits a staged file: $relative"
+  }
 }
 
 # Detect local source/build paths accidentally embedded in bundle files.
