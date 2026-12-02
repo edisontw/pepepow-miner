@@ -28,7 +28,7 @@ Real mining is opt-in: select the actual CLI backend and mining mode, configure 
 
 ## Current platform and feature status
 
-Snapshot: 2026-12-02, source baseline [1c4cd84](https://github.com/edisontw/pepepow-miner/commit/1c4cd84ba4b7b709c1c3a6448e19b72d88d515d2).
+Snapshot: 2026-12-02, source baseline [8b335dc](https://github.com/edisontw/pepepow-miner/commit/8b335dc6b00db9be094b1df0111ad6ab332d7270), which merges PR #82 from reviewed head `05425df2f669349f4f30600392760648a5721a79` (11/11 exact-head checks, Codex Review found no major issues).
 
 | Component | Evidence and limits |
 | --- | --- |
@@ -36,9 +36,9 @@ Snapshot: 2026-12-02, source baseline [1c4cd84](https://github.com/edisontw/pepe
 | Windows CPU | Native Windows 11 technical evidence and experimental live pool operation. Windows 10 accepted by Owner equivalence, not a separate physical run. |
 | Linux CPU | Native Ubuntu 22.04/24.04 technical evidence; full live-pool/product acceptance remains open. |
 | CPU Stratum (G1) | Offline/mock transport, reconnect, failover, CPU workers and explicit bounded/continuous live operation implemented; formal G1 not accepted. |
-| Desktop (G2) | The v0.1.4 candidate adds a manual opt-in CUDA engine selector and persistent-cache diagnostics; one-shot stays the default. Local Windows GUI regression passed 30/30. Owner acceptance, private bundle/runtime closure, clean-install, sleep/resume, native Linux desktop/tray and long stability remain pending. |
+| Desktop (G2) | The merged v0.1.4 candidate adds a manual opt-in CUDA engine selector and persistent-cache diagnostics; one-shot stays the default. Local Windows GUI regression passed 30/30. A 10-minute RTX 3060 persistent localhost stability run completed with descendant cleanup confirmed; it does not meet the 24-hour criterion. Owner acceptance, private bundle/runtime closure, clean-install, sleep/resume, native Linux desktop/tray and longer stability remain pending. |
 | Beta / packaging (G3) | Not accepted; no public binaries. |
-| NVIDIA CUDA (G4) | Persistent and one-shot paths have focused RTX 3060 validation, 10,005 complete 32-byte digest comparisons and localhost loopbacks with full-digest CPU rechecks. Paired profiles are workload-specific and not a speedup claim. Broader hardware/OS, resource-recovery and stability evidence remain pending. |
+| NVIDIA CUDA (G4) | Persistent and one-shot paths have focused RTX 3060 validation, 10,005 complete 32-byte digest comparisons and localhost loopbacks with full-digest CPU rechecks. Paired profiles are workload-specific and not a speedup claim. The 10-minute persistent localhost run adds bounded-session cleanup evidence; broader hardware/OS, process-attributed VRAM and longer stability evidence remain pending. |
 | AMD (G5) | Planned; no validated HIP/OpenCL mining backend or supported-card claims. |
 
 ### Real-pool evidence (separate sessions)
