@@ -1048,8 +1048,9 @@ inline void validate_response_for_request(const SearchRequest& request,
   }
   if (response.error_code) throw ProtocolError("non-error terminal response carries an error code");
   if (response.status == TerminalStatus::Complete &&
+      response.candidates.empty() &&
       response.processed_nonce_count != work.nonce_count()) {
-    throw ProtocolError("complete response did not process the full nonce range");
+    throw ProtocolError("candidate-free complete response did not process the full nonce range");
   }
   if (response.status == TerminalStatus::Cancelled && !response.candidates.empty()) {
     throw ProtocolError("cancelled search response contains candidates");

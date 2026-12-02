@@ -147,11 +147,24 @@ void test_response_correlation_and_candidate_bounds() {
       [&] { validate_response_for_request(sent, candidate_outside_processed); },
       "candidate outside processed nonce prefix was accepted");
 
-  auto incomplete_complete = original;
-  incomplete_complete.processed_nonce_count -= 1;
+  auto partial_found = original;
+  partial_found.processed_nonce_count = 2;
+  const auto partial_found_body = encode_search_response(partial_found);
+  const auto partial_found_message = parse_engine_message(partial_found_body);
+  const auto* parsed_partial = std::get_if<SearchResponse>(&partial_found_message);
+  require(parsed_partial != nullptr,
+          "partial-prefix candidate response parsed as the wrong type");
+  validate_response_for_request(sent, *parsed_partial);
+  require(parsed_partial->processed_nonce_count == 2 &&
+              parsed_partial->candidates.size() == 1,
+          "valid early candidate did not retain its processed-prefix count");
+
+  auto incomplete_exhaustion = original;
+  incomplete_exhaustion.candidates.clear();
+  incomplete_exhaustion.processed_nonce_count -= 1;
   require_protocol_error(
-      [&] { validate_response_for_request(sent, incomplete_complete); },
-      "partial nonce range was reported as complete");
+      [&] { validate_response_for_request(sent, incomplete_exhaustion); },
+      "candidate-free partial nonce range was reported as exhausted");
 }
 
 void test_optional_persistent_timing_extension() {

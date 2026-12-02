@@ -119,7 +119,8 @@ def nvidia_sample() -> str | None:
 
 
 def run_loopback(miner: Path, engine: Path, oracle: Path,
-                 env: dict[str, str]) -> tuple[dict, list[str], dict, list[dict], dict]:
+                 env: dict[str, str], engine_mode: str = "one-shot"
+                 ) -> tuple[dict, list[str], dict, list[dict], dict]:
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     listener.bind(("127.0.0.1", 0))
@@ -138,10 +139,26 @@ def run_loopback(miner: Path, engine: Path, oracle: Path,
         "--max-runtime-seconds", "30", "--submit-interval-ms", "100",
         "--device", "cuda", "--cuda-engine", str(engine),
         "--cpu-oracle", str(oracle), "--cuda-batch-size", "128",
+        "--cuda-engine-mode", engine_mode,
     ]
     process = subprocess.Popen(
         command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env
     )
+    stdout_lines: list[str] = []
+    stderr_lines: list[str] = []
+
+    def drain(stream, lines: list[str]) -> None:
+        for line in stream:
+            lines.append(line)
+
+    stdout_thread = threading.Thread(
+        target=drain, args=(process.stdout, stdout_lines), daemon=True
+    )
+    stderr_thread = threading.Thread(
+        target=drain, args=(process.stderr, stderr_lines), daemon=True
+    )
+    stdout_thread.start()
+    stderr_thread.start()
     samples: list[str] = []
     deadline = time.monotonic() + 35
     try:
@@ -152,12 +169,23 @@ def run_loopback(miner: Path, engine: Path, oracle: Path,
             time.sleep(0.15)
         if process.poll() is None:
             process.kill()
-            raise AssertionError("CUDA Stratum loopback exceeded its 35-second bound")
-        stdout, stderr = process.communicate(timeout=3)
+            process.wait(timeout=3)
+            stdout_thread.join(timeout=3)
+            stderr_thread.join(timeout=3)
+            raise AssertionError(
+                "CUDA Stratum loopback exceeded its 35-second bound:\n" +
+                "".join(stdout_lines) + "\n" + "".join(stderr_lines)
+            )
+        stdout_thread.join(timeout=3)
+        stderr_thread.join(timeout=3)
+        stdout = "".join(stdout_lines)
+        stderr = "".join(stderr_lines)
     finally:
         if process.poll() is None:
             process.kill()
-            process.communicate()
+            process.wait(timeout=3)
+        stdout_thread.join(timeout=3)
+        stderr_thread.join(timeout=3)
         server_thread.join(timeout=27)
         if server_thread.is_alive():
             listener.close()
@@ -220,6 +248,8 @@ def main() -> int:
     parser.add_argument("--engine", required=True, type=Path)
     parser.add_argument("--cpu-oracle", required=True, type=Path)
     parser.add_argument("--evidence-dir", required=True, type=Path)
+    parser.add_argument("--engine-mode", choices=("one-shot", "persistent"),
+                        default="one-shot")
     args = parser.parse_args()
     for label, path in (("miner", args.miner), ("CUDA engine", args.engine),
                         ("CPU oracle", args.cpu_oracle)):
@@ -240,13 +270,34 @@ def main() -> int:
 
     device = require_cuda_device(args.engine, args.cpu_oracle, env)
     candidate, samples, summary, events, submit = run_loopback(
-        args.miner, args.engine, args.cpu_oracle, env
+        args.miner, args.engine, args.cpu_oracle, env, args.engine_mode
     )
     independent_core_recheck(args.cpu_oracle, candidate, env)
+
+    search_metrics = next(
+        (event for event in events if event.get("event") == "search_metrics"), None
+    )
+    teardown = next(
+        (event for event in events if event.get("event") == "persistent_cuda_teardown"),
+        None,
+    )
+    if args.engine_mode == "persistent":
+        if (not search_metrics or
+                search_metrics.get("persistent_cuda_request", {}).get(
+                    "helper_verified_candidate_count", 0) < 1 or
+                search_metrics.get("parent_cpu_candidate_recheck_us", 0) <= 0 or
+                not isinstance(search_metrics.get("persistent_cuda_startup"), dict) or
+                not teardown or
+                not isinstance(teardown.get("persistent_cuda_teardown_timings"), dict)):
+            raise AssertionError(
+                "persistent GPU candidate did not traverse helper/parent full-digest "
+                "verification and timed child shutdown"
+            )
 
     args.evidence_dir.mkdir(parents=True, exist_ok=True)
     evidence = {
         "result": "PASS",
+        "engine_mode": args.engine_mode,
         "scope": "native Windows NVIDIA device; local Stratum mock only; no public pool/share",
         "device_preflight": device,
         "nonce_hex": candidate["nonce"],
