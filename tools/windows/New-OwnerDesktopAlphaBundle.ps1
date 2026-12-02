@@ -506,7 +506,7 @@ foreach ($cache in $buildCachePaths.GetEnumerator()) {
   $provenanceLines.Add("  CMake source subdirectory: $homeLabel")
   $provenanceLines.Add("  Source revision/status: $cacheSourceCommit / clean")
   $provenanceLines.Add("  CMakeCache SHA-256: $cacheHash")
-  foreach ($key in @("CMAKE_BUILD_TYPE", "CMAKE_GENERATOR", "CMAKE_C_COMPILER_VERSION", "CMAKE_CXX_COMPILER_VERSION", "CMAKE_CUDA_COMPILER_VERSION", "CMAKE_CUDA_ARCHITECTURES", "CMAKE_VS_PLATFORM_NAME")) {
+  foreach ($key in @("CMAKE_BUILD_TYPE", "CMAKE_GENERATOR", "CMAKE_C_COMPILER_VERSION", "CMAKE_CXX_COMPILER_VERSION", "CMAKE_CUDA_COMPILER_VERSION", "CMAKE_CUDA_ARCHITECTURES", "CMAKE_VS_PLATFORM_NAME", "PEPEPOW_CUDA_TOOLKIT_RELEASE", "PEPEPOW_CUDA_TEST_ARCHITECTURE")) {
     $value = Get-CMakeCacheValue $cache.Value $key
     if (-not [string]::IsNullOrWhiteSpace($value)) { $provenanceLines.Add("  $key = $value") }
   }
