@@ -310,9 +310,51 @@ def process_resource_observation(pid: int) -> dict:
     return values
 
 
+def process_child_pids_from_tasks(task_root: Path) -> tuple[list[int], bool]:
+    """Read child lists from every Linux task, not just the thread-group leader."""
+    try:
+        task_paths = sorted(path for path in task_root.iterdir()
+                            if path.is_dir() and path.name.isdecimal())
+    except OSError:
+        return [], False
+    if not task_paths:
+        return [], False
+
+    child_pids: set[int] = set()
+    complete = True
+    for task_path in task_paths:
+        try:
+            child_pids.update(
+                int(item) for item in
+                (task_path / "children").read_text(encoding="ascii").split())
+        except (OSError, ValueError):
+            complete = False
+    return sorted(child_pids), complete
+
+
+def select_process_tree_pids(entries: dict[int, dict], root_pid: int,
+                             explicit_child_traversal: bool) -> set[int]:
+    """Select descendants from task-child traversal or a global parent-ID snapshot."""
+    if explicit_child_traversal:
+        # A Linux child may report its creating worker TID as PPID. The recursive
+        # per-task children walk already proves membership in this process tree.
+        return set(entries)
+    selected = {root_pid}
+    changed = True
+    while changed:
+        changed = False
+        for pid, entry in entries.items():
+            if pid not in selected and entry["parent_pid"] in selected:
+                selected.add(pid)
+                changed = True
+    return selected
+
+
 def process_tree_resource_observation(root_pid: int) -> dict:
     """Sample the miner and its current descendants without process-name guessing."""
     entries: dict[int, dict] = {}
+    explicit_child_traversal = os.name != "nt"
+    children_observation_available = True
     if os.name == "nt":
         try:
             from ctypes import wintypes
@@ -344,6 +386,7 @@ def process_tree_resource_observation(root_pid: int) -> dict:
             if not snapshot or snapshot == ctypes.c_void_p(-1).value:
                 return {"available": False, "source": "Win32 Toolhelp32 process snapshot",
                         "reason": f"CreateToolhelp32Snapshot failed with WinError {ctypes.get_last_error()}",
+                        "children_observation_available": False,
                         "root_pid": root_pid, "processes": []}
             try:
                 entry = ProcessEntry32W()
@@ -362,7 +405,8 @@ def process_tree_resource_observation(root_pid: int) -> dict:
                 kernel32.CloseHandle(snapshot)
         except (AttributeError, OSError, ValueError) as error:
             return {"available": False, "source": "Win32 Toolhelp32 process snapshot",
-                    "reason": str(error), "root_pid": root_pid, "processes": []}
+                    "reason": str(error), "children_observation_available": False,
+                    "root_pid": root_pid, "processes": []}
     else:
         pending = [root_pid]
         seen: set[int] = set()
@@ -376,34 +420,32 @@ def process_tree_resource_observation(root_pid: int) -> dict:
                 executable = (process_path / "comm").read_text(encoding="utf-8").strip()
                 parent_pid = int((process_path / "stat").read_text(encoding="ascii")
                                  .rsplit(")", 1)[1].split()[1])
-                children = (process_path / "task" / str(pid) / "children")
-                child_pids = [int(item) for item in
-                              children.read_text(encoding="ascii").split()]
             except (OSError, ValueError, IndexError):
+                if process_liveness_observation(pid).get("status") != "dead":
+                    children_observation_available = False
                 continue
+            child_pids, task_children_complete = process_child_pids_from_tasks(
+                process_path / "task")
+            if not task_children_complete:
+                children_observation_available = False
             entries[pid] = {"pid": pid, "parent_pid": parent_pid,
                             "executable": executable}
             pending.extend(child_pids)
 
     root_alive = root_pid in entries
-    selected = {root_pid}
-    changed = True
-    while changed:
-        changed = False
-        for pid, entry in entries.items():
-            if pid not in selected and entry["parent_pid"] in selected:
-                selected.add(pid)
-                changed = True
+    selected = select_process_tree_pids(
+        entries, root_pid, explicit_child_traversal=explicit_child_traversal)
     processes = []
     for pid in sorted(selected.intersection(entries)):
         entry = entries[pid]
         resources = process_resource_observation(pid)
         processes.append({**entry, "resources": resources})
     return {
-        "available": bool(processes) and all(
-            item["resources"].get("available") for item in processes),
+        "available": (bool(processes) and children_observation_available and all(
+            item["resources"].get("available") for item in processes)),
+        "children_observation_available": children_observation_available,
         "source": "Win32 Toolhelp32 + per-process Win32 APIs" if os.name == "nt"
-                  else "/proc child lists + per-process /proc counters",
+                  else "/proc per-task child lists + per-process /proc counters",
         "root_pid": root_pid,
         "root_alive": root_alive,
         "process_count": len(processes),

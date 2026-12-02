@@ -6,7 +6,9 @@ from __future__ import annotations
 import sys
 import json
 import os
+import subprocess
 import tempfile
+import threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -18,7 +20,9 @@ from profile_loopback_mining import (  # noqa: E402
     cuda_engine_arguments,
     gpu_observation,
     process_liveness_observation,
+    process_child_pids_from_tasks,
     process_resource_observation,
+    select_process_tree_pids,
     process_tree_resource_observation,
     process_tree_teardown_observation,
     timing_distributions,
@@ -189,11 +193,67 @@ def main() -> int:
     assert process_tree["root_pid"] == os.getpid()
     assert process_tree["process_count"] >= 1
     assert any(item["pid"] == os.getpid() for item in process_tree["processes"])
+    if os.name != "nt":
+        spawned = threading.Event()
+        release_worker = threading.Event()
+        child_processes = []
+        spawn_errors = []
+
+        def spawn_from_worker() -> None:
+            try:
+                child_processes.append(subprocess.Popen(
+                    [sys.executable, "-c", "import time; time.sleep(10)"]))
+            except OSError as error:
+                spawn_errors.append(error)
+            finally:
+                spawned.set()
+            release_worker.wait(timeout=5)
+
+        worker = threading.Thread(target=spawn_from_worker)
+        worker.start()
+        try:
+            assert spawned.wait(timeout=5), "worker did not start child process"
+            assert not spawn_errors, spawn_errors
+            assert child_processes, "worker did not retain child process handle"
+            worker_tree = process_tree_resource_observation(os.getpid())
+            worker_child_pid = child_processes[0].pid
+            assert worker_tree["children_observation_available"] is True, worker_tree
+            assert worker_child_pid in {
+                item["pid"] for item in worker_tree["processes"]
+            }, worker_tree
+        finally:
+            release_worker.set()
+            worker.join(timeout=5)
+            for child in child_processes:
+                if child.poll() is None:
+                    child.terminate()
+                child.wait(timeout=5)
 
     # Descendants are retained from live samples because the process tree cannot
     # be walked from the root after wait() reaps it. Unknown probes fail closed.
     own_liveness = process_liveness_observation(os.getpid())
     assert own_liveness["status"] == "alive", own_liveness
+    with tempfile.TemporaryDirectory(prefix="pepepow-task-children-") as temporary:
+        task_root = Path(temporary)
+        (task_root / "100").mkdir()
+        (task_root / "100" / "children").write_text("301 302", encoding="ascii")
+        (task_root / "200").mkdir()
+        (task_root / "200" / "children").write_text("303", encoding="ascii")
+        child_pids, complete = process_child_pids_from_tasks(task_root)
+        assert child_pids == [301, 302, 303]
+        assert complete is True
+        (task_root / "200" / "children").unlink()
+        child_pids, complete = process_child_pids_from_tasks(task_root)
+        assert child_pids == [301, 302]
+        assert complete is False
+    thread_parent_entries = {
+        900: {"pid": 900, "parent_pid": 1, "executable": "miner"},
+        901: {"pid": 901, "parent_pid": 910, "executable": "cuda-child"},
+    }
+    assert select_process_tree_pids(
+        thread_parent_entries, 900, explicit_child_traversal=True) == {900, 901}
+    assert select_process_tree_pids(
+        thread_parent_entries, 900, explicit_child_traversal=False) == {900}
     observed_tree = {
         "available": True, "root_alive": True, "root_pid": 900,
         "processes": [
