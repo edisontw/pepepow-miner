@@ -239,6 +239,16 @@ class DesktopTranslator final : public QTranslator {
         {QStringLiteral("30 minutes"), QStringLiteral("30 分鐘")},
         {QStringLiteral("60 minutes"), QStringLiteral("60 分鐘")},
         {QStringLiteral("CUDA batch size"), QStringLiteral("CUDA 批次大小")},
+        {QStringLiteral("CUDA engine mode"), QStringLiteral("CUDA 引擎模式")},
+        {QStringLiteral("One-shot (default)"), QStringLiteral("單次啟動（預設）")},
+        {QStringLiteral("Persistent (experimental)"), QStringLiteral("持續程序（實驗性）")},
+        {QStringLiteral("Persistent mode keeps one CUDA child alive across search requests. It is experimental and does not fall back automatically."), QStringLiteral("持續模式會讓同一個 CUDA 子程序跨搜尋請求運作。此功能仍屬實驗性，失敗時不會自動切換後端。")},
+        {QStringLiteral("Select one-shot or persistent CUDA engine mode."), QStringLiteral("請選擇單次或持續 CUDA 引擎模式。")},
+        {QStringLiteral("CUDA engine: %1 · matrix cache: %2"), QStringLiteral("CUDA 引擎：%1 · 矩陣快取：%2")},
+        {QStringLiteral("cache pending"), QStringLiteral("等待快取結果")},
+        {QStringLiteral("cache hit"), QStringLiteral("快取命中")},
+        {QStringLiteral("cache miss"), QStringLiteral("快取未命中")},
+        {QStringLiteral("not applicable"), QStringLiteral("不適用")},
         {QStringLiteral("Language"), QStringLiteral("語言")},
         {QStringLiteral("CPU miner"), QStringLiteral("CPU 礦工")},
         {QStringLiteral("CUDA miner"), QStringLiteral("CUDA 礦工")},
@@ -1014,6 +1024,74 @@ class MainWindow final : public QMainWindow {
     return passed;
   }
 
+  bool run_cli_cuda_persistent_mode_self_test(const QString& fake_executable) {
+    auto* start = findChild<QPushButton*>(QStringLiteral("startButton"));
+    auto* stop = findChild<QPushButton*>(QStringLiteral("stopButton"));
+    auto* log = findChild<QPlainTextEdit*>(QStringLiteral("eventLog"));
+    auto* payout = findChild<QLineEdit*>(QStringLiteral("payoutAddressInput"));
+    auto* mode = findChild<QComboBox*>(QStringLiteral("cudaEngineModeInput"));
+    auto* engine_status = findChild<QLabel*>(QStringLiteral("cudaEngineDiagnosticsValue"));
+    if (!start || !stop || !log || !payout || !mode || !engine_status ||
+        !QFileInfo(fake_executable).isFile()) {
+      std::fprintf(stderr, "CUDA engine mode self-test: required UI object or fixture missing\n");
+      return false;
+    }
+    backend_selector_->setCurrentIndex(backend_selector_->findData(QStringLiteral("cli")));
+    select_custom_endpoint_for_test();
+    endpoint_->setText(QStringLiteral("stratum+tcp://127.0.0.1:39333"));
+    mode_->setCurrentIndex(mode_->findData(QStringLiteral("POOL")));
+    payout->setText(QStringLiteral("synthetic-public-address"));
+    extranonce2_->setText(QStringLiteral("a1b2c3d4"));
+    cuda_executable_->setText(fake_executable);
+    cuda_engine_->setText(fake_executable);
+    cpu_oracle_->setText(fake_executable);
+    device_->setCurrentIndex(device_->findData(QStringLiteral("cuda")));
+    mode->setCurrentIndex(mode->findData(QStringLiteral("persistent")));
+    threads_->setValue(2);
+    run_mode_->setCurrentIndex(run_mode_->findData(QStringLiteral("continuous")));
+    retries_->setValue(10);
+    submit_interval_->setValue(1000);
+    cuda_batch_size_->setValue(1);
+    log->clear();
+
+    QEventLoop loop;
+    bool stop_scheduled = false;
+    QTimer poll;
+    poll.setInterval(5);
+    QObject::connect(&poll, &QTimer::timeout, &loop, [&] {
+      const auto events = log->toPlainText();
+      if (!stop_scheduled && events.contains(QStringLiteral("\"event\":\"share_rejected\""))) {
+        stop_scheduled = true;
+        stop->click();
+      }
+      if (events.contains(QStringLiteral("\"stop_reason\":\"stop_file\"")) &&
+          start->isEnabled())
+        loop.quit();
+    });
+    qputenv("PEPEPOW_FAKE_EXPECT_CUDA_ENGINE_MODE", "persistent");
+    QTimer::singleShot(0, start, &QPushButton::click);
+    QTimer::singleShot(5000, &loop, &QEventLoop::quit);
+    poll.start();
+    loop.exec();
+    poll.stop();
+    qunsetenv("PEPEPOW_FAKE_EXPECT_CUDA_ENGINE_MODE");
+
+    const auto events = log->toPlainText();
+    const auto* device_status = findChild<QLabel*>(QStringLiteral("selectedDeviceValue"));
+    const bool passed = stop_scheduled && start->isEnabled() &&
+        events.contains(QStringLiteral("\"cuda_engine_mode\":\"persistent\"")) &&
+        events.contains(QStringLiteral("\"persistent_cuda_request\":{")) &&
+        device_status && device_status->text().contains(tr("Persistent (experimental)")) &&
+        engine_status->text().contains(tr("cache hit")) &&
+        events.contains(QStringLiteral("\"stop_reason\":\"stop_file\"")) &&
+        !events.contains(QStringLiteral("synthetic-public-address"));
+    if (!passed)
+      std::fprintf(stderr, "CUDA engine mode self-test: stop=%d start=%d status=%s\n%s\n",
+                   stop_scheduled, start->isEnabled(), engine_status->text().toUtf8().constData(),
+                   events.toUtf8().constData());
+    return passed;
+  }
+
   bool start_cli_orphan_self_test(const QString& fake_executable,
                                   const QString& child_pid_file) {
     if (!QFileInfo(fake_executable).isFile() || child_pid_file.trimmed().isEmpty())
@@ -1571,6 +1649,11 @@ class MainWindow final : public QMainWindow {
     cuda_batch_size_->setRange(1, 256);
     cuda_batch_size_->setValue(128);
     cuda_batch_size_->setObjectName(QStringLiteral("cudaBatchSizeInput"));
+    cuda_engine_mode_ = new QComboBox(settings_box);
+    cuda_engine_mode_->addItem(tr("One-shot (default)"), QStringLiteral("one-shot"));
+    cuda_engine_mode_->addItem(tr("Persistent (experimental)"), QStringLiteral("persistent"));
+    cuda_engine_mode_->setObjectName(QStringLiteral("cudaEngineModeInput"));
+    cuda_engine_mode_->setToolTip(tr("Persistent mode keeps one CUDA child alive across search requests. It is experimental and does not fall back automatically."));
     form->addRow(tr("Mode"), mode_);
     form->addRow(tr("Mining run"), run_mode_);
     form->addRow(tr("Pool preset"), endpoint_preset_);
@@ -1611,6 +1694,7 @@ class MainWindow final : public QMainWindow {
     advanced_form->addRow(max_runtime_label_, max_runtime_);
     advanced_form->addRow(tr("Reconnect attempts"), retries_);
     advanced_form->addRow(tr("CUDA batch size"), cuda_batch_size_);
+    advanced_form->addRow(tr("CUDA engine mode"), cuda_engine_mode_);
     settings_layout->addWidget(advanced_settings_box_);
 
     developer_options_toggle_ = new QToolButton(settings_content);
@@ -1700,6 +1784,12 @@ class MainWindow final : public QMainWindow {
     status_layout->addWidget(uptime_ = new QLabel(QStringLiteral("00:00:00"), status_box_), 3, 1);
     uptime_->setObjectName(QStringLiteral("uptimeValue"));
     status_layout->addWidget(status_, 4, 0, 1, 2);
+    cuda_engine_diagnostics_ = new QLabel(
+        tr("CUDA engine: %1 · matrix cache: %2")
+            .arg(tr("One-shot (default)"), tr("not applicable")), status_box_);
+    cuda_engine_diagnostics_->setObjectName(QStringLiteral("cudaEngineDiagnosticsValue"));
+    cuda_engine_diagnostics_->setWordWrap(true);
+    status_layout->addWidget(cuda_engine_diagnostics_, 5, 0, 1, 2);
     dashboard_layout->addWidget(status_box_);
 
     auto* metrics = new QGridLayout();
@@ -1897,7 +1987,16 @@ class MainWindow final : public QMainWindow {
       settings.sync();
     });
     connect(device_, &QComboBox::currentIndexChanged, this,
-            [this](int) { update_selected_device_status(); update_gpu_telemetry(); });
+            [this](int) {
+              update_selected_device_status();
+              update_cuda_engine_selection_status();
+              update_gpu_telemetry();
+            });
+    connect(cuda_engine_mode_, &QComboBox::currentIndexChanged, this,
+            [this](int) {
+              update_selected_device_status();
+              update_cuda_engine_selection_status();
+            });
     uptime_timer_.setInterval(1000);
     connect(&uptime_timer_, &QTimer::timeout, this, [this] { update_uptime_display(); });
     uptime_timer_.start();
@@ -1934,6 +2033,7 @@ class MainWindow final : public QMainWindow {
     update_run_mode_ui();
     update_responsive_layout();
     update_selected_device_status();
+    update_cuda_engine_selection_status();
     update_gpu_telemetry();
     update_backend_ui();
   }
@@ -2033,11 +2133,29 @@ class MainWindow final : public QMainWindow {
     if (!device_status_) return;
     const auto device = device_->currentData().toString() == QStringLiteral("cuda")
         ? tr("NVIDIA CUDA") : tr("CPU");
-    device_status_->setText(QStringLiteral("%1 · %2").arg(device,
+    const auto engine_mode = device_->currentData().toString() == QStringLiteral("cuda")
+        ? QStringLiteral(" · %1").arg(cuda_engine_mode_->currentData().toString() ==
+              QStringLiteral("persistent") ? tr("Persistent (experimental)")
+                                             : tr("One-shot (default)"))
+        : QString();
+    device_status_->setText(QStringLiteral("%1%2 · %3").arg(device, engine_mode,
         session_active_ ? tr("Active") : tr("Idle")));
     if (threads_label_)
       threads_label_->setText(device_->currentData().toString() == QStringLiteral("cuda")
           ? tr("CPU recheck threads") : tr("CPU threads"));
+  }
+
+  void update_cuda_engine_selection_status() {
+    if (!cuda_engine_diagnostics_) return;
+    const bool persistent_selected =
+        device_->currentData().toString() == QStringLiteral("cuda") &&
+        cuda_engine_mode_->currentData().toString() == QStringLiteral("persistent");
+    cuda_engine_diagnostics_->setText(
+        tr("CUDA engine: %1 · matrix cache: %2")
+            .arg(persistent_selected
+                     ? tr("Persistent (experimental)") : tr("One-shot (default)"),
+                 persistent_selected
+                     ? tr("cache pending") : tr("not applicable")));
   }
 
   void update_gpu_telemetry() {
@@ -2357,6 +2475,7 @@ class MainWindow final : public QMainWindow {
     settings.cuda_executable = cuda_executable_->text().trimmed();
     settings.cuda_engine = cuda_engine_->text().trimmed();
     settings.cpu_oracle = cpu_oracle_->text().trimmed();
+    settings.cuda_engine_mode = cuda_engine_mode_->currentData().toString();
     settings.threads = threads_->value();
     settings.continuous = run_mode_->currentData().toString() == QStringLiteral("continuous");
     settings.retries = retries_->value();
@@ -2390,6 +2509,15 @@ class MainWindow final : public QMainWindow {
     const auto simulated = event[QStringLiteral("simulated")].toBool();
     const auto suffix = simulated ? tr(" (simulated)") : tr(" (CLI)");
     if (name == QStringLiteral("run_started")) {
+      if (event.value(QStringLiteral("device")).toString() == QStringLiteral("cuda")) {
+        const auto engine_mode = event.value(QStringLiteral("cuda_engine_mode")).toString();
+        cuda_engine_diagnostics_->setText(
+            tr("CUDA engine: %1 · matrix cache: %2")
+                .arg(engine_mode == QStringLiteral("persistent")
+                         ? tr("Persistent (experimental)") : tr("One-shot (default)"),
+                     engine_mode == QStringLiteral("persistent")
+                         ? tr("cache pending") : tr("not applicable")));
+      }
       if (active_cli_session_ && event.value(QStringLiteral("continuous")).toBool())
         status_->setText(tr("Continuous mining is active; press Stop to finish.") + suffix);
       else
@@ -2434,6 +2562,16 @@ class MainWindow final : public QMainWindow {
       const auto job_id = event.value(QStringLiteral("job_id")).toString();
       if (!job_id.isEmpty()) job_status_->setText(job_id);
     } else if (name == QStringLiteral("search_metrics")) {
+      const auto persistent_request =
+          cleaned.value(QStringLiteral("persistent_cuda_request")).toObject();
+      if (!persistent_request.isEmpty()) {
+        const auto cache_hit = persistent_request.value(QStringLiteral("matrix_cache_hit"));
+        const auto cache_status = !cache_hit.isBool() ? tr("cache pending")
+            : cache_hit.toBool() ? tr("cache hit") : tr("cache miss");
+        cuda_engine_diagnostics_->setText(
+            tr("CUDA engine: %1 · matrix cache: %2")
+                .arg(tr("Persistent (experimental)"), cache_status));
+      }
       const auto average = cleaned.value(QStringLiteral("average_active_search_rate_hps"));
       const auto active_rate = cleaned.value(QStringLiteral("active_search_rate_hps"));
       if (average.isDouble() || active_rate.isDouble()) {
@@ -2648,6 +2786,11 @@ class MainWindow final : public QMainWindow {
     response_goal_->setValue(settings.value(QStringLiteral("responseGoal"), 10).toInt());
     max_runtime_->setValue(settings.value(QStringLiteral("maxRuntime"), 600).toInt());
     cuda_batch_size_->setValue(settings.value(QStringLiteral("cudaBatchSize"), 128).toInt());
+    const auto cuda_engine_mode = settings.value(
+        QStringLiteral("cudaEngineMode"), QStringLiteral("one-shot")).toString();
+    const auto cuda_engine_mode_index = cuda_engine_mode_->findData(cuda_engine_mode);
+    cuda_engine_mode_->setCurrentIndex(cuda_engine_mode_index >= 0
+        ? cuda_engine_mode_index : 0);
     const auto current_bundle_directory = QCoreApplication::applicationDirPath();
     const auto last_bundle_directory = settings.value(QStringLiteral("bundleLocation")).toString();
     const bool prefer_bundled_components = last_bundle_directory.isEmpty() ||
@@ -2699,6 +2842,7 @@ class MainWindow final : public QMainWindow {
     settings.setValue(QStringLiteral("responseGoal"), response_goal_->value());
     settings.setValue(QStringLiteral("maxRuntime"), max_runtime_->value());
     settings.setValue(QStringLiteral("cudaBatchSize"), cuda_batch_size_->value());
+    settings.setValue(QStringLiteral("cudaEngineMode"), cuda_engine_mode_->currentData());
     settings.setValue(QStringLiteral("cpuExecutable"), cpu_executable_->text());
     settings.setValue(QStringLiteral("cudaExecutable"), cuda_executable_->text());
     settings.setValue(QStringLiteral("cudaEngine"), cuda_engine_->text());
@@ -2741,6 +2885,7 @@ class MainWindow final : public QMainWindow {
   QSpinBox* max_runtime_ = nullptr;
   QLabel* max_runtime_label_ = nullptr;
   QSpinBox* cuda_batch_size_ = nullptr;
+  QComboBox* cuda_engine_mode_ = nullptr;
   QLineEdit* cpu_executable_ = nullptr;
   QLineEdit* cuda_executable_ = nullptr;
   QLineEdit* cuda_engine_ = nullptr;
@@ -2765,6 +2910,7 @@ class MainWindow final : public QMainWindow {
   QLabel* connection_status_ = nullptr;
   QLabel* job_status_ = nullptr;
   QLabel* device_status_ = nullptr;
+  QLabel* cuda_engine_diagnostics_ = nullptr;
   QLabel* uptime_ = nullptr;
   QLabel* accepted_ = nullptr;
   QLabel* rejected_ = nullptr;
@@ -2857,6 +3003,7 @@ bool run_settings_persistence_self_test(MainWindow& first_window) {
   auto* response_goal = first_window.findChild<QSpinBox*>(QStringLiteral("responseGoalInput"));
   auto* max_runtime = first_window.findChild<QSpinBox*>(QStringLiteral("maxRuntimeInput"));
   auto* cuda_batch = first_window.findChild<QSpinBox*>(QStringLiteral("cudaBatchSizeInput"));
+  auto* cuda_engine_mode = first_window.findChild<QComboBox*>(QStringLiteral("cudaEngineModeInput"));
   auto* cpu_executable = first_window.findChild<QLineEdit*>(QStringLiteral("cpuExecutableInput"));
   auto* cuda_executable = first_window.findChild<QLineEdit*>(QStringLiteral("cudaExecutableInput"));
   auto* cuda_engine = first_window.findChild<QLineEdit*>(QStringLiteral("cudaEngineInput"));
@@ -2881,7 +3028,7 @@ bool run_settings_persistence_self_test(MainWindow& first_window) {
   if (!backend || !mode || !run_mode || !history_window || !endpoint_preset || !endpoint ||
       !payout || !extranonce2 || !device || !threads || !retries || !submit_interval ||
       !response_goal || !max_runtime ||
-      !cuda_batch || !cpu_executable || !cuda_executable || !cuda_engine ||
+      !cuda_batch || !cuda_engine_mode || !cpu_executable || !cuda_executable || !cuda_engine ||
       !cpu_oracle || !start || !stop || !remember_payout || !event_log ||
       !payout->text().isEmpty() || remember_payout->isChecked()) {
     std::fprintf(stderr, "settings self-test: initial controls or legacy login cleanup failed\n");
@@ -2894,6 +3041,7 @@ bool run_settings_persistence_self_test(MainWindow& first_window) {
       history_window->currentData().toInt() == 5 &&
       endpoint_preset->currentData().toString() == QStringLiteral("lab") &&
       endpoint->text() == QStringLiteral("stratum+tcp://pool.pepepow.net:39333") &&
+      cuda_engine_mode->currentData().toString() == QStringLiteral("one-shot") &&
       endpoint->isReadOnly() &&
       start_initial && start_initial->isEnabled() && stop_initial && !stop_initial->isEnabled() &&
       diagnostics && !diagnostics->isChecked() &&
@@ -2932,6 +3080,8 @@ bool run_settings_persistence_self_test(MainWindow& first_window) {
   response_goal->setValue(4);
   max_runtime->setValue(75);
   cuda_batch->setValue(5);
+  cuda_engine_mode->setCurrentIndex(
+      cuda_engine_mode->findData(QStringLiteral("persistent")));
   cpu_executable->setText(expected_cpu_executable);
   cuda_executable->setText(expected_cuda_executable);
   cuda_engine->setText(expected_cuda_engine);
@@ -2969,6 +3119,7 @@ bool run_settings_persistence_self_test(MainWindow& first_window) {
   auto* restored_response_goal = restored_window.findChild<QSpinBox*>(QStringLiteral("responseGoalInput"));
   auto* restored_max_runtime = restored_window.findChild<QSpinBox*>(QStringLiteral("maxRuntimeInput"));
   auto* restored_cuda_batch = restored_window.findChild<QSpinBox*>(QStringLiteral("cudaBatchSizeInput"));
+  auto* restored_cuda_engine_mode = restored_window.findChild<QComboBox*>(QStringLiteral("cudaEngineModeInput"));
   auto* restored_cpu_executable = restored_window.findChild<QLineEdit*>(QStringLiteral("cpuExecutableInput"));
   auto* restored_cuda_executable = restored_window.findChild<QLineEdit*>(QStringLiteral("cudaExecutableInput"));
   auto* restored_cuda_engine = restored_window.findChild<QLineEdit*>(QStringLiteral("cudaEngineInput"));
@@ -2985,6 +3136,7 @@ bool run_settings_persistence_self_test(MainWindow& first_window) {
       restored_remember_payout && !restored_remember_payout->isChecked() &&
       restored_extranonce2 && restored_extranonce2->text() == QStringLiteral("a1b2c3d4") &&
       restored_device && restored_device->currentData().toString() == QStringLiteral("cuda") &&
+      restored_cuda_engine_mode && restored_cuda_engine_mode->currentData().toString() == QStringLiteral("persistent") &&
       restored_threads && restored_threads->value() == 3 &&
       restored_retries && restored_retries->value() == 7 &&
       restored_submit_interval && restored_submit_interval->value() == 2000 &&
@@ -3100,6 +3252,10 @@ int main(int argc, char** argv) {
   const bool telemetry_self_test = arguments.contains(QStringLiteral("--self-test-telemetry"));
   const auto cli_test_index = arguments.indexOf(QStringLiteral("--self-test-cli"));
   const bool cli_self_test = cli_test_index >= 0 && cli_test_index + 1 < arguments.size();
+  const auto cli_cuda_mode_test_index =
+      arguments.indexOf(QStringLiteral("--self-test-cli-cuda-persistent-mode"));
+  const bool cli_cuda_mode_self_test = cli_cuda_mode_test_index >= 0 &&
+      cli_cuda_mode_test_index + 1 < arguments.size();
   const auto cli_orphan_test_index =
       arguments.indexOf(QStringLiteral("--self-test-cli-orphan"));
   const bool cli_orphan_self_test = cli_orphan_test_index >= 0 &&
@@ -3126,7 +3282,8 @@ int main(int argc, char** argv) {
   const bool cuda_handshake_self_test = cuda_handshake_test_index >= 0 &&
                                         cuda_handshake_test_index + 4 < arguments.size();
   const bool any_self_test = settings_self_test || mock_self_test || tray_self_test ||
-      layout_self_test || telemetry_self_test || cli_self_test || cli_orphan_self_test ||
+      layout_self_test || telemetry_self_test || cli_self_test || cli_cuda_mode_self_test ||
+      cli_orphan_self_test ||
       cli_repeat_self_test || cli_exit_self_test ||
       cli_reconnect_self_test || cpu_cli_loopback_self_test || cuda_handshake_self_test;
   MainWindow window(settings_self_test || (!any_self_test), !any_self_test);
@@ -3194,6 +3351,13 @@ int main(int argc, char** argv) {
   if (cli_self_test) {
     window.show();
     const bool passed = window.run_cli_self_test(arguments.at(cli_test_index + 1));
+    window.close();
+    return passed ? 0 : 1;
+  }
+  if (cli_cuda_mode_self_test) {
+    window.show();
+    const bool passed = window.run_cli_cuda_persistent_mode_self_test(
+        arguments.at(cli_cuda_mode_test_index + 1));
     window.close();
     return passed ? 0 : 1;
   }

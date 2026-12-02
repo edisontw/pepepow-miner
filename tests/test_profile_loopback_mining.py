@@ -4,6 +4,9 @@
 from __future__ import annotations
 
 import sys
+import json
+import os
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -11,8 +14,11 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 from profile_loopback_mining import (  # noqa: E402
     BoundedProfileCollector,
+    IncrementalProfileEvidence,
     cuda_engine_arguments,
     gpu_observation,
+    process_resource_observation,
+    process_tree_resource_observation,
     timing_distributions,
 )
 
@@ -170,6 +176,38 @@ def main() -> int:
     assert gpu["available"] is True
     assert gpu["fields"]["memory_used_mib"]["max"] == 900.0
     assert len(gpu["samples"]) == 1
+
+    resources = process_resource_observation(os.getpid())
+    if os.name == "nt":
+        assert resources["available"] is True, resources
+        assert resources["rss_bytes"] > 0
+        assert resources["handle_count"] > 0
+        assert resources["thread_count"] > 0
+    process_tree = process_tree_resource_observation(os.getpid())
+    assert process_tree["root_pid"] == os.getpid()
+    assert process_tree["process_count"] >= 1
+    assert any(item["pid"] == os.getpid() for item in process_tree["processes"])
+    with tempfile.TemporaryDirectory(prefix="pepepow-profile-evidence-") as temporary:
+        evidence_root = Path(temporary)
+        event_path = evidence_root / "events.jsonl"
+        heartbeat_path = evidence_root / "heartbeat.jsonl"
+        checkpoint_path = evidence_root / "checkpoint.json"
+        writer = IncrementalProfileEvidence(event_path, heartbeat_path, checkpoint_path)
+        writer.record_event({"event": "search_started", "job_id": "fixture"})
+        writer.record_heartbeat({"state": "running", "metric_samples": 2})
+        writer.close()
+        event = json.loads(event_path.read_text(encoding="utf-8").splitlines()[0])
+        heartbeat = json.loads(heartbeat_path.read_text(encoding="utf-8").splitlines()[0])
+        checkpoint = json.loads(checkpoint_path.read_text(encoding="utf-8"))
+        assert event["event"] == "search_started" and event["observed_utc"].endswith("Z")
+        assert heartbeat["state"] == checkpoint["state"] == "running"
+        assert checkpoint["metric_samples"] == 2
+        try:
+            IncrementalProfileEvidence(event_path, heartbeat_path, checkpoint_path)
+        except FileExistsError:
+            pass
+        else:
+            raise AssertionError("incremental evidence must refuse to overwrite prior runs")
     print("PASS bounded deterministic loopback profile collector")
     return 0
 

@@ -206,6 +206,7 @@ QStringList safe_event_fields() {
       QStringLiteral("invalid"), QStringLiteral("class"),
       QStringLiteral("responses"), QStringLiteral("attempt"),
       QStringLiteral("backoff_ms"), QStringLiteral("device"),
+      QStringLiteral("cuda_engine_mode"), QStringLiteral("persistent_cuda_request"),
       QStringLiteral("simulated")};
 }
 
@@ -279,6 +280,12 @@ bool LiveCliBackend::start(const LiveCliSettings& settings) {
     return false;
   }
   if (settings.device == QStringLiteral("cuda")) {
+    if (settings.cuda_engine_mode != QStringLiteral("one-shot") &&
+        settings.cuda_engine_mode != QStringLiteral("persistent")) {
+      emit_diagnostic(QCoreApplication::translate(
+          "LiveCliBackend", "Select one-shot or persistent CUDA engine mode."));
+      return false;
+    }
     if (!QFileInfo(settings.cuda_engine).isFile()) {
       emit_diagnostic(QCoreApplication::translate(
           "LiveCliBackend",
@@ -488,7 +495,8 @@ QStringList LiveCliBackend::build_arguments(const LiveCliSettings& settings) con
     arguments << QStringLiteral("--device") << QStringLiteral("cuda")
               << QStringLiteral("--cuda-engine") << QFileInfo(settings.cuda_engine).absoluteFilePath()
               << QStringLiteral("--cpu-oracle") << QFileInfo(settings.cpu_oracle).absoluteFilePath()
-              << QStringLiteral("--cuda-batch-size") << QString::number(settings.cuda_batch_size);
+              << QStringLiteral("--cuda-batch-size") << QString::number(settings.cuda_batch_size)
+              << QStringLiteral("--cuda-engine-mode") << settings.cuda_engine_mode;
   }
   return arguments;
 }

@@ -46,6 +46,14 @@ int main(int argc, char** argv) {
   const auto stop_path = stop_index >= 0 && stop_index + 1 < arguments.size()
                              ? arguments.at(stop_index + 1) : QString();
   const auto environment = QProcessEnvironment::systemEnvironment();
+  const auto expected_cuda_engine_mode = environment.value(
+      QStringLiteral("PEPEPOW_FAKE_EXPECT_CUDA_ENGINE_MODE"));
+  const auto cuda_engine_mode_index = arguments.indexOf(QStringLiteral("--cuda-engine-mode"));
+  const bool cuda_engine_mode_valid = expected_cuda_engine_mode.isEmpty()
+      ? cuda_engine_mode_index < 0
+      : cuda_engine_mode_index >= 0 && cuda_engine_mode_index + 1 < arguments.size() &&
+            arguments.at(cuda_engine_mode_index + 1) == expected_cuda_engine_mode &&
+            option_value(arguments, QStringLiteral("--device"), QStringLiteral("cuda"));
   const bool retry_failure_fixture = option_value(
       arguments, QStringLiteral("--endpoint"),
       QStringLiteral("stratum+tcp://127.0.0.1:39334"));
@@ -67,11 +75,25 @@ int main(int argc, char** argv) {
       !arguments.contains(QStringLiteral("--responses")) &&
       !arguments.contains(QStringLiteral("--max-runtime-seconds")) &&
       option_value(arguments, QStringLiteral("--submit-interval-ms"), QStringLiteral("1000")) &&
+      cuda_engine_mode_valid &&
       stop_index >= 0 && !stop_path.isEmpty() &&
       environment.value(QStringLiteral("PEPEPOW_GUI_LOGIN")) ==
           QStringLiteral("synthetic-public-address");
   if (!invocation_valid) {
-    std::fputs("fixture invocation invalid\n", stderr);
+    std::fprintf(stderr,
+        "fixture invocation invalid: endpoint=%d login_env=%d extranonce=%d mode=%d threads=%d continuous=%d retries=%d submit_interval=%d cuda_mode=%d stop_file=%d login_value=%d\n",
+        option_value(arguments, QStringLiteral("--endpoint"),
+                     QStringLiteral("stratum+tcp://127.0.0.1:39333")) || retry_failure_fixture || search_failure_fixture,
+        option_value(arguments, QStringLiteral("--login-env"), QStringLiteral("PEPEPOW_GUI_LOGIN")),
+        option_value(arguments, QStringLiteral("--extranonce2"), QStringLiteral("a1b2c3d4")),
+        option_value(arguments, QStringLiteral("--mode"), QStringLiteral("POOL")),
+        option_value(arguments, QStringLiteral("--threads"), QStringLiteral("2")),
+        arguments.contains(QStringLiteral("--continuous")),
+        option_value(arguments, QStringLiteral("--retries"), QStringLiteral("10")),
+        option_value(arguments, QStringLiteral("--submit-interval-ms"), QStringLiteral("1000")),
+        cuda_engine_mode_valid,
+        stop_index >= 0 && !stop_path.isEmpty(),
+        environment.value(QStringLiteral("PEPEPOW_GUI_LOGIN")) == QStringLiteral("synthetic-public-address"));
     return 2;
   }
 
@@ -139,8 +161,13 @@ int main(int argc, char** argv) {
     return 1;
   }
 
-  event("run_started", {{QStringLiteral("mode"), QStringLiteral("POOL")},
-                           {QStringLiteral("continuous"), true}});
+  QJsonObject started_fields{{QStringLiteral("mode"), QStringLiteral("POOL")},
+                             {QStringLiteral("continuous"), true}};
+  if (!expected_cuda_engine_mode.isEmpty()) {
+    started_fields.insert(QStringLiteral("device"), QStringLiteral("cuda"));
+    started_fields.insert(QStringLiteral("cuda_engine_mode"), expected_cuda_engine_mode);
+  }
+  event("run_started", started_fields);
   event("connected", {{QStringLiteral("transport"), QStringLiteral("tcp")}});
   event("authorized");
   if (environment.value(QStringLiteral("PEPEPOW_FAKE_DIAGNOSTIC_STRESS")) ==
@@ -160,11 +187,16 @@ int main(int argc, char** argv) {
     std::fflush(stderr);
   }
   event("search_started", {{QStringLiteral("job_id"), QStringLiteral("fixture-job")}});
-  event("search_metrics", {{QStringLiteral("active_search_rate_hps"), 12.5},
-                            {QStringLiteral("average_active_search_rate_hps"), 15.0},
-                            {QStringLiteral("active_search_timing_status"), QStringLiteral("measured")},
-                            {QStringLiteral("hashes"), 25},
-                            {QStringLiteral("total_hashes"), 25}});
+  QJsonObject metrics{{QStringLiteral("active_search_rate_hps"), 12.5},
+                      {QStringLiteral("average_active_search_rate_hps"), 15.0},
+                      {QStringLiteral("active_search_timing_status"), QStringLiteral("measured")},
+                      {QStringLiteral("hashes"), 25},
+                      {QStringLiteral("total_hashes"), 25}};
+  if (expected_cuda_engine_mode == QStringLiteral("persistent")) {
+    metrics.insert(QStringLiteral("persistent_cuda_request"),
+                   QJsonObject{{QStringLiteral("matrix_cache_hit"), true}});
+  }
+  event("search_metrics", metrics);
   // Give the GUI's periodic history sampler time to observe a real metric
   // before the test triggers cooperative stop on the following rejection.
   QThread::msleep(60);

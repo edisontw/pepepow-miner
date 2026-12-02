@@ -26,6 +26,7 @@ struct LiveCliSettings {
   QString cuda_executable;
   QString cuda_engine;
   QString cpu_oracle;
+  QString cuda_engine_mode = QStringLiteral("one-shot");
   int threads = 1;
   bool continuous = true;
   int retries = 10;

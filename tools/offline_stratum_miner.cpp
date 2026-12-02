@@ -1558,6 +1558,9 @@ int run(const Options& options) {
         ",\"device\":\"" + (options.cuda_device ? "cuda" : "cpu") + "\"" +
         ",\"process_startup_us\":" +
             std::to_string(elapsed_microseconds(Clock::now() - process_started_at));
+    if (options.cuda_device)
+      fields += ",\"cuda_engine_mode\":\"" +
+          std::string(options.cuda_engine_mode) + "\"";
     if (!options.continuous) {
       fields += ",\"response_goal\":" + std::to_string(options.response_goal) +
           ",\"max_runtime_seconds\":" + std::to_string(options.max_runtime_seconds);

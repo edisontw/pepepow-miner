@@ -906,6 +906,28 @@ void emitSearchError(SearchError code, cudaError_t cuda_error,
   std::cout << "}}\n";
 }
 
+#if defined(PEPEPOW_CUDA_RESOURCE_FAILURE_TESTS)
+unsigned int configured_cuda_failure_index(const char *name) {
+  const char *value = std::getenv(name);
+  if (value == nullptr || value[0] == '\0') return 0U;
+  unsigned int result = 0U;
+  const char *end = value + std::strlen(value);
+  const auto parsed = std::from_chars(value, end, result);
+  return parsed.ec == std::errc{} && parsed.ptr == end ? result : 0U;
+}
+
+bool cuda_resource_failure_requested(const char *name, unsigned int index) {
+  if (configured_cuda_failure_index(name) != index || index == 0U) return false;
+  std::cerr << "cuda_test_fault " << name << " index=" << index << '\n';
+  return true;
+}
+
+bool cuda_resource_cleanup_report_requested() {
+  const char *value = std::getenv("PEPEPOW_CUDA_TEST_RESOURCE_CLEANUP_REPORT");
+  return value != nullptr && std::string_view(value) == "1";
+}
+#endif
+
 struct SearchDeviceBuffers {
   std::uint8_t *header = nullptr;
   std::uint8_t *target = nullptr;
@@ -916,6 +938,9 @@ struct SearchDeviceBuffers {
   std::uint32_t *candidate_count = nullptr;
   std::uint32_t *candidate_nonces = nullptr;
   std::uint8_t *candidate_digests = nullptr;
+#if defined(PEPEPOW_CUDA_RESOURCE_FAILURE_TESTS)
+  std::size_t released_count = 0U;
+#endif
 
   SearchDeviceBuffers() = default;
   SearchDeviceBuffers(const SearchDeviceBuffers &) = delete;
@@ -923,37 +948,52 @@ struct SearchDeviceBuffers {
 
   cudaError_t allocate(std::uint32_t batch_capacity) {
     const std::size_t digest_bytes = static_cast<std::size_t>(batch_capacity) * 32U;
-    cudaError_t error = cudaMalloc(reinterpret_cast<void **>(&header), 80U);
-    if (error == cudaSuccess) error = cudaMalloc(reinterpret_cast<void **>(&target), 32U);
+    unsigned int allocation_index = 0U;
+    const auto allocate_buffer = [&allocation_index](auto **buffer,
+                                                     std::size_t bytes) {
+      ++allocation_index;
+#if defined(PEPEPOW_CUDA_RESOURCE_FAILURE_TESTS)
+      if (cuda_resource_failure_requested(
+              "PEPEPOW_CUDA_TEST_FAIL_ALLOCATION_AT", allocation_index))
+        return cudaErrorMemoryAllocation;
+#endif
+      return cudaMalloc(reinterpret_cast<void **>(buffer), bytes);
+    };
+    cudaError_t error = allocate_buffer(&header, 80U);
+    if (error == cudaSuccess) error = allocate_buffer(&target, 32U);
     if (error == cudaSuccess) {
-      error = cudaMalloc(reinterpret_cast<void **>(&first_passes), digest_bytes);
+      error = allocate_buffer(&first_passes, digest_bytes);
     }
     if (error == cudaSuccess) {
-      error = cudaMalloc(reinterpret_cast<void **>(&matrix_seed), 32U);
+      error = allocate_buffer(&matrix_seed, 32U);
     }
     if (error == cudaSuccess) {
-      error = cudaMalloc(reinterpret_cast<void **>(&matrix), 4096U * sizeof(double));
+      error = allocate_buffer(&matrix, 4096U * sizeof(double));
     }
-    if (error == cudaSuccess) error = cudaMalloc(reinterpret_cast<void **>(&digests), digest_bytes);
+    if (error == cudaSuccess) error = allocate_buffer(&digests, digest_bytes);
     if (error == cudaSuccess) {
-      error = cudaMalloc(reinterpret_cast<void **>(&candidate_count), sizeof(std::uint32_t));
-    }
-    if (error == cudaSuccess) {
-      error = cudaMalloc(reinterpret_cast<void **>(&candidate_nonces),
-                         static_cast<std::size_t>(batch_capacity) * sizeof(std::uint32_t));
+      error = allocate_buffer(&candidate_count, sizeof(std::uint32_t));
     }
     if (error == cudaSuccess) {
-      error = cudaMalloc(reinterpret_cast<void **>(&candidate_digests), digest_bytes);
+      error = allocate_buffer(
+          &candidate_nonces,
+          static_cast<std::size_t>(batch_capacity) * sizeof(std::uint32_t));
+    }
+    if (error == cudaSuccess) {
+      error = allocate_buffer(&candidate_digests, digest_bytes);
     }
     return error;
   }
 
   cudaError_t release() {
     cudaError_t first_error = cudaSuccess;
-    auto free_buffer = [&first_error](auto *&buffer) {
+    auto free_buffer = [this, &first_error](auto *&buffer) {
       if (buffer == nullptr) return;
       const cudaError_t error = cudaFree(buffer);
       if (first_error == cudaSuccess && error != cudaSuccess) first_error = error;
+#if defined(PEPEPOW_CUDA_RESOURCE_FAILURE_TESTS)
+      if (error == cudaSuccess) ++released_count;
+#endif
       buffer = nullptr;
     };
     free_buffer(candidate_digests);
@@ -968,20 +1008,37 @@ struct SearchDeviceBuffers {
     return first_error;
   }
 
+#if defined(PEPEPOW_CUDA_RESOURCE_FAILURE_TESTS)
+  std::size_t released_buffer_count() const noexcept { return released_count; }
+#endif
+
   ~SearchDeviceBuffers() { (void)release(); }
 };
 
 struct SearchKernelEvents {
   cudaEvent_t started = nullptr;
   cudaEvent_t finished = nullptr;
+#if defined(PEPEPOW_CUDA_RESOURCE_FAILURE_TESTS)
+  std::size_t destroyed_count = 0U;
+#endif
 
   SearchKernelEvents() = default;
   SearchKernelEvents(const SearchKernelEvents &) = delete;
   SearchKernelEvents &operator=(const SearchKernelEvents &) = delete;
 
   cudaError_t create() {
-    cudaError_t error = cudaEventCreate(&started);
-    if (error == cudaSuccess) error = cudaEventCreate(&finished);
+    unsigned int event_index = 0U;
+    const auto create_event = [&event_index](cudaEvent_t *event) {
+      ++event_index;
+#if defined(PEPEPOW_CUDA_RESOURCE_FAILURE_TESTS)
+      if (cuda_resource_failure_requested("PEPEPOW_CUDA_TEST_FAIL_EVENT_AT",
+                                          event_index))
+        return cudaErrorMemoryAllocation;
+#endif
+      return cudaEventCreate(event);
+    };
+    cudaError_t error = create_event(&started);
+    if (error == cudaSuccess) error = create_event(&finished);
     if (error != cudaSuccess) (void)release();
     return error;
   }
@@ -991,15 +1048,25 @@ struct SearchKernelEvents {
     if (finished != nullptr) {
       const cudaError_t error = cudaEventDestroy(finished);
       if (first_error == cudaSuccess && error != cudaSuccess) first_error = error;
+#if defined(PEPEPOW_CUDA_RESOURCE_FAILURE_TESTS)
+      if (error == cudaSuccess) ++destroyed_count;
+#endif
       finished = nullptr;
     }
     if (started != nullptr) {
       const cudaError_t error = cudaEventDestroy(started);
       if (first_error == cudaSuccess && error != cudaSuccess) first_error = error;
+#if defined(PEPEPOW_CUDA_RESOURCE_FAILURE_TESTS)
+      if (error == cudaSuccess) ++destroyed_count;
+#endif
       started = nullptr;
     }
     return first_error;
   }
+
+#if defined(PEPEPOW_CUDA_RESOURCE_FAILURE_TESTS)
+  std::size_t destroyed_event_count() const noexcept { return destroyed_count; }
+#endif
 
   ~SearchKernelEvents() { (void)release(); }
 };
@@ -1016,7 +1083,16 @@ class SearchDeviceResources final {
   SearchDeviceResources() = default;
   SearchDeviceResources(const SearchDeviceResources &) = delete;
   SearchDeviceResources &operator=(const SearchDeviceResources &) = delete;
-  ~SearchDeviceResources() { (void)release(); }
+  ~SearchDeviceResources() {
+    (void)release();
+#if defined(PEPEPOW_CUDA_RESOURCE_FAILURE_TESTS)
+    if (cuda_resource_cleanup_report_requested()) {
+      std::cerr << "cuda_test_resource_cleanup buffers_released="
+                << buffers_.released_buffer_count()
+                << " events_destroyed=" << events_.destroyed_event_count() << '\n';
+    }
+#endif
+  }
 
   cudaError_t initialize(std::uint32_t batch_capacity,
                          SearchLifecycleTimings &timings) {

@@ -34,6 +34,8 @@ option(PEPEPOW_CUDA_FULL_DIGEST_10000_TESTS
   "Run the bounded 10,000-nonce CUDA full-digest parity test" OFF)
 option(PEPEPOW_CUDA_BOUNDED_SEARCH_TESTS
   "Build the opt-in bounded CUDA nonce search engine and Core candidate-recheck contract" OFF)
+option(PEPEPOW_CUDA_RESOURCE_FAILURE_TESTS
+  "Inject bounded CUDA allocation/event failures in the test-only search helper" OFF)
 set(PEPEPOW_CPU_ORACLE "" CACHE FILEPATH
   "Path to pepepow-kat built against the pinned PEPEPOW Core/OpenLibm reference")
 set(PEPEPOW_CORE_SOURCE_DIR "" CACHE PATH
@@ -60,6 +62,11 @@ if(PEPEPOW_CUDA_BOUNDED_SEARCH_TESTS AND
    (NOT PEPEPOW_CUDA_FULL_DIGEST_TESTS OR NOT BUILD_TESTING))
   message(FATAL_ERROR
     "PEPEPOW_CUDA_BOUNDED_SEARCH_TESTS requires PEPEPOW_CUDA_FULL_DIGEST_TESTS and BUILD_TESTING=ON")
+endif()
+if(PEPEPOW_CUDA_RESOURCE_FAILURE_TESTS AND
+   (NOT PEPEPOW_CUDA_BOUNDED_SEARCH_TESTS OR NOT BUILD_TESTING))
+  message(FATAL_ERROR
+    "PEPEPOW_CUDA_RESOURCE_FAILURE_TESTS requires PEPEPOW_CUDA_BOUNDED_SEARCH_TESTS and BUILD_TESTING=ON")
 endif()
 if(BUILD_TESTING)
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
@@ -422,6 +429,10 @@ if(PEPEPOW_CUDA_TRANSFORM_DIAGNOSTICS)
       target_compile_definitions(pepepow-cuda-hoohash-search PRIVATE
         PEPEPOW_CUDA_BOUNDED_SEARCH_ENGINE=1
         "PEPEPOW_CUDA_BUILD_ID=\"${_pepepow_cuda_build_id}\"")
+      if(PEPEPOW_CUDA_RESOURCE_FAILURE_TESTS)
+        target_compile_definitions(pepepow-cuda-hoohash-search PRIVATE
+          PEPEPOW_CUDA_RESOURCE_FAILURE_TESTS=1)
+      endif()
       target_compile_options(pepepow-cuda-hoohash-search PRIVATE
         "$<$<COMPILE_LANGUAGE:CUDA>:--fmad=false>"
         "$<$<COMPILE_LANGUAGE:CUDA>:--ftz=false>"
@@ -459,6 +470,19 @@ if(PEPEPOW_CUDA_TRANSFORM_DIAGNOSTICS)
           TIMEOUT 180
           ENVIRONMENT_MODIFICATION
             "PATH=path_list_prepend:${_pepepow_transform_compiler_dir};PATH=path_list_prepend:${CUDAToolkit_BIN_DIR}")
+
+      if(PEPEPOW_CUDA_RESOURCE_FAILURE_TESTS)
+        add_test(NAME cuda_hoohash_persistent_resource_init_failure_cleanup
+          COMMAND "${Python3_EXECUTABLE}"
+                  "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/test_cuda_resource_init_failure.py"
+                  --engine "$<TARGET_FILE:pepepow-cuda-hoohash-search>"
+                  --oracle "${_pepepow_digest_oracle}")
+        set_tests_properties(cuda_hoohash_persistent_resource_init_failure_cleanup
+          PROPERTIES
+            TIMEOUT 120
+            ENVIRONMENT_MODIFICATION
+              "PATH=path_list_prepend:${_pepepow_transform_compiler_dir};PATH=path_list_prepend:${CUDAToolkit_BIN_DIR}")
+      endif()
     endif()
 
     add_executable(pepepow-cuda-hoohash-digest-stage
