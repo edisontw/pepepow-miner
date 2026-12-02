@@ -75,6 +75,7 @@ class LiveCliBackend final : public QObject {
   QByteArray stderr_buffer_;
   QString login_for_redaction_;
   QString stop_file_path_;
+  QString cuda_process_guard_path_;
   bool finished_callback_sent_ = false;
   bool process_started_ = false;
   bool session_finishing_ = false;

@@ -377,6 +377,7 @@ class DesktopTranslator final : public QTranslator {
         {QStringLiteral("Select an existing miner executable for this device or keep it in the Alpha bundle's bin folder."), QStringLiteral("請為此裝置選擇現有的礦工執行檔，或將它放在 Alpha 封裝的 bin 資料夾。")},
         {QStringLiteral("CUDA engine executable was not found. Keep it beside the Desktop Alpha app or choose it with Browse."), QStringLiteral("找不到 CUDA 搜尋引擎。請將它放在 Desktop Alpha 程式旁，或使用「瀏覽」選取。")},
         {QStringLiteral("CPU recheck executable was not found. Keep it beside the Desktop Alpha app or choose it with Browse."), QStringLiteral("找不到 CPU 複核程式。請將它放在 Desktop Alpha 程式旁，或使用「瀏覽」選取。")},
+        {QStringLiteral("Persistent CUDA requires an executable pepepow-v014-ipc-child-guard beside the selected CUDA miner."), QStringLiteral("持續 CUDA 模式需要與所選 CUDA miner 同目錄的可執行 pepepow-v014-ipc-child-guard。")},
         {QStringLiteral("Endpoint and public payout address are required."), QStringLiteral("端點與公開收款地址為必填。")},
         {QStringLiteral("Select POOL or SOLO mode."), QStringLiteral("請選擇 POOL 或 SOLO 模式。")},
         {QStringLiteral("CUDA mode requires an engine and CPU recheck executable."), QStringLiteral("CUDA 模式需要搜尋引擎及 CPU 複核執行檔。")},
@@ -1036,13 +1037,30 @@ class MainWindow final : public QMainWindow {
       std::fprintf(stderr, "CUDA engine mode self-test: required UI object or fixture missing\n");
       return false;
     }
+    QString test_cuda_executable = fake_executable;
+    QString expected_process_guard;
+#ifndef Q_OS_WIN
+    QTemporaryDir process_guard_fixture;
+    if (!process_guard_fixture.isValid()) return false;
+    test_cuda_executable = process_guard_fixture.filePath(QStringLiteral("fake-live-miner"));
+    expected_process_guard = process_guard_fixture.filePath(
+        QStringLiteral("pepepow-v014-ipc-child-guard"));
+    const auto fake_permissions = QFileInfo(fake_executable).permissions();
+    if (!QFile::copy(fake_executable, test_cuda_executable) ||
+        !QFile::copy(fake_executable, expected_process_guard) ||
+        !QFile::setPermissions(test_cuda_executable, fake_permissions) ||
+        !QFile::setPermissions(expected_process_guard, fake_permissions)) {
+      std::fprintf(stderr, "CUDA engine mode self-test: could not create process-guard fixtures\n");
+      return false;
+    }
+#endif
     backend_selector_->setCurrentIndex(backend_selector_->findData(QStringLiteral("cli")));
     select_custom_endpoint_for_test();
     endpoint_->setText(QStringLiteral("stratum+tcp://127.0.0.1:39333"));
     mode_->setCurrentIndex(mode_->findData(QStringLiteral("POOL")));
     payout->setText(QStringLiteral("synthetic-public-address"));
     extranonce2_->setText(QStringLiteral("a1b2c3d4"));
-    cuda_executable_->setText(fake_executable);
+    cuda_executable_->setText(test_cuda_executable);
     cuda_engine_->setText(fake_executable);
     cpu_oracle_->setText(fake_executable);
     device_->setCurrentIndex(device_->findData(QStringLiteral("cuda")));
@@ -1069,12 +1087,19 @@ class MainWindow final : public QMainWindow {
         loop.quit();
     });
     qputenv("PEPEPOW_FAKE_EXPECT_CUDA_ENGINE_MODE", "persistent");
+#ifndef Q_OS_WIN
+    qputenv("PEPEPOW_FAKE_EXPECT_CUDA_PROCESS_GUARD",
+            expected_process_guard.toUtf8());
+#endif
     QTimer::singleShot(0, start, &QPushButton::click);
     QTimer::singleShot(5000, &loop, &QEventLoop::quit);
     poll.start();
     loop.exec();
     poll.stop();
     qunsetenv("PEPEPOW_FAKE_EXPECT_CUDA_ENGINE_MODE");
+#ifndef Q_OS_WIN
+    qunsetenv("PEPEPOW_FAKE_EXPECT_CUDA_PROCESS_GUARD");
+#endif
 
     const auto events = log->toPlainText();
     const auto* device_status = findChild<QLabel*>(QStringLiteral("selectedDeviceValue"));

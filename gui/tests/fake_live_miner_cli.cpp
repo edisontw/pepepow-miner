@@ -54,6 +54,17 @@ int main(int argc, char** argv) {
       : cuda_engine_mode_index >= 0 && cuda_engine_mode_index + 1 < arguments.size() &&
             arguments.at(cuda_engine_mode_index + 1) == expected_cuda_engine_mode &&
             option_value(arguments, QStringLiteral("--device"), QStringLiteral("cuda"));
+  const auto expected_cuda_process_guard = environment.value(
+      QStringLiteral("PEPEPOW_FAKE_EXPECT_CUDA_PROCESS_GUARD"));
+  const auto cuda_process_guard_index = arguments.indexOf(
+      QStringLiteral("--cuda-process-guard"));
+  const bool cuda_process_guard_valid = expected_cuda_process_guard.isEmpty()
+      ? cuda_process_guard_index < 0
+      : cuda_process_guard_index >= 0 &&
+            cuda_process_guard_index + 1 < arguments.size() &&
+            arguments.at(cuda_process_guard_index + 1) == expected_cuda_process_guard &&
+            QFileInfo(expected_cuda_process_guard).isFile() &&
+            QFileInfo(expected_cuda_process_guard).isExecutable();
   const bool retry_failure_fixture = option_value(
       arguments, QStringLiteral("--endpoint"),
       QStringLiteral("stratum+tcp://127.0.0.1:39334"));
@@ -76,12 +87,13 @@ int main(int argc, char** argv) {
       !arguments.contains(QStringLiteral("--max-runtime-seconds")) &&
       option_value(arguments, QStringLiteral("--submit-interval-ms"), QStringLiteral("1000")) &&
       cuda_engine_mode_valid &&
+      cuda_process_guard_valid &&
       stop_index >= 0 && !stop_path.isEmpty() &&
       environment.value(QStringLiteral("PEPEPOW_GUI_LOGIN")) ==
           QStringLiteral("synthetic-public-address");
   if (!invocation_valid) {
     std::fprintf(stderr,
-        "fixture invocation invalid: endpoint=%d login_env=%d extranonce=%d mode=%d threads=%d continuous=%d retries=%d submit_interval=%d cuda_mode=%d stop_file=%d login_value=%d\n",
+        "fixture invocation invalid: endpoint=%d login_env=%d extranonce=%d mode=%d threads=%d continuous=%d retries=%d submit_interval=%d cuda_mode=%d cuda_process_guard=%d stop_file=%d login_value=%d\n",
         option_value(arguments, QStringLiteral("--endpoint"),
                      QStringLiteral("stratum+tcp://127.0.0.1:39333")) || retry_failure_fixture || search_failure_fixture,
         option_value(arguments, QStringLiteral("--login-env"), QStringLiteral("PEPEPOW_GUI_LOGIN")),
@@ -92,6 +104,7 @@ int main(int argc, char** argv) {
         option_value(arguments, QStringLiteral("--retries"), QStringLiteral("10")),
         option_value(arguments, QStringLiteral("--submit-interval-ms"), QStringLiteral("1000")),
         cuda_engine_mode_valid,
+        cuda_process_guard_valid,
         stop_index >= 0 && !stop_path.isEmpty(),
         environment.value(QStringLiteral("PEPEPOW_GUI_LOGIN")) == QStringLiteral("synthetic-public-address"));
     return 2;
