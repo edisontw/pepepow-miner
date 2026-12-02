@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
 from profile_loopback_mining import (  # noqa: E402
+    ACTIVE_EVIDENCE,
     BoundedProfileCollector,
     IncrementalProfileEvidence,
     cuda_engine_arguments,
@@ -30,6 +31,7 @@ from profile_loopback_mining import (  # noqa: E402
 
 
 def main() -> int:
+    assert ACTIVE_EVIDENCE is None
     guard_file = Path(__file__).resolve()
     posix_persistent_args = cuda_engine_arguments(
         Path("engine"), Path("oracle"), 128, "persistent", guard_file,

@@ -670,6 +670,9 @@ class IncrementalProfileEvidence:
                     stream.close()
 
 
+ACTIVE_EVIDENCE: IncrementalProfileEvidence | None = None
+
+
 def numeric_or_none(value: str) -> float | None:
     try:
         parsed = float(value.strip())
@@ -990,6 +993,7 @@ def main() -> int:
     profiler_sha256 = digest(Path(__file__).resolve())
 
     global ACTIVE_EVIDENCE
+    ACTIVE_EVIDENCE = None
     if all(path is not None for path in evidence_arguments):
         ACTIVE_EVIDENCE = IncrementalProfileEvidence(
             args.events_jsonl.resolve(), args.heartbeat_jsonl.resolve(),
