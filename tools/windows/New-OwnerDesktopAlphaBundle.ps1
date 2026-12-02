@@ -1,18 +1,37 @@
 param(
-  [string]$BuildDirectory = "v013-windows-release",
-  [string]$CudaBuildDirectory = "cuda-v013-release",
-  [string]$BundleVersion = "0.1.3",
+  [string]$BuildDirectory = "v014-windows-release",
+  [string]$CudaBuildDirectory = "cuda-v014-release",
+  [string]$BundleVersion = "0.1.4",
   [string]$OutputDirectory = "",
   [string]$QtBin = "D:\Dev\msys64\ucrt64\bin",
   [string]$Msys2Root = "D:\Dev\msys64",
-  [string]$CudaToolkitRoot = "D:\Dev\pepepow-cuda-toolkit-13.3.1-overlay"
+  [string]$CudaToolkitRoot = "D:\Dev\pepepow-cuda-toolkit-13.3.1-overlay",
+  [string]$GuiExecutablePath = "",
+  [string]$CpuMinerExecutablePath = "",
+  [string]$CudaMinerExecutablePath = "",
+  [string]$CudaEngineExecutablePath = "",
+  [string]$CpuOracleExecutablePath = "",
+  [switch]$InspectInputsOnly
 )
 
 $ErrorActionPreference = "Stop"
 $repoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot "..\.."))
 $buildRoot = [System.IO.Path]::GetFullPath((Join-Path $repoRoot "build"))
-$buildDirectoryPath = [System.IO.Path]::GetFullPath((Join-Path $buildRoot $BuildDirectory))
-$cudaBuildDirectoryPath = [System.IO.Path]::GetFullPath((Join-Path $buildRoot $CudaBuildDirectory))
+function Resolve-BuildDirectory([string]$Path) {
+  if ([System.IO.Path]::IsPathRooted($Path)) {
+    return [System.IO.Path]::GetFullPath($Path)
+  }
+  return [System.IO.Path]::GetFullPath((Join-Path $buildRoot $Path))
+}
+function Resolve-ArtifactPath([string]$Path, [string]$Fallback) {
+  if ([string]::IsNullOrWhiteSpace($Path)) { $Path = $Fallback }
+  if ([System.IO.Path]::IsPathRooted($Path)) {
+    return [System.IO.Path]::GetFullPath($Path)
+  }
+  return [System.IO.Path]::GetFullPath((Join-Path $repoRoot $Path))
+}
+$buildDirectoryPath = Resolve-BuildDirectory $BuildDirectory
+$cudaBuildDirectoryPath = Resolve-BuildDirectory $CudaBuildDirectory
 if ([string]::IsNullOrWhiteSpace($OutputDirectory)) {
   $OutputDirectory = "desktop-alpha-owner-$((Get-Date).ToString('yyyyMMdd-HHmmss'))"
 }
@@ -33,11 +52,11 @@ if (Test-Path -LiteralPath $outputPath) {
   throw "Refusing to overwrite an existing Owner bundle: $outputPath"
 }
 
-$guiSource = Join-Path $buildDirectoryPath "gui\pepepow-desktop-alpha.exe"
-$cpuMinerSource = Join-Path $buildDirectoryPath "pepepow-live-cpu-miner.exe"
-$cudaMinerSource = Join-Path $buildDirectoryPath "pepepow-live-miner.exe"
-$cudaEngineSource = Join-Path $cudaBuildDirectoryPath "Release\pepepow-cuda-hoohash-search.exe"
-$cpuOracleSource = Join-Path $cudaBuildDirectoryPath "pepepow-hoohash-digest-core-oracle.exe"
+$guiSource = Resolve-ArtifactPath $GuiExecutablePath (Join-Path $buildDirectoryPath "gui\pepepow-desktop-alpha.exe")
+$cpuMinerSource = Resolve-ArtifactPath $CpuMinerExecutablePath (Join-Path $buildDirectoryPath "pepepow-live-cpu-miner.exe")
+$cudaMinerSource = Resolve-ArtifactPath $CudaMinerExecutablePath (Join-Path $buildDirectoryPath "pepepow-live-miner.exe")
+$cudaEngineSource = Resolve-ArtifactPath $CudaEngineExecutablePath (Join-Path $cudaBuildDirectoryPath "Release\pepepow-cuda-hoohash-search.exe")
+$cpuOracleSource = Resolve-ArtifactPath $CpuOracleExecutablePath (Join-Path $cudaBuildDirectoryPath "Release\pepepow-hoohash-blake3-cpu-oracle.exe")
 $requiredSources = @($guiSource, $cpuMinerSource, $cudaMinerSource, $cudaEngineSource, $cpuOracleSource)
 foreach ($source in $requiredSources) {
   if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
@@ -76,6 +95,16 @@ foreach ($name in $vcRuntimeNames) {
   if (-not (Test-Path -LiteralPath (Join-Path $env:WINDIR "System32\$name") -PathType Leaf)) {
     throw "The local Windows installation lacks required CUDA engine runtime: $name"
   }
+}
+
+if ($InspectInputsOnly) {
+  Write-Output "Owner Desktop Alpha v$BundleVersion input preflight (no package files created)"
+  foreach ($source in $requiredSources) {
+    $hash = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant()
+    Write-Output "$([System.IO.Path]::GetFileName($source)) | SHA256 $hash | $source"
+  }
+  Write-Output "CMake source directory: $((Select-String -LiteralPath (Join-Path $cudaBuildDirectoryPath 'CMakeCache.txt') -Pattern '^CMAKE_HOME_DIRECTORY:INTERNAL=' | Select-Object -First 1).Line)"
+  return
 }
 
 New-Item -ItemType Directory -Path $outputPath | Out-Null
@@ -363,7 +392,7 @@ $requiredRelativePaths = @(
   "platforms\qwindows.dll", "libgcc_s_seh-1.dll", "libstdc++-6.dll",
   "bin\pepepow-live-cpu-miner.exe", "bin\pepepow-live-miner.exe",
   "bin\libcrypto-4-x64.dll", "cuda\pepepow-cuda-hoohash-search.exe",
-  "cuda\pepepow-hoohash-digest-core-oracle.exe", "cuda\msvcp140.dll",
+  "cuda\pepepow-hoohash-blake3-cpu-oracle.exe", "cuda\msvcp140.dll",
   "cuda\vcruntime140.dll", "cuda\vcruntime140_1.dll"
 )
 $requiredRelativePaths += $rootDependencyNames
