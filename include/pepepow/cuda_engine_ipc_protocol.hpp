@@ -1,6 +1,7 @@
 #pragma once
 
 #include "pepepow/cuda_engine_ipc_frame.hpp"
+#include "pepepow/cuda_engine_ipc_telemetry.hpp"
 
 #include <algorithm>
 #include <array>
@@ -375,6 +376,34 @@ inline void exact_fields(const JsonValue& object,
   for (const auto name : names) (void)field(object, name);
 }
 
+inline void exact_fields_with_optional(
+    const JsonValue& object, std::initializer_list<std::string_view> required,
+    std::initializer_list<std::string_view> optional) {
+  if (object.kind != JsonKind::Object ||
+      object.object.size() < required.size() ||
+      object.object.size() > required.size() + optional.size()) {
+    throw ProtocolError("protocol object has missing or unknown fields");
+  }
+  for (const auto name : required) (void)field(object, name);
+  for (const auto& [name, value] : object.object) {
+    (void)value;
+    const auto required_match = std::find(required.begin(), required.end(), name);
+    const auto optional_match = std::find(optional.begin(), optional.end(), name);
+    if (required_match == required.end() && optional_match == optional.end()) {
+      throw ProtocolError("protocol object has missing or unknown fields");
+    }
+  }
+}
+
+inline const JsonValue* optional_field(const JsonValue& object,
+                                       std::string_view name) {
+  if (object.kind != JsonKind::Object) {
+    throw ProtocolError("protocol message must be an object");
+  }
+  const auto found = object.object.find(name);
+  return found == object.object.end() ? nullptr : &found->second;
+}
+
 inline std::string string_value(const JsonValue& value) {
   if (value.kind != JsonKind::String) throw ProtocolError("protocol field must be a string");
   return value.scalar;
@@ -589,15 +618,19 @@ struct SearchResponse final {
   std::uint64_t processed_nonce_count = 0;
   std::vector<Candidate> candidates;
   std::optional<EngineErrorCode> error_code;
+  std::optional<PersistentCudaRequestTimings> persistent_timings;
 };
 
-struct ReadyMessage final {};
+struct ReadyMessage final {
+  std::optional<PersistentCudaStartupTimings> persistent_startup_timings;
+};
 struct CancelAck final {
   std::string engine_instance_id;
   std::uint64_t request_id = 0;
 };
 struct ShutdownAck final {
   std::string engine_instance_id;
+  std::optional<PersistentCudaTeardownTimings> persistent_teardown_timings = std::nullopt;
 };
 struct ProtocolErrorMessage final {
   std::string engine_instance_id;
@@ -651,6 +684,89 @@ inline std::uint32_t u32_field(const JsonValue& object, std::string_view name) {
       field(object, name), std::numeric_limits<std::uint32_t>::max()));
 }
 
+inline bool boolean_value(const JsonValue& value) {
+  if (value.kind != JsonKind::Boolean) {
+    throw ProtocolError("protocol field must be a boolean");
+  }
+  return value.boolean;
+}
+
+inline PersistentCudaStartupTimings parse_persistent_startup_timings(
+    const JsonValue& value) {
+  exact_fields(value, {"device_discovery_wall_us", "context_init_wall_us",
+                       "device_buffer_allocation_wall_us", "event_creation_wall_us"});
+  return PersistentCudaStartupTimings{
+      unsigned_value(field(value, "device_discovery_wall_us"),
+                     std::numeric_limits<std::uint64_t>::max()),
+      unsigned_value(field(value, "context_init_wall_us"),
+                     std::numeric_limits<std::uint64_t>::max()),
+      unsigned_value(field(value, "device_buffer_allocation_wall_us"),
+                     std::numeric_limits<std::uint64_t>::max()),
+      unsigned_value(field(value, "event_creation_wall_us"),
+                     std::numeric_limits<std::uint64_t>::max())};
+}
+
+inline PersistentCudaRequestTimings parse_persistent_request_timings(
+    const JsonValue& value) {
+  exact_fields(value, {"matrix_cache_hit", "job_prepare_wall_us",
+                       "matrix_prepare_cuda_event_us", "gpu_kernel_cuda_event_us",
+                       "host_to_device_wall_us", "device_to_host_wall_us",
+                       "helper_cpu_candidate_recheck_wall_us",
+                       "helper_verified_candidate_count"});
+  return PersistentCudaRequestTimings{
+      boolean_value(field(value, "matrix_cache_hit")),
+      unsigned_value(field(value, "job_prepare_wall_us"),
+                     std::numeric_limits<std::uint64_t>::max()),
+      unsigned_value(field(value, "matrix_prepare_cuda_event_us"),
+                     std::numeric_limits<std::uint64_t>::max()),
+      unsigned_value(field(value, "gpu_kernel_cuda_event_us"),
+                     std::numeric_limits<std::uint64_t>::max()),
+      unsigned_value(field(value, "host_to_device_wall_us"),
+                     std::numeric_limits<std::uint64_t>::max()),
+      unsigned_value(field(value, "device_to_host_wall_us"),
+                     std::numeric_limits<std::uint64_t>::max()),
+      unsigned_value(field(value, "helper_cpu_candidate_recheck_wall_us"),
+                     std::numeric_limits<std::uint64_t>::max()),
+      unsigned_value(field(value, "helper_verified_candidate_count"),
+                     kMaxArrayItems)};
+}
+
+inline PersistentCudaTeardownTimings parse_persistent_teardown_timings(
+    const JsonValue& value) {
+  exact_fields(value, {"device_buffer_cleanup_wall_us",
+                       "cuda_event_cleanup_wall_us"});
+  return PersistentCudaTeardownTimings{
+      unsigned_value(field(value, "device_buffer_cleanup_wall_us"),
+                     std::numeric_limits<std::uint64_t>::max()),
+      unsigned_value(field(value, "cuda_event_cleanup_wall_us"),
+                     std::numeric_limits<std::uint64_t>::max())};
+}
+
+inline std::string encode_persistent_startup_timings(
+    const PersistentCudaStartupTimings& timings) {
+  return "{\"device_discovery_wall_us\":" +
+      decimal(timings.device_discovery_wall_us) +
+      ",\"context_init_wall_us\":" + decimal(timings.context_init_wall_us) +
+      ",\"device_buffer_allocation_wall_us\":" +
+      decimal(timings.device_buffer_allocation_wall_us) +
+      ",\"event_creation_wall_us\":" + decimal(timings.event_creation_wall_us) + "}";
+}
+
+inline std::string encode_persistent_request_timings(
+    const PersistentCudaRequestTimings& timings) {
+  return "{\"matrix_cache_hit\":" +
+      std::string(timings.matrix_cache_hit ? "true" : "false") +
+      ",\"job_prepare_wall_us\":" + decimal(timings.job_prepare_wall_us) +
+      ",\"matrix_prepare_cuda_event_us\":" + decimal(timings.matrix_prepare_cuda_event_us) +
+      ",\"gpu_kernel_cuda_event_us\":" + decimal(timings.gpu_kernel_cuda_event_us) +
+      ",\"host_to_device_wall_us\":" + decimal(timings.host_to_device_wall_us) +
+      ",\"device_to_host_wall_us\":" + decimal(timings.device_to_host_wall_us) +
+      ",\"helper_cpu_candidate_recheck_wall_us\":" +
+      decimal(timings.helper_cpu_candidate_recheck_wall_us) +
+      ",\"helper_verified_candidate_count\":" +
+      decimal(timings.helper_verified_candidate_count) + "}";
+}
+
 inline std::string engine_id_field(const JsonValue& object) {
   return bounded_text(field(object, "engine_instance_id"),
                       kMaxEngineInstanceIdBytes, true);
@@ -702,8 +818,13 @@ inline EngineMessage parse_engine_message(std::string_view body) {
   (void)protocol_version(root);
   const auto type = message_type(root);
   if (type == "ready") {
-    exact_fields(root, {"protocol_version", "type"});
-    return ReadyMessage{};
+    exact_fields_with_optional(root, {"protocol_version", "type"},
+                               {"persistent_startup_timings"});
+    ReadyMessage ready;
+    if (const auto* timings = optional_field(root, "persistent_startup_timings")) {
+      ready.persistent_startup_timings = parse_persistent_startup_timings(*timings);
+    }
+    return ready;
   }
   if (type == "cancel_ack") {
     exact_fields(root, {"protocol_version", "type", "engine_instance_id", "request_id"});
@@ -713,8 +834,15 @@ inline EngineMessage parse_engine_message(std::string_view body) {
     return CancelAck{std::move(engine), request};
   }
   if (type == "shutdown_ack") {
-    exact_fields(root, {"protocol_version", "type", "engine_instance_id"});
-    return ShutdownAck{engine_id_field(root)};
+    exact_fields_with_optional(
+        root, {"protocol_version", "type", "engine_instance_id"},
+        {"persistent_cuda_teardown_timings"});
+    ShutdownAck acknowledgement{engine_id_field(root)};
+    if (const auto* timings = optional_field(root, "persistent_cuda_teardown_timings")) {
+      acknowledgement.persistent_teardown_timings =
+          parse_persistent_teardown_timings(*timings);
+    }
+    return acknowledgement;
   }
   if (type == "protocol_error") {
     exact_fields(root, {"protocol_version", "type", "engine_instance_id", "request_id", "code"});
@@ -734,9 +862,11 @@ inline EngineMessage parse_engine_message(std::string_view body) {
   if (response.request_id == 0) throw ProtocolError("request ID must be positive");
 
   if (status_text == "complete") {
-    exact_fields(root, {"protocol_version", "type", "engine_instance_id", "request_id",
-                        "connection_generation", "job_generation", "job_id", "status",
-                        "processed_nonce_count", "candidates"});
+    exact_fields_with_optional(
+        root, {"protocol_version", "type", "engine_instance_id", "request_id",
+               "connection_generation", "job_generation", "job_id", "status",
+               "processed_nonce_count", "candidates"},
+        {"persistent_cuda_timings"});
     response.status = TerminalStatus::Complete;
     response.processed_nonce_count = unsigned_value(
         field(root, "processed_nonce_count"), kNonceSpace);
@@ -750,15 +880,23 @@ inline EngineMessage parse_engine_message(std::string_view body) {
       response.candidates.push_back(Candidate{
           u32_field(item, "nonce"), decode_hex<32>(field(item, "digest_hex"))});
     }
+    if (const auto* timings = optional_field(root, "persistent_cuda_timings")) {
+      response.persistent_timings = parse_persistent_request_timings(*timings);
+    }
     return response;
   }
   if (status_text == "cancelled") {
-    exact_fields(root, {"protocol_version", "type", "engine_instance_id", "request_id",
-                        "connection_generation", "job_generation", "job_id", "status",
-                        "processed_nonce_count"});
+    exact_fields_with_optional(
+        root, {"protocol_version", "type", "engine_instance_id", "request_id",
+               "connection_generation", "job_generation", "job_id", "status",
+               "processed_nonce_count"},
+        {"persistent_cuda_timings"});
     response.status = TerminalStatus::Cancelled;
     response.processed_nonce_count = unsigned_value(
         field(root, "processed_nonce_count"), kNonceSpace);
+    if (const auto* timings = optional_field(root, "persistent_cuda_timings")) {
+      response.persistent_timings = parse_persistent_request_timings(*timings);
+    }
     return response;
   }
   if (status_text == "error") {
@@ -835,21 +973,58 @@ inline std::string encode_search_response(const SearchResponse& response) {
       result += "{\"nonce\":" + decimal(response.candidates[i].nonce) +
                 ",\"digest_hex\":" + quote_json(encode_hex(response.candidates[i].digest)) + "}";
     }
-    result += "]}";
+    result += "]";
   } else if (response.status == TerminalStatus::Cancelled) {
     if (!response.candidates.empty() || response.error_code) {
       throw ProtocolError("cancelled response cannot carry candidates or an error code");
     }
     result += ",\"status\":\"cancelled\",\"processed_nonce_count\":" +
-              decimal(response.processed_nonce_count) + "}";
+              decimal(response.processed_nonce_count);
   } else {
-    if (!response.candidates.empty() || !response.error_code) {
+    if (!response.candidates.empty() || !response.error_code ||
+        response.persistent_timings) {
       throw ProtocolError("error response requires an error code and no candidates");
     }
     result += ",\"status\":\"error\",\"error_code\":" +
-              quote_json(error_code_name(*response.error_code)) + "}";
+              quote_json(error_code_name(*response.error_code));
   }
+  if (response.persistent_timings) {
+    result += ",\"persistent_cuda_timings\":" +
+              encode_persistent_request_timings(*response.persistent_timings);
+  }
+  result.push_back('}');
   if (result.size() > kMaxFrameBytes) throw ProtocolError("encoded response exceeds frame limit");
+  return result;
+}
+
+inline std::string encode_ready_message(const ReadyMessage& message) {
+  using namespace protocol_detail;
+  std::string result = "{\"protocol_version\":" + decimal(kProtocolVersion) +
+                       ",\"type\":\"ready\"";
+  if (message.persistent_startup_timings) {
+    result += ",\"persistent_startup_timings\":" +
+              encode_persistent_startup_timings(*message.persistent_startup_timings);
+  }
+  result.push_back('}');
+  if (result.size() > kMaxFrameBytes) throw ProtocolError("encoded ready message exceeds frame limit");
+  return result;
+}
+
+inline std::string encode_shutdown_ack(const ShutdownAck& acknowledgement) {
+  using namespace protocol_detail;
+  std::string result = "{\"protocol_version\":" + decimal(kProtocolVersion) +
+      ",\"type\":\"shutdown_ack\",\"engine_instance_id\":" +
+      quote_json(acknowledgement.engine_instance_id);
+  if (acknowledgement.persistent_teardown_timings) {
+    const auto& timings = *acknowledgement.persistent_teardown_timings;
+    result += ",\"persistent_cuda_teardown_timings\":{\"device_buffer_cleanup_wall_us\":" +
+        decimal(timings.device_buffer_cleanup_wall_us) +
+        ",\"cuda_event_cleanup_wall_us\":" +
+        decimal(timings.cuda_event_cleanup_wall_us) + "}";
+  }
+  result.push_back('}');
+  if (result.size() > kMaxFrameBytes)
+    throw ProtocolError("encoded shutdown acknowledgement exceeds frame limit");
   return result;
 }
 
@@ -906,6 +1081,8 @@ struct InFlightCompletion final {
   std::uint64_t processed_nonce_count = 0;
   std::vector<Candidate> candidates;
   std::optional<EngineErrorCode> error_code;
+  std::optional<PersistentCudaRequestTimings> persistent_timings;
+  std::optional<PersistentCudaIpcTimings> persistent_ipc_timings;
 };
 
 // Per-engine request fence. It bounds client work to one outstanding search,
@@ -962,6 +1139,7 @@ class OneInFlightSearch final {
     validate_response_for_request(*active_, response);
     InFlightCompletion completion;
     completion.processed_nonce_count = response.processed_nonce_count;
+    completion.persistent_timings = response.persistent_timings;
     if (response.status == TerminalStatus::Error) {
       completion.kind = CompletionKind::EngineError;
       completion.error_code = response.error_code;

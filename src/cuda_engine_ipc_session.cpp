@@ -31,14 +31,16 @@ class PersistentEngineSession::Impl final {
 
   void start(Deadline deadline) {
     std::shared_ptr<IpcChildProcess> child(IpcChildProcess::launch(config_.child_process));
+    ReadyMessage ready;
     try {
-      await_ready(child, deadline);
+      ready = await_ready(child, deadline);
     } catch (...) {
       terminate_noexcept(child);
       throw;
     }
     std::lock_guard lock(state_mutex_);
     process_ = std::move(child);
+    startup_timings_ = ready.persistent_startup_timings;
     started_ = true;
   }
 
@@ -51,6 +53,7 @@ class PersistentEngineSession::Impl final {
     const auto request_body = encode_search_request(request);
     std::shared_ptr<IpcChildProcess> child;
     std::exception_ptr send_failure;
+    PersistentCudaIpcTimings ipc_timings;
     {
       std::lock_guard send_lock(send_mutex_);
       {
@@ -60,7 +63,10 @@ class PersistentEngineSession::Impl final {
         child = process_;
       }
       try {
+        const auto send_started = Clock::now();
         child->send_frame(request_body, deadline);
+        ipc_timings.request_frame_send_wall_us =
+            elapsed_us(Clock::now() - send_started);
       } catch (...) {
         send_failure = std::current_exception();
       }
@@ -81,7 +87,14 @@ class PersistentEngineSession::Impl final {
 
     try {
       for (;;) {
-        auto message = parse_engine_message(child->receive_frame(deadline));
+        const auto receive_started = Clock::now();
+        auto frame = child->receive_frame(deadline);
+        ipc_timings.terminal_frame_receive_wait_wall_us +=
+            elapsed_us(Clock::now() - receive_started);
+        const auto decode_started = Clock::now();
+        auto message = parse_engine_message(frame);
+        ipc_timings.response_decode_wall_us +=
+            elapsed_us(Clock::now() - decode_started);
         if (std::holds_alternative<CancelAck>(message)) {
           const auto& acknowledgement = std::get<CancelAck>(message);
           std::lock_guard state_lock(state_mutex_);
@@ -98,6 +111,7 @@ class PersistentEngineSession::Impl final {
           const auto completed_id = response.request_id;
           auto completion = state_.finish(response, current.connection_generation,
                                           current.job_generation);
+          completion.persistent_ipc_timings = ipc_timings;
           if ((stopped_ || process_ != child) &&
               completion.kind == CompletionKind::ReadyForCpuRecheck) {
             completion.kind = CompletionKind::CancelledResultDiscarded;
@@ -181,7 +195,12 @@ class PersistentEngineSession::Impl final {
       for (;;) {
         auto message = parse_engine_message(child->receive_frame(deadline));
         if (std::holds_alternative<ShutdownAck>(message)) {
-          validate_shutdown_ack(request, std::get<ShutdownAck>(message));
+          const auto acknowledgement = std::get<ShutdownAck>(std::move(message));
+          validate_shutdown_ack(request, acknowledgement);
+          {
+            std::lock_guard lock(state_mutex_);
+            teardown_timings_ = acknowledgement.persistent_teardown_timings;
+          }
           break;
         }
         if (std::holds_alternative<CancelAck>(message)) {
@@ -322,12 +341,13 @@ class PersistentEngineSession::Impl final {
         return false;
       }
 
+      ReadyMessage replacement_ready;
       try {
         std::stop_callback session_handshake_stop(
             stop_source_.get_token(), [replacement] { terminate_noexcept(replacement); });
         std::stop_callback external_handshake_stop(
             external_stop, [replacement] { terminate_noexcept(replacement); });
-        await_ready(replacement, deadline);
+        replacement_ready = await_ready(replacement, deadline);
       } catch (...) {
         last_start_failure = std::current_exception();
         terminate_noexcept(replacement);
@@ -358,7 +378,10 @@ class PersistentEngineSession::Impl final {
         cancelled = stopped_ || process_ != replacement || stop_source_.stop_requested() ||
                     external_stop.stop_requested();
         starting_ = false;
-        if (!cancelled) started_ = true;
+        if (!cancelled) {
+          started_ = true;
+          startup_timings_ = replacement_ready.persistent_startup_timings;
+        }
       }
       if (cancelled) {
         terminate_noexcept(replacement);
@@ -397,6 +420,16 @@ class PersistentEngineSession::Impl final {
     return state_.has_in_flight_request();
   }
 
+  std::optional<PersistentCudaStartupTimings> startup_timings() const {
+    std::lock_guard lock(state_mutex_);
+    return startup_timings_;
+  }
+
+  std::optional<PersistentCudaTeardownTimings> teardown_timings() const {
+    std::lock_guard lock(state_mutex_);
+    return teardown_timings_;
+  }
+
  private:
   void require_running() const {
     if (stopped_ || !started_ || starting_ || shutting_down_ || !process_) {
@@ -418,12 +451,19 @@ class PersistentEngineSession::Impl final {
     return false;
   }
 
-  static void await_ready(const std::shared_ptr<IpcChildProcess>& child,
-                          Deadline deadline) {
+  static ReadyMessage await_ready(const std::shared_ptr<IpcChildProcess>& child,
+                                  Deadline deadline) {
     auto message = parse_engine_message(child->receive_frame(deadline));
     if (!std::holds_alternative<ReadyMessage>(message)) {
       throw ProtocolError("persistent engine did not complete the version handshake");
     }
+    return std::get<ReadyMessage>(std::move(message));
+  }
+
+  static std::uint64_t elapsed_us(Clock::duration duration) noexcept {
+    if (duration <= Clock::duration::zero()) return 0U;
+    return static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(duration).count());
   }
 
   bool wait_interruptibly(Deadline wake_at, std::stop_token external_stop) const {
@@ -461,6 +501,8 @@ class PersistentEngineSession::Impl final {
   OneInFlightSearch state_;
   BoundedRestartBudget restart_budget_;
   std::set<std::string> retired_engine_ids_;
+  std::optional<PersistentCudaStartupTimings> startup_timings_;
+  std::optional<PersistentCudaTeardownTimings> teardown_timings_;
   std::uint64_t last_terminal_request_id_ = 0;
   std::stop_source stop_source_;
   bool started_ = false;
@@ -514,6 +556,16 @@ std::uint32_t PersistentEngineSession::restart_attempts() const {
 
 bool PersistentEngineSession::search_in_flight() const {
   return impl_->search_in_flight();
+}
+
+std::optional<PersistentCudaStartupTimings>
+PersistentEngineSession::startup_timings() const {
+  return impl_->startup_timings();
+}
+
+std::optional<PersistentCudaTeardownTimings>
+PersistentEngineSession::teardown_timings() const {
+  return impl_->teardown_timings();
 }
 
 }  // namespace pepepow::cuda_engine_ipc

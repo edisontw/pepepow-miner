@@ -1037,20 +1037,36 @@ int mine_session(Socket socket, OfflineStratumController& controller,
                             ",\"job_generation\":" + std::to_string(job->generation);
 #ifdef PEPEPOW_ENABLE_CUDA_PROCESS_SEARCH
     if (options.cuda_device) {
-      metric_fields += ",\"cuda_request_prepare_us\":" + std::to_string(cuda_timings.cuda_request_prepare_us) +
-          ",\"cuda_child_startup_us\":" + std::to_string(cuda_timings.cuda_child_startup_us) +
-          ",\"cuda_process_wall_us\":" + std::to_string(
-              interval_sum_microseconds(worker_search_intervals)) +
-          ",\"cuda_child_wait_us\":" + std::to_string(cuda_timings.cuda_child_wait_us) +
-          ",\"cuda_child_cleanup_us\":" + std::to_string(cuda_timings.cuda_child_cleanup_us) +
-          ",\"cuda_result_read_decode_us\":" + std::to_string(cuda_timings.cuda_result_read_decode_us) +
-          ",\"cuda_job_prepare_us\":" + std::to_string(cuda_timings.job_prepare_us) +
-          ",\"gpu_kernel_us\":" + (cuda_timings.engine_timings_available
-              ? std::to_string(cuda_timings.gpu_kernel_us) : "null") +
-          ",\"host_to_device_us\":" + std::to_string(cuda_timings.host_to_device_us) +
-          ",\"device_to_host_us\":" + std::to_string(cuda_timings.device_to_host_us) +
-          ",\"engine_cpu_candidate_recheck_us\":" + std::to_string(cuda_timings.cpu_candidate_recheck_us) +
-          ",\"parent_cpu_candidate_recheck_us\":" + std::to_string(cuda_timings.parent_cpu_candidate_recheck_us);
+      const bool one_shot_timings = options.cuda_engine_mode != "persistent";
+      const auto append_timing = [&metric_fields](std::string_view name,
+                                                   std::uint64_t value,
+                                                   bool available) {
+        metric_fields += ",\"" + std::string(name) + "\":";
+        metric_fields += available ? std::to_string(value) : "null";
+      };
+      append_timing("cuda_request_prepare_us", cuda_timings.cuda_request_prepare_us,
+                    one_shot_timings);
+      append_timing("cuda_child_startup_us", cuda_timings.cuda_child_startup_us, true);
+      append_timing("cuda_process_wall_us",
+                    interval_sum_microseconds(worker_search_intervals), true);
+      append_timing("cuda_child_wait_us", cuda_timings.cuda_child_wait_us, true);
+      append_timing("cuda_child_cleanup_us", cuda_timings.cuda_child_cleanup_us,
+                    one_shot_timings);
+      append_timing("cuda_result_read_decode_us",
+                    cuda_timings.cuda_result_read_decode_us, one_shot_timings);
+      append_timing("cuda_job_prepare_us", cuda_timings.job_prepare_us,
+                    cuda_timings.engine_timings_available);
+      append_timing("gpu_kernel_us", cuda_timings.gpu_kernel_us,
+                    cuda_timings.engine_timings_available);
+      append_timing("host_to_device_us", cuda_timings.host_to_device_us,
+                    cuda_timings.engine_timings_available);
+      append_timing("device_to_host_us", cuda_timings.device_to_host_us,
+                    cuda_timings.engine_timings_available);
+      append_timing("engine_cpu_candidate_recheck_us",
+                    cuda_timings.cpu_candidate_recheck_us,
+                    cuda_timings.engine_timings_available);
+      append_timing("parent_cpu_candidate_recheck_us",
+                    cuda_timings.parent_cpu_candidate_recheck_us, true);
       metric_fields += ",\"engine_lifecycle_timings_available\":" +
           std::string(cuda_timings.engine_lifecycle_timings_available ? "true" : "false");
       const auto append_lifecycle_timing = [&metric_fields, &cuda_timings](
@@ -1083,6 +1099,43 @@ int mine_session(Socket socket, OfflineStratumController& controller,
                               cuda_timings.device_buffer_cleanup_wall_us);
       append_lifecycle_timing("cuda_event_cleanup_wall_us",
                               cuda_timings.cuda_event_cleanup_wall_us);
+      if (cuda_timings.persistent_startup_timings) {
+        const auto& value = *cuda_timings.persistent_startup_timings;
+        metric_fields += ",\"persistent_cuda_startup\":{\"device_discovery_wall_us\":" +
+            std::to_string(value.device_discovery_wall_us) +
+            ",\"context_init_wall_us\":" + std::to_string(value.context_init_wall_us) +
+            ",\"device_buffer_allocation_wall_us\":" +
+            std::to_string(value.device_buffer_allocation_wall_us) +
+            ",\"event_creation_wall_us\":" +
+            std::to_string(value.event_creation_wall_us) + "}";
+      }
+      if (cuda_timings.persistent_request_timings) {
+        const auto& value = *cuda_timings.persistent_request_timings;
+        metric_fields += ",\"persistent_cuda_request\":{\"matrix_cache_hit\":" +
+            std::string(value.matrix_cache_hit ? "true" : "false") +
+            ",\"job_prepare_wall_us\":" + std::to_string(value.job_prepare_wall_us) +
+            ",\"matrix_prepare_cuda_event_us\":" +
+            std::to_string(value.matrix_prepare_cuda_event_us) +
+            ",\"gpu_kernel_cuda_event_us\":" +
+            std::to_string(value.gpu_kernel_cuda_event_us) +
+            ",\"host_to_device_wall_us\":" +
+            std::to_string(value.host_to_device_wall_us) +
+            ",\"device_to_host_wall_us\":" +
+            std::to_string(value.device_to_host_wall_us) +
+            ",\"helper_cpu_candidate_recheck_wall_us\":" +
+            std::to_string(value.helper_cpu_candidate_recheck_wall_us) +
+            ",\"helper_verified_candidate_count\":" +
+            std::to_string(value.helper_verified_candidate_count) + "}";
+      }
+      if (cuda_timings.persistent_ipc_timings) {
+        const auto& value = *cuda_timings.persistent_ipc_timings;
+        metric_fields += ",\"persistent_cuda_ipc\":{\"request_frame_send_wall_us\":" +
+            std::to_string(value.request_frame_send_wall_us) +
+            ",\"terminal_frame_receive_wait_wall_us\":" +
+            std::to_string(value.terminal_frame_receive_wait_wall_us) +
+            ",\"response_decode_wall_us\":" +
+            std::to_string(value.response_decode_wall_us) + "}";
+      }
     } else {
       metric_fields += ",\"cpu_search_us\":" + std::to_string(cpu_active_search_us);
     }
@@ -1456,6 +1509,20 @@ int mine_session(Socket socket, OfflineStratumController& controller,
     exit_code = 4;
     failed = false;
   }
+#ifdef PEPEPOW_ENABLE_CUDA_PROCESS_SEARCH
+  if (options.cuda_device && options.cuda_engine_mode == "persistent" &&
+      cuda_search_engine) {
+    auto* persistent_engine =
+        static_cast<pepepow::PersistentCudaSearchEngine*>(cuda_search_engine.get());
+    if (const auto teardown = persistent_engine->shutdown_with_timings()) {
+      event("persistent_cuda_teardown",
+            "\"persistent_cuda_teardown_timings\":{\"device_buffer_cleanup_wall_us\":" +
+                std::to_string(teardown->device_buffer_cleanup_wall_us) +
+                ",\"cuda_event_cleanup_wall_us\":" +
+                std::to_string(teardown->cuda_event_cleanup_wall_us) + "}");
+    }
+  }
+#endif
   return !options.continuous && !failed &&
                  totals.responses() >= options.response_goal ? 0 : exit_code;
 }

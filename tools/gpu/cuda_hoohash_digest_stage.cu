@@ -1827,7 +1827,8 @@ std::size_t writePersistentStdout(const std::uint8_t *source,
   return count;
 }
 
-int runPersistentStdio(std::uint32_t batch_size, const char *cpu_oracle_path) {
+int runPersistentStdio(std::uint32_t batch_size, const char *cpu_oracle_path,
+                       bool timing_telemetry_enabled) {
   using namespace pepepow::cuda_engine_ipc;
 #ifndef _WIN32
   (void)std::signal(SIGPIPE, SIG_IGN);
@@ -1868,7 +1869,16 @@ int runPersistentStdio(std::uint32_t batch_size, const char *cpu_oracle_path) {
       throw FrameError("persistent stdout flush failed");
     }
   };
-  send_body("{\"protocol_version\":1,\"type\":\"ready\"}");
+  if (timing_telemetry_enabled) {
+    send_body(encode_ready_message(ReadyMessage{
+        PersistentCudaStartupTimings{
+            initialization_timings.cuda_device_discovery_wall_us,
+            initialization_timings.cuda_context_init_wall_us,
+            initialization_timings.device_buffer_allocation_wall_us,
+            initialization_timings.cuda_event_creation_wall_us}}));
+  } else {
+    send_body("{\"protocol_version\":1,\"type\":\"ready\"}");
+  }
 
   std::mutex state_mutex;
   std::condition_variable state_changed;
@@ -2043,9 +2053,11 @@ int runPersistentStdio(std::uint32_t batch_size, const char *cpu_oracle_path) {
       std::copy(header.begin(), header.end(), result.begin());
       return result;
     }();
+    pepepow::detail::CudaSearchEngineTimings decoded_timings;
+    std::size_t helper_verified_candidate_count = 0U;
     const auto decoded = pepepow::decode_cuda_search_result(
         captured_output.str(), decoder_header, work.nonce_start(),
-        work.nonce_count());
+        work.nonce_count(), &decoded_timings, &helper_verified_candidate_count);
     std::cerr << "persistent_cuda_request request_id=" << request->request_id()
               << " matrix_cache=" << (persistent_matrix_cache_hit ? "hit" : "miss")
               << '\n';
@@ -2070,6 +2082,17 @@ int runPersistentStdio(std::uint32_t batch_size, const char *cpu_oracle_path) {
       resources.invalidate_matrix();
       std::cerr << "persistent CUDA search returned no valid bounded result\n";
     }
+    if (timing_telemetry_enabled && decoded && decoded_timings.lifecycle_available) {
+      response.persistent_timings = PersistentCudaRequestTimings{
+          persistent_matrix_cache_hit,
+          decoded_timings.job_prepare_wall_us,
+          decoded_timings.matrix_prepare_cuda_event_us,
+          decoded_timings.gpu_kernel_cuda_event_us,
+          decoded_timings.host_to_device_wall_us,
+          decoded_timings.device_to_host_wall_us,
+          decoded_timings.helper_cpu_candidate_recheck_wall_us,
+          static_cast<std::uint64_t>(helper_verified_candidate_count)};
+    }
 
     try {
       send_body(encode_search_response(response));
@@ -2091,7 +2114,21 @@ int runPersistentStdio(std::uint32_t batch_size, const char *cpu_oracle_path) {
   }
 
   if (graceful_shutdown) {
-    const cudaError_t release_error = resources.release();
+    const auto elapsed_us = [](const auto& started, const auto& finished) {
+      return static_cast<std::uint64_t>(std::chrono::duration_cast<
+          std::chrono::microseconds>(finished - started).count());
+    };
+    PersistentCudaTeardownTimings teardown_timings;
+    const auto event_cleanup_started = std::chrono::steady_clock::now();
+    cudaError_t release_error = resources.release_events();
+    teardown_timings.cuda_event_cleanup_wall_us = elapsed_us(
+        event_cleanup_started, std::chrono::steady_clock::now());
+    const auto buffer_cleanup_started = std::chrono::steady_clock::now();
+    const cudaError_t buffer_release_error = resources.release_buffers();
+    teardown_timings.device_buffer_cleanup_wall_us = elapsed_us(
+        buffer_cleanup_started, std::chrono::steady_clock::now());
+    if (release_error == cudaSuccess) release_error = buffer_release_error;
+    resources.mark_released();
     if (release_error != cudaSuccess) {
       std::cerr << "persistent CUDA cleanup failed: "
                 << cudaGetErrorString(release_error) << '\n';
@@ -2103,9 +2140,14 @@ int runPersistentStdio(std::uint32_t batch_size, const char *cpu_oracle_path) {
       std::lock_guard lock(state_mutex);
       shutdown_engine_id = engine_instance_id;
     }
-    send_body("{\"protocol_version\":1,\"type\":\"shutdown_ack\","
-              "\"engine_instance_id\":" + protocol_detail::quote_json(shutdown_engine_id) +
-              "}");
+    if (timing_telemetry_enabled) {
+      send_body(encode_shutdown_ack(ShutdownAck{shutdown_engine_id,
+                                               teardown_timings}));
+    } else {
+      send_body("{\"protocol_version\":1,\"type\":\"shutdown_ack\","
+                "\"engine_instance_id\":" +
+                protocol_detail::quote_json(shutdown_engine_id) + "}");
+    }
   }
   if (input_thread.joinable()) input_thread.join();
   return protocol_failed ? 2 : 0;
@@ -2116,7 +2158,9 @@ int runPersistentStdio(std::uint32_t batch_size, const char *cpu_oracle_path) {
 
 int main(int argc, char **argv) {
 #if defined(PEPEPOW_CUDA_BOUNDED_SEARCH_ENGINE)
-  if (argc == 6 && std::string_view(argv[1]) == "--persistent-stdio") {
+  if ((argc == 6 ||
+       (argc == 7 && std::string_view(argv[6]) == "--timing-telemetry")) &&
+      std::string_view(argv[1]) == "--persistent-stdio") {
     std::uint32_t persistent_batch_size = 0U;
     if (std::string_view(argv[2]) != "--batch-size" ||
         !parseUint32(argv[3], persistent_batch_size) ||
@@ -2126,7 +2170,7 @@ int main(int argc, char **argv) {
       std::cerr << "invalid persistent CUDA engine arguments\n";
       return 2;
     }
-    return runPersistentStdio(persistent_batch_size, argv[5]);
+    return runPersistentStdio(persistent_batch_size, argv[5], argc == 7);
   }
   std::uint8_t header[80]{};
   std::uint8_t target[32]{};

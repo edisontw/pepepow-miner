@@ -75,17 +75,34 @@ void wait_for_search(PersistentEngineSession& session) {
 void test_ready_handshake_search_staleness_and_shutdown(const std::string& engine,
                                                         const std::string& guard) {
   auto session = PersistentEngineSession::launch(config_for(engine, guard), after(3s));
+  const auto startup = session->startup_timings();
+  require(startup && startup->device_discovery_wall_us == 11 &&
+              startup->context_init_wall_us == 12 &&
+              startup->device_buffer_allocation_wall_us == 13 &&
+              startup->event_creation_wall_us == 14,
+          "ready handshake lost persistent startup timings");
   auto first = session->search(make_request(session->engine_instance_id(), 1),
                                [] { return current(); }, after(3s));
   require(first.kind == CompletionKind::ReadyForCpuRecheck &&
               first.processed_nonce_count == 8 && first.candidates.empty(),
           "valid completed search did not remain pending parent CPU recheck");
+  require(first.persistent_timings &&
+              first.persistent_timings->gpu_kernel_cuda_event_us == 23 &&
+              first.persistent_timings->helper_verified_candidate_count == 0 &&
+              first.persistent_ipc_timings &&
+              first.persistent_ipc_timings->request_frame_send_wall_us <= 1'000'000 &&
+              first.persistent_ipc_timings->response_decode_wall_us > 0,
+          "search completion lost child or parent-observed timing boundaries");
 
   auto stale = session->search(make_request(session->engine_instance_id(), 2),
                                [] { return current(8, 11); }, after(3s));
   require(stale.kind == CompletionKind::StaleDiscarded,
           "old generation search result was not discarded");
   session->graceful_shutdown(after(3s), 100ms);
+  const auto teardown = session->teardown_timings();
+  require(teardown && teardown->device_buffer_cleanup_wall_us == 31 &&
+              teardown->cuda_event_cleanup_wall_us == 32,
+          "shutdown acknowledgement lost persistent CUDA teardown timings");
   bool stopped_session_rejected_search = false;
   try {
     (void)session->search(make_request(session->engine_instance_id(), 3),

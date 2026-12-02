@@ -154,6 +154,71 @@ void test_response_correlation_and_candidate_bounds() {
       "partial nonce range was reported as complete");
 }
 
+void test_optional_persistent_timing_extension() {
+  const PersistentCudaStartupTimings startup{11, 12, 13, 14};
+  const auto ready_body = encode_ready_message(ReadyMessage{startup});
+  const auto ready_message = parse_engine_message(ready_body);
+  const auto* ready = std::get_if<ReadyMessage>(&ready_message);
+  require(ready && ready->persistent_startup_timings &&
+              ready->persistent_startup_timings->context_init_wall_us == 12,
+          "persistent startup timing extension did not round-trip");
+
+  const auto legacy_ready = parse_engine_message(
+      "{\"protocol_version\":1,\"type\":\"ready\"}");
+  const auto* old_ready = std::get_if<ReadyMessage>(&legacy_ready);
+  require(old_ready && !old_ready->persistent_startup_timings,
+          "legacy ready message did not remain valid with timing unavailable");
+  require_protocol_error(
+      [] { (void)parse_engine_message(
+          "{\"protocol_version\":1,\"type\":\"ready\",\"unknown\":0}"); },
+      "ready message accepted an unspecified extension field");
+
+  const auto sent = request(31);
+  auto response = complete_for(sent);
+  response.persistent_timings = PersistentCudaRequestTimings{
+      true, 21, 22, 23, 24, 25, 26, 1};
+  const auto response_body = encode_search_response(response);
+  const auto parsed_message = parse_engine_message(response_body);
+  const auto* parsed = std::get_if<SearchResponse>(&parsed_message);
+  require(parsed && parsed->persistent_timings &&
+              parsed->persistent_timings->matrix_cache_hit &&
+              parsed->persistent_timings->gpu_kernel_cuda_event_us == 23 &&
+              parsed->persistent_timings->helper_verified_candidate_count == 1,
+          "persistent request timing extension did not round-trip");
+  validate_response_for_request(sent, *parsed);
+
+  const auto legacy_result = parse_engine_message(encode_search_response(complete_for(sent)));
+  const auto* legacy_response = std::get_if<SearchResponse>(&legacy_result);
+  require(legacy_response && !legacy_response->persistent_timings,
+          "legacy search result did not remain valid with timing unavailable");
+
+  auto cancelled = SearchResponse{
+      sent.engine_instance_id(), sent.request_id(),
+      sent.work().connection_generation(), sent.work().job_generation(),
+      sent.work().job_id(), TerminalStatus::Cancelled, 0, {}, std::nullopt,
+      PersistentCudaRequestTimings{false, 0, 0, 0, 0, 0, 0, 0}};
+  const auto cancelled_message = parse_engine_message(encode_search_response(cancelled));
+  const auto* cancelled_response = std::get_if<SearchResponse>(&cancelled_message);
+  require(cancelled_response && cancelled_response->persistent_timings &&
+              !cancelled_response->persistent_timings->matrix_cache_hit,
+          "cancelled response dropped its bounded-search timing payload");
+
+  const ShutdownAck shutdown{"engine-teardown",
+                             PersistentCudaTeardownTimings{51, 52}};
+  const auto shutdown_message = parse_engine_message(encode_shutdown_ack(shutdown));
+  const auto* shutdown_ack = std::get_if<ShutdownAck>(&shutdown_message);
+  require(shutdown_ack && shutdown_ack->persistent_teardown_timings &&
+              shutdown_ack->persistent_teardown_timings->device_buffer_cleanup_wall_us == 51 &&
+              shutdown_ack->persistent_teardown_timings->cuda_event_cleanup_wall_us == 52,
+          "persistent teardown timing extension did not round-trip");
+  const auto legacy_shutdown = parse_engine_message(
+      "{\"protocol_version\":1,\"type\":\"shutdown_ack\","
+      "\"engine_instance_id\":\"engine-teardown\"}");
+  const auto* legacy_shutdown_ack = std::get_if<ShutdownAck>(&legacy_shutdown);
+  require(legacy_shutdown_ack && !legacy_shutdown_ack->persistent_teardown_timings,
+          "legacy shutdown acknowledgement did not remain valid");
+}
+
 void test_strict_terminal_and_error_semantics() {
   auto response = complete_for(request(1));
   response.status = TerminalStatus::Error;
@@ -271,6 +336,7 @@ int main() {
     test_search_message_round_trip_and_strict_schema();
     test_nonce_range_full_space_and_boundaries();
     test_response_correlation_and_candidate_bounds();
+    test_optional_persistent_timing_extension();
     test_strict_terminal_and_error_semantics();
     test_one_in_flight_cancel_and_late_result_fencing();
     test_protocol_error_is_terminal_engine_failure();

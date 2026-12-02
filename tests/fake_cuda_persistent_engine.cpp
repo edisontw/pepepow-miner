@@ -49,9 +49,13 @@ void send(std::string_view body) {
 
 SearchResponse cancelled_response(const SearchRequest& request) {
   const auto& work = request.work();
-  return SearchResponse{request.engine_instance_id(), request.request_id(),
-                        work.connection_generation(), work.job_generation(),
-                        work.job_id(), TerminalStatus::Cancelled, 0, {}, std::nullopt};
+  SearchResponse response{request.engine_instance_id(), request.request_id(),
+                          work.connection_generation(), work.job_generation(),
+                          work.job_id(), TerminalStatus::Cancelled, 0, {},
+                          std::nullopt, std::nullopt};
+  response.persistent_timings =
+      PersistentCudaRequestTimings{false, 0, 0, 0, 0, 0, 0, 0};
+  return response;
 }
 
 SearchResponse complete_response(const SearchRequest& request, bool mismatch_request,
@@ -64,12 +68,16 @@ SearchResponse complete_response(const SearchRequest& request, bool mismatch_req
     if (mismatch_candidate_digest) candidate.digest.fill(0xffU);
     candidates.push_back(candidate);
   }
-  return SearchResponse{mismatch_engine ? "other-engine" : request.engine_instance_id(),
-                        request.request_id() +
-                            static_cast<std::uint64_t>(mismatch_request),
-                        work.connection_generation(), work.job_generation(),
-                        work.job_id(), TerminalStatus::Complete,
-                        work.nonce_count(), std::move(candidates), std::nullopt};
+  SearchResponse response{
+      mismatch_engine ? "other-engine" : request.engine_instance_id(),
+      request.request_id() + static_cast<std::uint64_t>(mismatch_request),
+      work.connection_generation(), work.job_generation(), work.job_id(),
+      TerminalStatus::Complete, work.nonce_count(), std::move(candidates),
+      std::nullopt, std::nullopt};
+  response.persistent_timings =
+      PersistentCudaRequestTimings{true, 21, 22, 23, 24, 25, 26,
+                                   static_cast<std::uint64_t>(include_candidate)};
+  return response;
 }
 
 bool has_mode(int argc, char** argv, const char* mode) {
@@ -146,7 +154,8 @@ int run(int argc, char** argv) {
   if (withhold_second_ready) {
     for (;;) std::this_thread::sleep_for(1s);
   }
-  send("{\"protocol_version\":1,\"type\":\"ready\"}");
+  send(encode_ready_message(ReadyMessage{
+      PersistentCudaStartupTimings{11, 12, 13, 14}}));
 
   std::optional<SearchRequest> cancelled_search;
   for (;;) {
@@ -209,8 +218,9 @@ int run(int argc, char** argv) {
       continue;
     }
     const auto request = std::get<ShutdownRequest>(std::move(message));
-    send(std::string("{\"protocol_version\":1,\"type\":\"shutdown_ack\",\"engine_instance_id\":") +
-         protocol_detail::quote_json(request.engine_instance_id) + "}");
+    send(encode_shutdown_ack(ShutdownAck{
+        request.engine_instance_id,
+        PersistentCudaTeardownTimings{31, 32}}));
     return 0;
   }
 }

@@ -60,6 +60,10 @@ class PersistentCudaSearchEngine final : public ICudaSearchEngine {
     }
     if (timings) timings->cuda_child_startup_us = elapsed_us(
         SearchClock::now() - launch_started);
+    if (timings && !startup_telemetry_reported_) {
+      timings->persistent_startup_timings = session_->startup_timings();
+      startup_telemetry_reported_ = true;
+    }
 
     std::array<std::uint8_t, 80> header{};
     std::array<std::uint8_t, 32> target{};
@@ -115,6 +119,20 @@ class PersistentCudaSearchEngine final : public ICudaSearchEngine {
       cancellation_watch.request_stop();
       if (timings) timings->cuda_child_wait_us = elapsed_us(
           SearchClock::now() - wait_started);
+      if (timings) {
+        timings->persistent_request_timings = completion.persistent_timings;
+        timings->persistent_ipc_timings = completion.persistent_ipc_timings;
+        if (completion.persistent_timings) {
+          const auto& measured = *completion.persistent_timings;
+          timings->engine_timings_available = true;
+          timings->job_prepare_us = measured.job_prepare_wall_us;
+          timings->gpu_kernel_us = measured.gpu_kernel_cuda_event_us;
+          timings->host_to_device_us = measured.host_to_device_wall_us;
+          timings->device_to_host_us = measured.device_to_host_wall_us;
+          timings->cpu_candidate_recheck_us =
+              measured.helper_cpu_candidate_recheck_wall_us;
+        }
+      }
 
       if (completion.kind == cuda_engine_ipc::CompletionKind::Cancelled ||
           completion.kind == cuda_engine_ipc::CompletionKind::CancelledResultDiscarded ||
@@ -195,6 +213,27 @@ class PersistentCudaSearchEngine final : public ICudaSearchEngine {
     return "cuda-persistent-process";
   }
 
+  std::optional<cuda_engine_ipc::PersistentCudaTeardownTimings>
+  shutdown_with_timings() noexcept {
+    if (!session_) return std::nullopt;
+    if (session_->search_in_flight()) {
+      reset_session();
+      return std::nullopt;
+    }
+    try {
+      session_->graceful_shutdown(
+          cuda_engine_ipc::PersistentEngineSession::Clock::now() +
+              std::chrono::seconds(3), std::chrono::milliseconds(250));
+      const auto timings = session_->teardown_timings();
+      session_.reset();
+      startup_telemetry_reported_ = false;
+      return timings;
+    } catch (...) {
+      reset_session();
+      return std::nullopt;
+    }
+  }
+
  private:
   static SearchClock::time_point cancellation_deadline(
       SearchClock::time_point deadline,
@@ -228,7 +267,8 @@ class PersistentCudaSearchEngine final : public ICudaSearchEngine {
     config.child_process.arguments = options_.engine_prefix_arguments;
     config.child_process.arguments.insert(config.child_process.arguments.end(), {
         "--persistent-stdio", "--batch-size", std::to_string(options_.batch_size),
-        "--cpu-oracle", detail::path_argument(options_.cpu_oracle)});
+        "--cpu-oracle", detail::path_argument(options_.cpu_oracle),
+        "--timing-telemetry"});
 #ifndef _WIN32
     config.child_process.process_guard_executable = options_.process_guard_executable;
 #endif
@@ -241,21 +281,11 @@ class PersistentCudaSearchEngine final : public ICudaSearchEngine {
   void reset_session() noexcept {
     if (session_) session_->stop();
     session_.reset();
+    startup_telemetry_reported_ = false;
   }
 
   void shutdown_noexcept() noexcept {
-    if (!session_) return;
-    if (session_->search_in_flight()) {
-      reset_session();
-      return;
-    }
-    try {
-      session_->graceful_shutdown(
-          cuda_engine_ipc::PersistentEngineSession::Clock::now() +
-              std::chrono::seconds(3), std::chrono::milliseconds(250));
-    } catch (...) {
-      reset_session();
-    }
+    (void)shutdown_with_timings();
   }
 
   CpuWorkerPool& cpu_;
@@ -263,6 +293,7 @@ class PersistentCudaSearchEngine final : public ICudaSearchEngine {
   std::string engine_instance_id_;
   std::unique_ptr<cuda_engine_ipc::PersistentEngineSession> session_;
   std::uint64_t next_request_id_ = 1U;
+  bool startup_telemetry_reported_ = false;
 };
 
 }  // namespace pepepow

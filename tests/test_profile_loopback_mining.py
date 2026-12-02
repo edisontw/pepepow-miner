@@ -72,6 +72,62 @@ def main() -> int:
     assert "gpu_kernel_us" not in persistent
     assert "parent_cpu_candidate_recheck_us" not in persistent
 
+    persistent_nested = timing_distributions(
+        [
+            {"persistent_cuda_startup": {"context_init_wall_us": 31},
+             "persistent_cuda_request": {"matrix_cache_hit": False,
+                                         "gpu_kernel_cuda_event_us": 41},
+             "persistent_cuda_ipc": {"request_frame_send_wall_us": 5,
+                                     "terminal_frame_receive_wait_wall_us": 70}},
+            {"persistent_cuda_request": {"matrix_cache_hit": True,
+                                         "gpu_kernel_cuda_event_us": 39},
+             "persistent_cuda_ipc": {"request_frame_send_wall_us": 4,
+                                     "terminal_frame_receive_wait_wall_us": 66}},
+        ], engine_mode="persistent", active_search_timing_status="unavailable",
+        candidate_count=0)
+    assert persistent_nested["persistent_cuda_startup.context_init_wall_us"]["median"] == 31
+    assert persistent_nested["persistent_cuda_request.gpu_kernel_cuda_event_us"]["samples"] == 2
+    assert persistent_nested["persistent_cuda_ipc.request_frame_send_wall_us"]["median"] == 4.5
+    assert "persistent_cuda_request.matrix_cache_hit" not in persistent_nested
+
+    persistent_active = timing_distributions(
+        [{"cuda_request_prepare_us": 0, "cuda_result_read_decode_us": 0,
+          "cuda_child_cleanup_us": 0, "gpu_kernel_us": 92,
+          "persistent_cuda_request": {"gpu_kernel_cuda_event_us": 92}}],
+        engine_mode="persistent", active_search_timing_status="measured",
+        candidate_count=0)
+    assert persistent_active["gpu_kernel_us"]["median"] == 92
+    assert "cuda_request_prepare_us" not in persistent_active
+    assert "cuda_result_read_decode_us" not in persistent_active
+    assert "cuda_child_cleanup_us" not in persistent_active
+
+    nested_collector = BoundedProfileCollector(metric_capacity=2, seed=3)
+    nested_collector.record({
+        "event": "search_metrics",
+        "persistent_cuda_request": {"matrix_cache_hit": False,
+                                     "gpu_kernel_cuda_event_us": 41},
+    })
+    nested_collector.record({
+        "event": "search_metrics",
+        "persistent_cuda_request": {"matrix_cache_hit": True,
+                                     "gpu_kernel_cuda_event_us": 39},
+    })
+    assert nested_collector.persistent_matrix_cache_hits == 1
+    assert nested_collector.persistent_matrix_cache_misses == 1
+    assert nested_collector.metric_samples[0]["persistent_cuda_request"][
+        "gpu_kernel_cuda_event_us"] == 41
+    nested_collector.record({
+        "event": "persistent_cuda_teardown",
+        "persistent_cuda_teardown_timings": {
+            "device_buffer_cleanup_wall_us": 17,
+            "cuda_event_cleanup_wall_us": 3,
+        },
+    })
+    assert nested_collector.persistent_cuda_teardown == {
+        "device_buffer_cleanup_wall_us": 17,
+        "cuda_event_cleanup_wall_us": 3,
+    }
+
     one_shot = timing_distributions(
         [{"cuda_child_cleanup_us": 120, "gpu_kernel_us": 101000,
           "parent_cpu_candidate_recheck_us": 85}],

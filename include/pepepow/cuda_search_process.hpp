@@ -1,6 +1,7 @@
 #pragma once
 
 #include "pepepow/cpu_worker_pool.hpp"
+#include "pepepow/cuda_engine_ipc_telemetry.hpp"
 #include "pepepow/cuda_search_result_decoder.hpp"
 
 #include <algorithm>
@@ -469,6 +470,12 @@ struct CudaSearchProcessTimings {
   std::uint64_t helper_cpu_candidate_recheck_wall_us = 0;
   std::uint64_t device_buffer_cleanup_wall_us = 0;
   std::uint64_t cuda_event_cleanup_wall_us = 0;
+  std::optional<cuda_engine_ipc::PersistentCudaStartupTimings>
+      persistent_startup_timings;
+  std::optional<cuda_engine_ipc::PersistentCudaRequestTimings>
+      persistent_request_timings;
+  std::optional<cuda_engine_ipc::PersistentCudaIpcTimings>
+      persistent_ipc_timings;
 };
 
 class CudaSearchInvocationTimingGuard {

@@ -93,16 +93,36 @@ void persistent_session_reuses_child_and_rechecks_candidates(
     require(cancelled.status == pepepow::SearchStatus::Cancelled,
             "a bounded cancel must return without publishing candidates");
 
+    pepepow::CudaSearchProcessTimings first_timings;
+    pepepow::CudaSearchProcessTimings second_timings;
     const auto first = engine.search(
-        work_for(11U), pepepow::SearchClock::now() + 2s);
+        work_for(11U), pepepow::SearchClock::now() + 2s, nullptr, nullptr,
+        &first_timings);
     const auto second = engine.search(
-        work_for(12U), pepepow::SearchClock::time_point::max());
+        work_for(12U), pepepow::SearchClock::time_point::max(), nullptr,
+        nullptr, &second_timings);
     require(first.status == pepepow::SearchStatus::Found && first.candidate &&
                 first.candidate->nonce == 11U && first.candidate->digest[0] == 0U,
             "first persistent candidate must pass the parent full-digest recheck");
     require(second.status == pepepow::SearchStatus::Found && second.candidate &&
                 second.candidate->nonce == 12U,
             "second persistent candidate must pass the parent full-digest recheck");
+    require(first_timings.engine_timings_available &&
+                first_timings.gpu_kernel_us == 23U &&
+                first_timings.job_prepare_us == 21U &&
+                first_timings.host_to_device_us == 24U &&
+                first_timings.device_to_host_us == 25U &&
+                first_timings.cpu_candidate_recheck_us == 26U &&
+                first_timings.persistent_startup_timings &&
+                first_timings.persistent_startup_timings->context_init_wall_us == 12U &&
+                first_timings.persistent_request_timings &&
+                first_timings.persistent_ipc_timings,
+            "persistent child timings were not mapped to active-search telemetry");
+    require(second_timings.engine_timings_available &&
+                !second_timings.persistent_startup_timings &&
+                second_timings.persistent_request_timings &&
+                second_timings.persistent_ipc_timings,
+            "reused child timing telemetry was not scoped to its request");
   }
   std::ifstream counter_input(counter);
   unsigned starts = 0U;

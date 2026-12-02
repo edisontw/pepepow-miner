@@ -5,6 +5,7 @@ import json
 import os
 import queue
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -131,6 +132,148 @@ def check_response(response, request_id, start, expected_digest):
     candidates = response.get("candidates")
     require(candidates == [{"nonce": start, "digest_hex": expected_digest.hex()}],
             "persistent CUDA candidate did not match the pinned 32-byte Core digest")
+    timings = response.get("persistent_cuda_timings")
+    required_timing_fields = {
+        "matrix_cache_hit", "job_prepare_wall_us",
+        "matrix_prepare_cuda_event_us", "gpu_kernel_cuda_event_us",
+        "host_to_device_wall_us", "device_to_host_wall_us",
+        "helper_cpu_candidate_recheck_wall_us",
+        "helper_verified_candidate_count",
+    }
+    require(isinstance(timings, dict) and required_timing_fields <= timings.keys(),
+            "persistent search result omitted measured request timing extension")
+    require(timings["helper_verified_candidate_count"] == 1 and
+            isinstance(timings["matrix_cache_hit"], bool),
+            "persistent helper timing did not report its full-digest recheck count/cache state")
+
+
+def query_compute_processes():
+    executable = shutil.which("nvidia-smi")
+    if executable is None:
+        return None
+    try:
+        result = subprocess.run(
+            [executable, "--query-compute-apps=pid,used_memory",
+             "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=5, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0:
+        return None
+    pids = set()
+    for line in result.stdout.splitlines():
+        try:
+            pids.add(int(line.split(",", 1)[0].strip()))
+        except (ValueError, IndexError):
+            continue
+    return pids
+
+
+def terminate_initialized_child(engine, oracle):
+    process = subprocess.Popen(
+        [str(engine), "--persistent-stdio", "--batch-size", "128",
+         "--cpu-oracle", str(oracle), "--timing-telemetry"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        bufsize=0)
+    messages = queue.Queue()
+    reader = threading.Thread(target=output_reader, args=(process, messages), daemon=True)
+    reader.start()
+    try:
+        ready = receive(messages)
+        require(ready.get("type") == "ready" and
+                isinstance(ready.get("persistent_startup_timings"), dict),
+                f"crash-cleanup child did not allocate CUDA resources: {ready}")
+        processes_before = query_compute_processes()
+        write_frame(process.stdin, make_search(
+            1, HEADER_NONCE6, bytes(32), 0, 1, count=10_000_000))
+        time.sleep(0.2)
+        process.kill()
+        process.wait(timeout=5)
+        require(process.returncode != 0,
+                "forced persistent CUDA child termination unexpectedly exited cleanly")
+        stderr = process.stderr.read().decode("utf-8", errors="replace")
+        processes_after = query_compute_processes()
+        if processes_after is not None:
+            deadline = time.monotonic() + 3
+            while process.pid in processes_after and time.monotonic() < deadline:
+                time.sleep(0.1)
+                processes_after = query_compute_processes()
+        reader.join(timeout=2)
+        reader_stopped = not reader.is_alive()
+        require(reader_stopped,
+                "stdout reader remained blocked after persistent child termination")
+        if processes_before is not None and process.pid in processes_before:
+            require(processes_after is not None and process.pid not in processes_after,
+                    "terminated CUDA child remained visible in nvidia-smi process accounting")
+        return {
+            "child_pid": process.pid,
+            "forced_exit_code": process.returncode,
+            "stdout_reader_stopped": reader_stopped,
+            "stderr_tail": stderr.strip().splitlines()[-8:],
+            "nvidia_smi_query_available": processes_after is not None,
+            "nvidia_smi_child_visible_before_kill": (
+                process.pid in processes_before if processes_before is not None else None),
+            "nvidia_smi_child_visible_after_exit": (
+                process.pid in processes_after if processes_after is not None else None),
+            "nvidia_smi_observation_note": (
+                "Windows WDDM may not expose per-process compute memory; process exit and subsequent CUDA reinitialization are checked independently."),
+        }
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=5)
+        if process.stdin and not process.stdin.closed:
+            process.stdin.close()
+        process.stdout.close()
+        process.stderr.close()
+        reader.join(timeout=2)
+
+
+def check_legacy_protocol_shape(engine, oracle, expected_digest):
+    process = subprocess.Popen(
+        [str(engine), "--persistent-stdio", "--batch-size", "128",
+         "--cpu-oracle", str(oracle)],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        bufsize=0)
+    messages = queue.Queue()
+    reader = threading.Thread(target=output_reader, args=(process, messages), daemon=True)
+    reader.start()
+    try:
+        ready = receive(messages)
+        require(ready == {"protocol_version": 1, "type": "ready"},
+                f"legacy persistent protocol ready shape changed: {ready}")
+        write_frame(process.stdin, make_search(
+            1, HEADER_NONCE6, expected_digest, 6, 1))
+        result = receive(messages)
+        require(result.get("type") == "search_result" and
+                result.get("status") == "complete" and
+                result.get("candidates") == [{
+                    "nonce": 6, "digest_hex": expected_digest.hex()}] and
+                "persistent_cuda_timings" not in result,
+                f"legacy persistent terminal shape changed: {result}")
+        write_frame(process.stdin, {
+            "protocol_version": 1, "type": "shutdown",
+            "engine_instance_id": ENGINE_ID,
+        })
+        shutdown = receive(messages)
+        require(shutdown == {"protocol_version": 1, "type": "shutdown_ack",
+                             "engine_instance_id": ENGINE_ID},
+                f"legacy persistent shutdown shape changed: {shutdown}")
+        process.stdin.close()
+        require(process.wait(timeout=10) == 0,
+                "legacy-shape persistent child did not shut down cleanly")
+        return {"ready": list(ready), "result": list(result),
+                "shutdown": list(shutdown)}
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=5)
+        if process.stdin and not process.stdin.closed:
+            process.stdin.close()
+        process.stdout.close()
+        process.stderr.close()
+        reader.join(timeout=2)
 
 
 def run_persistent(engine, oracle, evidence_dir):
@@ -148,25 +291,34 @@ def run_persistent(engine, oracle, evidence_dir):
     validate_candidates_with_python_oracle(oracle, HEADER_NONCE6, 6,
                                            candidates, evidence_dir)
 
+    legacy_protocol = check_legacy_protocol_shape(engine, oracle, expected)
     process = subprocess.Popen(
         [str(engine), "--persistent-stdio", "--batch-size", "128",
-         "--cpu-oracle", str(oracle)],
+         "--cpu-oracle", str(oracle), "--timing-telemetry"],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         bufsize=0)
     messages = queue.Queue()
     reader = threading.Thread(target=output_reader, args=(process, messages), daemon=True)
     reader.start()
     evidence = {"schema_version": 1, "engine": "cuda-persistent-stdio",
-                "one_shot_kat_digest_hex": expected.hex(), "requests": []}
+                "one_shot_kat_digest_hex": expected.hex(), "requests": [],
+                "legacy_protocol_compatibility": legacy_protocol}
     try:
         ready = receive(messages)
-        require(ready == {"protocol_version": 1, "type": "ready"},
-                f"persistent CUDA readiness handshake failed: {ready}")
+        startup_timings = ready.get("persistent_startup_timings")
+        require(ready.get("protocol_version") == 1 and ready.get("type") == "ready" and
+                isinstance(startup_timings, dict) and {
+                    "device_discovery_wall_us", "context_init_wall_us",
+                    "device_buffer_allocation_wall_us", "event_creation_wall_us",
+                } <= startup_timings.keys(),
+                f"persistent CUDA readiness/timing handshake failed: {ready}")
 
         request1 = make_search(1, HEADER_NONCE6, expected, 6, 1)
         write_frame(process.stdin, request1)
         response1 = receive(messages)
         check_response(response1, 1, 6, expected)
+        require(response1["persistent_cuda_timings"]["matrix_cache_hit"] is False,
+                "first persistent request did not build the matrix cache")
         evidence["requests"].append(response1)
 
         digest7 = bytes.fromhex(PINNED_DIGESTS[7])
@@ -174,6 +326,8 @@ def run_persistent(engine, oracle, evidence_dir):
         write_frame(process.stdin, request2)
         response2 = receive(messages)
         check_response(response2, 2, 7, digest7)
+        require(response2["persistent_cuda_timings"]["matrix_cache_hit"] is True,
+                "target-only change unnecessarily rebuilt the matrix cache")
         expected7 = oracle_digests(oracle, HEADER_NONCE6, 7, 1, evidence_dir)[0]
         require(expected7 == digest7, "pinned Core nonce-7 KAT changed")
         evidence["requests"].append(response2)
@@ -185,6 +339,8 @@ def run_persistent(engine, oracle, evidence_dir):
         write_frame(process.stdin, request3)
         response3 = receive(messages)
         check_response(response3, 3, 8, digest8)
+        require(response3["persistent_cuda_timings"]["matrix_cache_hit"] is False,
+                "header change did not invalidate the matrix cache")
         evidence["requests"].append(response3)
 
         cancel_count = 10_000_000
@@ -212,6 +368,10 @@ def run_persistent(engine, oracle, evidence_dir):
                 cancelled["processed_nonce_count"] % 128 == 0 and
                 not cancelled.get("candidates"),
                 f"persistent cancellation was not bounded to a batch boundary: {cancelled}")
+        cancelled_timings = cancelled.get("persistent_cuda_timings")
+        require(isinstance(cancelled_timings, dict) and
+                cancelled_timings.get("helper_verified_candidate_count") == 0,
+                "cancelled request omitted helper-side digest verification telemetry")
         evidence["bounded_cancellation_timing"] = {
             "method": "Python perf_counter_ns; one live RTX 3060 persistent IPC cancellation sample",
             "pre_cancel_workload_wait_ms": 500,
@@ -240,8 +400,13 @@ def run_persistent(engine, oracle, evidence_dir):
             "engine_instance_id": ENGINE_ID,
         })
         shutdown = receive(messages)
-        require(shutdown == {"protocol_version": 1, "type": "shutdown_ack",
-                             "engine_instance_id": ENGINE_ID},
+        teardown_timings = shutdown.get("persistent_cuda_teardown_timings")
+        require(shutdown.get("protocol_version") == 1 and
+                shutdown.get("type") == "shutdown_ack" and
+                shutdown.get("engine_instance_id") == ENGINE_ID and
+                isinstance(teardown_timings, dict) and {
+                    "device_buffer_cleanup_wall_us", "cuda_event_cleanup_wall_us",
+                } <= teardown_timings.keys(),
                 f"persistent CUDA shutdown handshake failed: {shutdown}")
         process.stdin.close()
         exit_code = process.wait(timeout=10)
@@ -253,6 +418,7 @@ def run_persistent(engine, oracle, evidence_dir):
                 f"persistent matrix cache hit/invalidation sequence was {cache_outcomes}")
         evidence["matrix_cache_outcomes"] = cache_outcomes
         evidence["child_stderr"] = stderr.strip().splitlines()
+        evidence["crash_cleanup"] = terminate_initialized_child(engine, oracle)
         (evidence_dir / "persistent-cuda-search.json").write_text(
             json.dumps(evidence, sort_keys=True, indent=2) + "\n", encoding="utf-8")
         print("LIVE CUDA DEVICE: persistent KAT, complete 32-byte digest parity, "
@@ -273,7 +439,7 @@ def run_persistent(engine, oracle, evidence_dir):
 
     invalid_range = subprocess.Popen(
         [str(engine), "--persistent-stdio", "--batch-size", "128",
-         "--cpu-oracle", str(oracle)],
+         "--cpu-oracle", str(oracle), "--timing-telemetry"],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         bufsize=0)
     invalid_messages = queue.Queue()
@@ -282,7 +448,8 @@ def run_persistent(engine, oracle, evidence_dir):
     invalid_reader.start()
     try:
         ready = receive(invalid_messages)
-        require(ready == {"protocol_version": 1, "type": "ready"},
+        require(ready.get("protocol_version") == 1 and ready.get("type") == "ready" and
+                isinstance(ready.get("persistent_startup_timings"), dict),
                 "nonce-wrap child did not complete its CUDA startup handshake")
         write_frame(invalid_range.stdin, make_search(
             1, HEADER_NONCE6, bytes([0xff]) * 32, (1 << 32) - 1, 1, count=2))

@@ -48,7 +48,11 @@ PERSISTENT_FIELDS_WITHOUT_ENGINE_TIMINGS = frozenset({
 CANDIDATE_TIMING_FIELDS = frozenset({
     "engine_cpu_candidate_recheck_us", "parent_cpu_candidate_recheck_us",
     "helper_cpu_candidate_recheck_wall_us",
+    "persistent_cuda_request.helper_cpu_candidate_recheck_wall_us",
 })
+PERSISTENT_TIMING_GROUPS = (
+    "persistent_cuda_startup", "persistent_cuda_request", "persistent_cuda_ipc",
+)
 TIMING_FIELDS = (
     "active_search_us",
     "backend_wall_us",
@@ -84,6 +88,19 @@ TIMING_FIELDS = (
     "helper_cpu_candidate_recheck_wall_us",
     "device_buffer_cleanup_wall_us",
     "cuda_event_cleanup_wall_us",
+    "persistent_cuda_startup.device_discovery_wall_us",
+    "persistent_cuda_startup.context_init_wall_us",
+    "persistent_cuda_startup.device_buffer_allocation_wall_us",
+    "persistent_cuda_startup.event_creation_wall_us",
+    "persistent_cuda_request.job_prepare_wall_us",
+    "persistent_cuda_request.matrix_prepare_cuda_event_us",
+    "persistent_cuda_request.gpu_kernel_cuda_event_us",
+    "persistent_cuda_request.host_to_device_wall_us",
+    "persistent_cuda_request.device_to_host_wall_us",
+    "persistent_cuda_request.helper_cpu_candidate_recheck_wall_us",
+    "persistent_cuda_ipc.request_frame_send_wall_us",
+    "persistent_cuda_ipc.terminal_frame_receive_wait_wall_us",
+    "persistent_cuda_ipc.response_decode_wall_us",
 )
 
 
@@ -121,13 +138,22 @@ def timing_distributions(metrics: list[dict], *, engine_mode: str,
         if engine_mode == "persistent":
             if field == "cuda_child_cleanup_us":
                 continue  # The persistent child is cleaned up once at session shutdown.
+            if field in {"cuda_request_prepare_us", "cuda_result_read_decode_us"}:
+                continue  # These are one-shot file/process boundaries.
             if (active_search_timing_status != "measured" and
                     field in PERSISTENT_FIELDS_WITHOUT_ENGINE_TIMINGS):
                 continue
-        values = [float(item[field]) for item in metrics
-                  if isinstance(item.get(field), (int, float)) and
-                  not isinstance(item.get(field), bool) and
-                  math.isfinite(float(item[field]))]
+        if "." in field:
+            group, nested_field = field.split(".", 1)
+            raw_values = [
+                item.get(group, {}).get(nested_field)
+                for item in metrics if isinstance(item.get(group), dict)
+            ]
+        else:
+            raw_values = [item.get(field) for item in metrics]
+        values = [float(value) for value in raw_values
+                  if isinstance(value, (int, float)) and
+                  not isinstance(value, bool) and math.isfinite(float(value))]
         if engine_mode == "persistent" and field == "cuda_child_startup_us":
             # Zero means no process launch on a reused request, not a zero-cost launch.
             values = [value for value in values if value > 0.0]
@@ -318,6 +344,9 @@ class BoundedProfileCollector:
         self.search_started = threading.Event()
         self.stderr_line_count = 0
         self.stderr_tail: deque[str] = deque(maxlen=MAX_STDERR_TAIL_LINES)
+        self.persistent_matrix_cache_hits = 0
+        self.persistent_matrix_cache_misses = 0
+        self.persistent_cuda_teardown: dict[str, int] | None = None
 
     def record_stderr(self, line: str) -> None:
         self.stderr_line_count += 1
@@ -345,12 +374,34 @@ class BoundedProfileCollector:
             self.search_started.set()
         elif event_name == "summary":
             self.summary = item
+        elif event_name == "persistent_cuda_teardown":
+            value = item.get("persistent_cuda_teardown_timings")
+            if isinstance(value, dict):
+                fields = ("device_buffer_cleanup_wall_us", "cuda_event_cleanup_wall_us")
+                if all(isinstance(value.get(field), int) and
+                       not isinstance(value.get(field), bool) and value[field] >= 0
+                       for field in fields):
+                    self.persistent_cuda_teardown = {
+                        field: value[field] for field in fields
+                    }
         elif event_name == "search_metrics":
             row = {
                 field: value for field in TIMING_FIELDS
-                if isinstance((value := item.get(field)), (int, float)) and
+                if "." not in field and
+                isinstance((value := item.get(field)), (int, float)) and
                 not isinstance(value, bool) and math.isfinite(float(value))
             }
+            for group in PERSISTENT_TIMING_GROUPS:
+                nested = item.get(group)
+                if isinstance(nested, dict):
+                    row[group] = nested
+            request_timing = item.get("persistent_cuda_request")
+            if isinstance(request_timing, dict):
+                cache_hit = request_timing.get("matrix_cache_hit")
+                if cache_hit is True:
+                    self.persistent_matrix_cache_hits += 1
+                elif cache_hit is False:
+                    self.persistent_matrix_cache_misses += 1
             self.last_metrics = row
             self.metric_samples_seen += 1
             if len(self.metric_samples) < self.metric_capacity:
@@ -634,6 +685,11 @@ def main() -> int:
         "search_metrics_samples": len(metrics),
         "search_metrics_samples_observed": collector.metric_samples_seen,
         "sampled_search_metrics": metrics,
+        "persistent_matrix_cache_outcomes": {
+            "hits": collector.persistent_matrix_cache_hits,
+            "misses": collector.persistent_matrix_cache_misses,
+        },
+        "persistent_cuda_teardown": collector.persistent_cuda_teardown,
         "search_metrics_sampling": {
             "method": "deterministic_reservoir",
             "capacity": collector.metric_capacity,

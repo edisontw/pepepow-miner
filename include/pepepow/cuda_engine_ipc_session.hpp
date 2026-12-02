@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <stop_token>
 #include <string>
 
@@ -59,6 +60,8 @@ class PersistentEngineSession final {
   std::string engine_instance_id() const;
   std::uint32_t restart_attempts() const;
   bool search_in_flight() const;
+  std::optional<PersistentCudaStartupTimings> startup_timings() const;
+  std::optional<PersistentCudaTeardownTimings> teardown_timings() const;
 
  private:
   class Impl;
