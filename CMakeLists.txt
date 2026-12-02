@@ -158,7 +158,9 @@ if(PEPEPOW_NATIVE_STRATUM_SEARCH)
       target_compile_options(pepepow-live-cpu-miner PRIVATE -Wall -Wextra -Werror -pedantic)
     endif()
 
-    add_executable(pepepow-live-miner tools/offline_stratum_miner.cpp tools/cpu_benchmark.cpp)
+    add_executable(pepepow-live-miner
+      tools/offline_stratum_miner.cpp tools/cpu_benchmark.cpp
+      src/cuda_engine_ipc_process.cpp src/cuda_engine_ipc_session.cpp)
     target_compile_features(pepepow-live-miner PRIVATE cxx_std_20)
     target_compile_definitions(pepepow-live-miner PRIVATE
       PEPEPOW_ENABLE_LIVE_POOL_MINER=1 PEPEPOW_ENABLE_CUDA_PROCESS_SEARCH=1)
@@ -172,6 +174,14 @@ if(PEPEPOW_NATIVE_STRATUM_SEARCH)
       target_compile_options(pepepow-live-miner PRIVATE /W4 /WX)
     else()
       target_compile_options(pepepow-live-miner PRIVATE -Wall -Wextra -Werror -pedantic)
+    endif()
+
+    if(NOT WIN32)
+      add_executable(pepepow-v014-ipc-child-guard tools/v014_ipc_child_guard.cpp)
+      target_compile_features(pepepow-v014-ipc-child-guard PRIVATE cxx_std_20)
+      target_include_directories(pepepow-v014-ipc-child-guard PRIVATE include)
+      target_compile_options(pepepow-v014-ipc-child-guard PRIVATE
+        -Wall -Wextra -Werror -pedantic)
     endif()
   endif()
 

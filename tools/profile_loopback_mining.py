@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import datetime
 import hashlib
 import math
@@ -13,6 +14,7 @@ import random
 import socket
 import statistics
 import subprocess
+import shutil
 import sys
 import tempfile
 import threading
@@ -32,6 +34,25 @@ MAX_STDERR_TAIL_LINES = 100
 MAX_DIAGNOSTIC_LINE_CHARS = 4096
 CUMULATIVE_TIMING_FIELDS = ("job_wait_us",)
 TIMING_UNITS = {"socket_poll_interval_samples": "count"}
+PERSISTENT_FIELDS_WITHOUT_ENGINE_TIMINGS = frozenset({
+    "cuda_request_prepare_us", "cuda_result_read_decode_us", "cuda_job_prepare_us",
+    "gpu_kernel_us", "host_to_device_us", "device_to_host_us",
+    "engine_cpu_candidate_recheck_us", "cuda_device_discovery_wall_us",
+    "cuda_context_init_wall_us", "device_buffer_allocation_wall_us",
+    "cuda_event_creation_wall_us", "job_prepare_wall_us",
+    "matrix_prepare_cuda_event_us", "gpu_kernel_cuda_event_us",
+    "host_to_device_wall_us", "device_to_host_wall_us",
+    "helper_cpu_candidate_recheck_wall_us", "device_buffer_cleanup_wall_us",
+    "cuda_event_cleanup_wall_us",
+})
+CANDIDATE_TIMING_FIELDS = frozenset({
+    "engine_cpu_candidate_recheck_us", "parent_cpu_candidate_recheck_us",
+    "helper_cpu_candidate_recheck_wall_us",
+    "persistent_cuda_request.helper_cpu_candidate_recheck_wall_us",
+})
+PERSISTENT_TIMING_GROUPS = (
+    "persistent_cuda_startup", "persistent_cuda_request", "persistent_cuda_ipc",
+)
 TIMING_FIELDS = (
     "active_search_us",
     "backend_wall_us",
@@ -67,6 +88,19 @@ TIMING_FIELDS = (
     "helper_cpu_candidate_recheck_wall_us",
     "device_buffer_cleanup_wall_us",
     "cuda_event_cleanup_wall_us",
+    "persistent_cuda_startup.device_discovery_wall_us",
+    "persistent_cuda_startup.context_init_wall_us",
+    "persistent_cuda_startup.device_buffer_allocation_wall_us",
+    "persistent_cuda_startup.event_creation_wall_us",
+    "persistent_cuda_request.job_prepare_wall_us",
+    "persistent_cuda_request.matrix_prepare_cuda_event_us",
+    "persistent_cuda_request.gpu_kernel_cuda_event_us",
+    "persistent_cuda_request.host_to_device_wall_us",
+    "persistent_cuda_request.device_to_host_wall_us",
+    "persistent_cuda_request.helper_cpu_candidate_recheck_wall_us",
+    "persistent_cuda_ipc.request_frame_send_wall_us",
+    "persistent_cuda_ipc.terminal_frame_receive_wait_wall_us",
+    "persistent_cuda_ipc.response_decode_wall_us",
 )
 
 
@@ -94,6 +128,49 @@ def percentile(values: list[float], fraction: float) -> float | None:
     return ordered[index]
 
 
+def timing_distributions(metrics: list[dict], *, engine_mode: str,
+                         active_search_timing_status: str,
+                         candidate_count: int) -> dict[str, dict]:
+    distributions = {}
+    for field in TIMING_FIELDS:
+        if field in CUMULATIVE_TIMING_FIELDS:
+            continue
+        if engine_mode == "persistent":
+            if field == "cuda_child_cleanup_us":
+                continue  # The persistent child is cleaned up once at session shutdown.
+            if field in {"cuda_request_prepare_us", "cuda_result_read_decode_us"}:
+                continue  # These are one-shot file/process boundaries.
+            if (active_search_timing_status != "measured" and
+                    field in PERSISTENT_FIELDS_WITHOUT_ENGINE_TIMINGS):
+                continue
+        if "." in field:
+            group, nested_field = field.split(".", 1)
+            raw_values = [
+                item.get(group, {}).get(nested_field)
+                for item in metrics if isinstance(item.get(group), dict)
+            ]
+        else:
+            raw_values = [item.get(field) for item in metrics]
+        values = [float(value) for value in raw_values
+                  if isinstance(value, (int, float)) and
+                  not isinstance(value, bool) and math.isfinite(float(value))]
+        if engine_mode == "persistent" and field == "cuda_child_startup_us":
+            # Zero means no process launch on a reused request, not a zero-cost launch.
+            values = [value for value in values if value > 0.0]
+        if field in CANDIDATE_TIMING_FIELDS and candidate_count == 0:
+            continue
+        if values:
+            distributions[field] = {
+                "samples": len(values),
+                "min": min(values),
+                "median": statistics.median(values),
+                "p95_nearest_rank": percentile(values, 0.95),
+                "max": max(values),
+                "unit": TIMING_UNITS.get(field, "microseconds"),
+            }
+    return distributions
+
+
 def digest(path: Path) -> str:
     hasher = hashlib.sha256()
     with path.open("rb") as source:
@@ -112,6 +189,115 @@ def process_rss_bytes(pid: int) -> int | None:
     except (OSError, ValueError, IndexError):
         return None
     return None
+
+
+def numeric_or_none(value: str) -> float | None:
+    try:
+        parsed = float(value.strip())
+    except ValueError:
+        return None
+    return parsed if math.isfinite(parsed) else None
+
+
+def query_gpu_metadata() -> dict | None:
+    executable = shutil.which("nvidia-smi")
+    if executable is None:
+        return None
+    try:
+        result = subprocess.run(
+            [executable, "--query-gpu=name,driver_version,memory.total",
+             "--format=csv,noheader,nounits"],
+            check=True, capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    row = next(csv.reader(result.stdout.splitlines()), [])
+    if len(row) < 3:
+        return None
+    return {"name": row[0].strip(), "driver_version": row[1].strip(),
+            "memory_total_mib": numeric_or_none(row[2])}
+
+
+class NvidiaSmiSampler:
+    """Sample device-wide GPU load without changing clocks or power policy."""
+
+    def __init__(self, executable: str):
+        self.samples: list[dict] = []
+        self._lock = threading.Lock()
+        self._process = subprocess.Popen(
+            [executable,
+             "--query-gpu=timestamp,memory.used,temperature.gpu,power.draw,clocks.gr,clocks.mem",
+             "--format=csv,noheader,nounits", "-l", "1"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            text=True, encoding="utf-8", errors="replace", bufsize=1)
+        self._thread = threading.Thread(target=self._drain, daemon=True)
+        self._thread.start()
+
+    @classmethod
+    def start(cls) -> "NvidiaSmiSampler | None":
+        executable = shutil.which("nvidia-smi")
+        if executable is None:
+            return None
+        try:
+            return cls(executable)
+        except OSError:
+            return None
+
+    def _drain(self) -> None:
+        assert self._process.stdout is not None
+        for line in self._process.stdout:
+            row = next(csv.reader([line]), [])
+            if len(row) < 6:
+                continue
+            sample = {
+                "timestamp": row[0].strip(),
+                "memory_used_mib": numeric_or_none(row[1]),
+                "temperature_c": numeric_or_none(row[2]),
+                "power_w": numeric_or_none(row[3]),
+                "graphics_clock_mhz": numeric_or_none(row[4]),
+                "memory_clock_mhz": numeric_or_none(row[5]),
+            }
+            with self._lock:
+                self.samples.append(sample)
+
+    def stop(self) -> list[dict]:
+        if self._process.poll() is None:
+            self._process.terminate()
+            try:
+                self._process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                self._process.kill()
+                self._process.wait(timeout=2)
+        self._thread.join(timeout=2)
+        with self._lock:
+            return list(self.samples)
+
+
+def gpu_observation(samples: list[dict] | None) -> dict:
+    if samples is None:
+        return {"available": False, "reason": "profile GPU sampling did not start"}
+    fields = ("memory_used_mib", "temperature_c", "power_w",
+              "graphics_clock_mhz", "memory_clock_mhz")
+    summary = {}
+    for field in fields:
+        values = [float(sample[field]) for sample in samples
+                  if sample[field] is not None]
+        summary[field] = {
+            "samples": len(values),
+            "min": min(values) if values else None,
+            "median": statistics.median(values) if values else None,
+            "p95_nearest_rank": percentile(values, 0.95),
+            "max": max(values) if values else None,
+            "last": values[-1] if values else None,
+        }
+    return {
+        "available": bool(samples),
+        "scope": "device-wide nvidia-smi samples; includes baseline and other GPU processes",
+        "sample_interval_seconds": 1,
+        "sample_count": len(samples),
+        "samples": samples,
+        "fields": summary,
+    }
 
 
 def source_head() -> str:
@@ -158,6 +344,9 @@ class BoundedProfileCollector:
         self.search_started = threading.Event()
         self.stderr_line_count = 0
         self.stderr_tail: deque[str] = deque(maxlen=MAX_STDERR_TAIL_LINES)
+        self.persistent_matrix_cache_hits = 0
+        self.persistent_matrix_cache_misses = 0
+        self.persistent_cuda_teardown: dict[str, int] | None = None
 
     def record_stderr(self, line: str) -> None:
         self.stderr_line_count += 1
@@ -185,12 +374,34 @@ class BoundedProfileCollector:
             self.search_started.set()
         elif event_name == "summary":
             self.summary = item
+        elif event_name == "persistent_cuda_teardown":
+            value = item.get("persistent_cuda_teardown_timings")
+            if isinstance(value, dict):
+                fields = ("device_buffer_cleanup_wall_us", "cuda_event_cleanup_wall_us")
+                if all(isinstance(value.get(field), int) and
+                       not isinstance(value.get(field), bool) and value[field] >= 0
+                       for field in fields):
+                    self.persistent_cuda_teardown = {
+                        field: value[field] for field in fields
+                    }
         elif event_name == "search_metrics":
             row = {
                 field: value for field in TIMING_FIELDS
-                if isinstance((value := item.get(field)), (int, float)) and
+                if "." not in field and
+                isinstance((value := item.get(field)), (int, float)) and
                 not isinstance(value, bool) and math.isfinite(float(value))
             }
+            for group in PERSISTENT_TIMING_GROUPS:
+                nested = item.get(group)
+                if isinstance(nested, dict):
+                    row[group] = nested
+            request_timing = item.get("persistent_cuda_request")
+            if isinstance(request_timing, dict):
+                cache_hit = request_timing.get("matrix_cache_hit")
+                if cache_hit is True:
+                    self.persistent_matrix_cache_hits += 1
+                elif cache_hit is False:
+                    self.persistent_matrix_cache_misses += 1
             self.last_metrics = row
             self.metric_samples_seen += 1
             if len(self.metric_samples) < self.metric_capacity:
@@ -201,6 +412,35 @@ class BoundedProfileCollector:
                     self.metric_samples[replacement] = row
 
 
+def cuda_engine_arguments(
+    engine: Path,
+    oracle: Path,
+    batch_size: int,
+    engine_mode: str,
+    process_guard: Path | None,
+    *,
+    windows: bool,
+) -> list[str]:
+    arguments = [
+        "--device", "cuda", "--cuda-engine", str(engine),
+        "--cpu-oracle", str(oracle), "--cuda-batch-size", str(batch_size),
+        "--cuda-engine-mode", engine_mode,
+    ]
+    if windows:
+        if process_guard is not None:
+            raise ValueError("--cuda-process-guard applies only to POSIX persistent profiles")
+    elif engine_mode == "persistent":
+        if process_guard is None:
+            raise ValueError("POSIX persistent CUDA profiling requires --cuda-process-guard")
+        guard = Path(process_guard).resolve()
+        if not guard.is_file():
+            raise ValueError(f"CUDA process guard does not exist: {guard}")
+        arguments.extend(("--cuda-process-guard", str(guard)))
+    elif process_guard is not None:
+        raise ValueError("--cuda-process-guard applies only to POSIX persistent profiles")
+    return arguments
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--miner", required=True, type=Path)
@@ -209,6 +449,10 @@ def main() -> int:
     parser.add_argument("--nonce-count", type=int, default=512)
     parser.add_argument("--threads", type=int, default=1)
     parser.add_argument("--cuda-engine", type=Path)
+    parser.add_argument("--cuda-engine-mode", choices=("one-shot", "persistent"),
+                        default="one-shot")
+    parser.add_argument("--cuda-process-guard", type=Path,
+                        help="required child process guard for POSIX persistent CUDA")
     parser.add_argument("--cpu-oracle", type=Path)
     parser.add_argument("--cuda-batch-size", type=int, default=128)
     parser.add_argument("--output", required=True, type=Path)
@@ -233,6 +477,12 @@ def main() -> int:
             parser.error("CUDA profiling requires existing --cuda-engine and --cpu-oracle files")
     elif engine is not None or oracle is not None:
         parser.error("--cuda-engine and --cpu-oracle apply only to --device cuda")
+    if args.device == "cpu" and args.cuda_engine_mode != "one-shot":
+        parser.error("--cuda-engine-mode applies only to --device cuda")
+    if args.cuda_process_guard is not None and (
+            args.device != "cuda" or args.cuda_engine_mode != "persistent" or
+            sys.platform == "win32"):
+        parser.error("--cuda-process-guard applies only to POSIX persistent CUDA profiles")
     if output.exists():
         parser.error(f"refusing to overwrite profile output: {output}")
     profiler_sha256 = digest(Path(__file__).resolve())
@@ -245,6 +495,9 @@ def main() -> int:
     notify["params"][0] = "loopback-profile-job"
     difficulty = {"id": None, "method": "mining.set_difficulty", "params": [1e15]}
     collector = BoundedProfileCollector()
+    gpu_metadata = query_gpu_metadata()
+    gpu_sampler = None
+    gpu_samples = None
     stdout_error: list[str] = []
     stdout_error_event = threading.Event()
 
@@ -255,9 +508,12 @@ def main() -> int:
         "--batch-size", str(args.nonce_count),
     ]
     if args.device == "cuda" and engine is not None and oracle is not None:
-        run_args.extend(("--device", "cuda", "--cuda-engine", str(engine),
-                         "--cpu-oracle", str(oracle), "--cuda-batch-size",
-                         str(args.cuda_batch_size)))
+        try:
+            run_args.extend(cuda_engine_arguments(
+                engine, oracle, args.cuda_batch_size, args.cuda_engine_mode,
+                args.cuda_process_guard, windows=sys.platform == "win32"))
+        except ValueError as error:
+            parser.error(str(error))
 
     with tempfile.TemporaryDirectory(prefix="pepepow-v013-profile-") as temporary:
         stop_file = Path(temporary) / "stop.request"
@@ -348,6 +604,7 @@ def main() -> int:
                     if not collector.search_started.is_set():
                         raise RuntimeError("miner did not start a search within five seconds")
 
+                    gpu_sampler = NvidiaSmiSampler.start()
                     profile_started = time.monotonic()
                     profile_deadline = profile_started + args.seconds
                     next_rss_sample = profile_started
@@ -380,6 +637,8 @@ def main() -> int:
                     process.wait(timeout=5)
                 stdout_thread.join(timeout=3)
                 stderr_thread.join(timeout=3)
+                if gpu_sampler is not None:
+                    gpu_samples = gpu_sampler.stop()
 
     if process.returncode != 130:
         raise RuntimeError(
@@ -394,36 +653,30 @@ def main() -> int:
             "profile did not produce search metrics and summary: "
             f"{list(collector.stderr_tail)}")
 
-    distributions = {}
-    for field in TIMING_FIELDS:
-        if field in CUMULATIVE_TIMING_FIELDS:
-            continue
-        values = [float(item[field]) for item in metrics
-                  if isinstance(item.get(field), (int, float))]
-        if values:
-            distributions[field] = {
-                "samples": len(values),
-                "min": min(values),
-                "median": statistics.median(values),
-                "p95_nearest_rank": percentile(values, 0.95),
-                "max": max(values),
-                "unit": TIMING_UNITS.get(field, "microseconds"),
-            }
-
     event_counts: dict[str, int] = {}
     event_counts.update(collector.event_counts)
+    engine_mode = args.cuda_engine_mode if args.device == "cuda" else "one-shot"
+    distributions = timing_distributions(
+        metrics, engine_mode=engine_mode,
+        active_search_timing_status=str(summary.get("active_search_timing_status", "unavailable")),
+        candidate_count=event_counts.get("candidate", 0))
     record = {
         "profile_version": 2,
         "scope": "localhost-only deterministic high-difficulty Stratum session; no public pool",
         "run_started_utc": run_started_utc,
         "host_os": platform.platform(),
+        "host_cpu": platform.processor() or platform.machine(),
+        "gpu_device": gpu_metadata,
+        "gpu_usage_observation": gpu_observation(gpu_samples),
         "device": args.device,
+        "cuda_engine_mode": args.cuda_engine_mode if args.device == "cuda" else None,
         "threads": args.threads,
         "nonce_count_per_search": args.nonce_count,
         "cuda_batch_size": args.cuda_batch_size if args.device == "cuda" else None,
         "requested_profile_seconds": args.seconds,
         "miner_sha256": digest(miner),
         "profiler_sha256": profiler_sha256,
+        "fixture_sha256": digest(FIXTURE_DIR / "pool-loopback.jsonl"),
         "cuda_engine_sha256": digest(engine) if engine else None,
         "cpu_oracle_sha256": digest(oracle) if oracle else None,
         "source_head": source_head(),
@@ -468,6 +721,12 @@ def main() -> int:
         },
         "search_metrics_samples": len(metrics),
         "search_metrics_samples_observed": collector.metric_samples_seen,
+        "sampled_search_metrics": metrics,
+        "persistent_matrix_cache_outcomes": {
+            "hits": collector.persistent_matrix_cache_hits,
+            "misses": collector.persistent_matrix_cache_misses,
+        },
+        "persistent_cuda_teardown": collector.persistent_cuda_teardown,
         "search_metrics_sampling": {
             "method": "deterministic_reservoir",
             "capacity": collector.metric_capacity,

@@ -319,7 +319,8 @@ inline bool decode_cuda_timings(CudaSearchJsonCursor& cursor,
 inline std::optional<SearchResult> decode_cuda_search_result(
     std::string_view json, const Header& header, std::uint32_t expected_start,
     std::uint64_t expected_count,
-    detail::CudaSearchEngineTimings* decoded_timings = nullptr) {
+    detail::CudaSearchEngineTimings* decoded_timings = nullptr,
+    std::size_t* decoded_candidate_count = nullptr) {
   constexpr std::size_t max_json_bytes = 1U << 20;
   constexpr std::size_t max_candidates = 256U;
   constexpr std::uint64_t nonce_space = std::uint64_t{1} << 32;
@@ -438,6 +439,7 @@ inline std::optional<SearchResult> decode_cuda_search_result(
     return std::nullopt;
 
   if (decoded_timings) *decoded_timings = timings;
+  if (decoded_candidate_count) *decoded_candidate_count = candidates.size();
   const auto expected_batches =
       processed == 0 ? 0 : (processed + batch_size - 1) / batch_size;
   if (batch_count != expected_batches || candidates.size() > batch_size)

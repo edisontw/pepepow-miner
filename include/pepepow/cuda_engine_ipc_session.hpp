@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <stop_token>
 #include <string>
 
@@ -47,6 +48,7 @@ class PersistentEngineSession final {
                             CurrentGenerations current_generations,
                             Deadline deadline);
   std::uint64_t cancel(Deadline deadline);
+  std::optional<std::uint64_t> cancel_if_in_flight(Deadline deadline);
   void graceful_shutdown(Deadline deadline,
                         std::chrono::milliseconds escalation_grace);
 
@@ -59,6 +61,8 @@ class PersistentEngineSession final {
   std::string engine_instance_id() const;
   std::uint32_t restart_attempts() const;
   bool search_in_flight() const;
+  std::optional<PersistentCudaStartupTimings> startup_timings() const;
+  std::optional<PersistentCudaTeardownTimings> teardown_timings() const;
 
  private:
   class Impl;

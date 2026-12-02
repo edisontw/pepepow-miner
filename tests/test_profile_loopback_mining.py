@@ -9,10 +9,37 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
-from profile_loopback_mining import BoundedProfileCollector  # noqa: E402
+from profile_loopback_mining import (  # noqa: E402
+    BoundedProfileCollector,
+    cuda_engine_arguments,
+    gpu_observation,
+    timing_distributions,
+)
 
 
 def main() -> int:
+    guard_file = Path(__file__).resolve()
+    posix_persistent_args = cuda_engine_arguments(
+        Path("engine"), Path("oracle"), 128, "persistent", guard_file,
+        windows=False)
+    assert posix_persistent_args[-2:] == [
+        "--cuda-process-guard", str(guard_file)]
+    posix_one_shot_args = cuda_engine_arguments(
+        Path("engine"), Path("oracle"), 128, "one-shot", None,
+        windows=False)
+    assert "--cuda-process-guard" not in posix_one_shot_args
+    windows_persistent_args = cuda_engine_arguments(
+        Path("engine"), Path("oracle"), 128, "persistent", None,
+        windows=True)
+    assert "--cuda-process-guard" not in windows_persistent_args
+    try:
+        cuda_engine_arguments(Path("engine"), Path("oracle"), 128,
+                              "persistent", None, windows=False)
+    except ValueError as error:
+        assert "requires --cuda-process-guard" in str(error)
+    else:
+        raise AssertionError("POSIX persistent profiling must require its process guard")
+
     def collect() -> BoundedProfileCollector:
         collector = BoundedProfileCollector(metric_capacity=7, event_type_capacity=4, seed=19)
         collector.record({"event": "run_started", "process_startup_us": 11})
@@ -51,6 +78,98 @@ def main() -> int:
     assert len(long_stderr.stderr_tail) == 1
     assert len(long_stderr.stderr_tail[0]) < 4200
     assert "truncated from 5000 chars" in long_stderr.stderr_tail[0]
+    persistent = timing_distributions(
+        [
+            {"cuda_child_startup_us": 78000, "cuda_child_wait_us": 103000,
+             "cuda_child_cleanup_us": 0, "gpu_kernel_us": 0,
+             "parent_cpu_candidate_recheck_us": 0},
+            {"cuda_child_startup_us": 0, "cuda_child_wait_us": 102000,
+             "cuda_child_cleanup_us": 0, "gpu_kernel_us": 0,
+             "parent_cpu_candidate_recheck_us": 0},
+        ], engine_mode="persistent", active_search_timing_status="unavailable",
+        candidate_count=0)
+    assert persistent["cuda_child_startup_us"]["samples"] == 1
+    assert persistent["cuda_child_startup_us"]["median"] == 78000
+    assert persistent["cuda_child_wait_us"]["samples"] == 2
+    assert "cuda_child_cleanup_us" not in persistent
+    assert "gpu_kernel_us" not in persistent
+    assert "parent_cpu_candidate_recheck_us" not in persistent
+
+    persistent_nested = timing_distributions(
+        [
+            {"persistent_cuda_startup": {"context_init_wall_us": 31},
+             "persistent_cuda_request": {"matrix_cache_hit": False,
+                                         "gpu_kernel_cuda_event_us": 41},
+             "persistent_cuda_ipc": {"request_frame_send_wall_us": 5,
+                                     "terminal_frame_receive_wait_wall_us": 70}},
+            {"persistent_cuda_request": {"matrix_cache_hit": True,
+                                         "gpu_kernel_cuda_event_us": 39},
+             "persistent_cuda_ipc": {"request_frame_send_wall_us": 4,
+                                     "terminal_frame_receive_wait_wall_us": 66}},
+        ], engine_mode="persistent", active_search_timing_status="unavailable",
+        candidate_count=0)
+    assert persistent_nested["persistent_cuda_startup.context_init_wall_us"]["median"] == 31
+    assert persistent_nested["persistent_cuda_request.gpu_kernel_cuda_event_us"]["samples"] == 2
+    assert persistent_nested["persistent_cuda_ipc.request_frame_send_wall_us"]["median"] == 4.5
+    assert "persistent_cuda_request.matrix_cache_hit" not in persistent_nested
+
+    persistent_active = timing_distributions(
+        [{"cuda_request_prepare_us": 0, "cuda_result_read_decode_us": 0,
+          "cuda_child_cleanup_us": 0, "gpu_kernel_us": 92,
+          "persistent_cuda_request": {"gpu_kernel_cuda_event_us": 92}}],
+        engine_mode="persistent", active_search_timing_status="measured",
+        candidate_count=0)
+    assert persistent_active["gpu_kernel_us"]["median"] == 92
+    assert "cuda_request_prepare_us" not in persistent_active
+    assert "cuda_result_read_decode_us" not in persistent_active
+    assert "cuda_child_cleanup_us" not in persistent_active
+
+    nested_collector = BoundedProfileCollector(metric_capacity=2, seed=3)
+    nested_collector.record({
+        "event": "search_metrics",
+        "persistent_cuda_request": {"matrix_cache_hit": False,
+                                     "gpu_kernel_cuda_event_us": 41},
+    })
+    nested_collector.record({
+        "event": "search_metrics",
+        "persistent_cuda_request": {"matrix_cache_hit": True,
+                                     "gpu_kernel_cuda_event_us": 39},
+    })
+    assert nested_collector.persistent_matrix_cache_hits == 1
+    assert nested_collector.persistent_matrix_cache_misses == 1
+    assert nested_collector.metric_samples[0]["persistent_cuda_request"][
+        "gpu_kernel_cuda_event_us"] == 41
+    nested_collector.record({
+        "event": "persistent_cuda_teardown",
+        "persistent_cuda_teardown_timings": {
+            "device_buffer_cleanup_wall_us": 17,
+            "cuda_event_cleanup_wall_us": 3,
+        },
+    })
+    assert nested_collector.persistent_cuda_teardown == {
+        "device_buffer_cleanup_wall_us": 17,
+        "cuda_event_cleanup_wall_us": 3,
+    }
+
+    one_shot = timing_distributions(
+        [{"cuda_child_cleanup_us": 120, "gpu_kernel_us": 101000,
+          "parent_cpu_candidate_recheck_us": 85}],
+        engine_mode="one-shot", active_search_timing_status="measured",
+        candidate_count=1)
+    assert one_shot["cuda_child_cleanup_us"]["median"] == 120
+    assert one_shot["gpu_kernel_us"]["median"] == 101000
+    assert one_shot["parent_cpu_candidate_recheck_us"]["median"] == 85
+    gpu = gpu_observation([{
+        "timestamp": "2026/12/02 10:00:00.000",
+        "memory_used_mib": 900.0,
+        "temperature_c": 32.0,
+        "power_w": 10.0,
+        "graphics_clock_mhz": 210.0,
+        "memory_clock_mhz": 405.0,
+    }])
+    assert gpu["available"] is True
+    assert gpu["fields"]["memory_used_mib"]["max"] == 900.0
+    assert len(gpu["samples"]) == 1
     print("PASS bounded deterministic loopback profile collector")
     return 0
 

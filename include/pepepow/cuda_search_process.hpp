@@ -1,6 +1,7 @@
 #pragma once
 
 #include "pepepow/cpu_worker_pool.hpp"
+#include "pepepow/cuda_engine_ipc_telemetry.hpp"
 #include "pepepow/cuda_search_result_decoder.hpp"
 
 #include <algorithm>
@@ -436,6 +437,7 @@ inline std::vector<std::string> make_cuda_search_arguments(
 struct CudaSearchProcessOptions {
   std::filesystem::path engine;
   std::filesystem::path cpu_oracle;
+  std::filesystem::path process_guard_executable;
   std::uint32_t batch_size = 128;
   std::uint32_t timeout_ms = max_search_timeout_ms;
   std::vector<std::string> engine_prefix_arguments;
@@ -468,6 +470,12 @@ struct CudaSearchProcessTimings {
   std::uint64_t helper_cpu_candidate_recheck_wall_us = 0;
   std::uint64_t device_buffer_cleanup_wall_us = 0;
   std::uint64_t cuda_event_cleanup_wall_us = 0;
+  std::optional<cuda_engine_ipc::PersistentCudaStartupTimings>
+      persistent_startup_timings;
+  std::optional<cuda_engine_ipc::PersistentCudaRequestTimings>
+      persistent_request_timings;
+  std::optional<cuda_engine_ipc::PersistentCudaIpcTimings>
+      persistent_ipc_timings;
 };
 
 class CudaSearchInvocationTimingGuard {
@@ -629,7 +637,13 @@ inline SearchResult search_cuda_with_process(
     detail::CudaSearchEngineTimings engine_timings;
     auto result = decode_cuda_search_result(json, header, nonce, remaining,
                                             &engine_timings);
-    if (!result) return invalid("CUDA search engine result failed validation");
+    if (!result) {
+      constexpr std::size_t diagnostic_json_limit = 512U;
+      std::string message = "CUDA search engine result failed validation: ";
+      message.append(json.data(), (std::min)(json.size(), diagnostic_json_limit));
+      if (json.size() > diagnostic_json_limit) message += " [JSON excerpt truncated]";
+      return invalid(message);
+    }
     timing_guard.record(engine_timings);
     if (timings) {
       timings->cuda_result_read_decode_us += static_cast<std::uint64_t>(
