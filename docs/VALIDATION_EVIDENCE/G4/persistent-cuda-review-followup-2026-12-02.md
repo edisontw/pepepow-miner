@@ -16,6 +16,7 @@
 | Check | Result |
 | --- | ---: |
 | Windows MSVC 19.44 GPU-free IPC/lifecycle Debug build and CTest | 9/9 PASS |
+| Windows UCRT64 GPU-free IPC/lifecycle Release build and CTest | 9/9 PASS |
 | WSL Ubuntu GPU-free IPC/lifecycle build and CTest | 9/9 PASS |
 | Profiler argument and timing collector test | PASS |
 | CUDA helper Release build, CUDA Toolkit 13.3.1 / nvcc 13.3.73, MSVC 19.44, RTX 3060 target sm_86 | PASS |
