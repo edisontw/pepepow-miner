@@ -119,6 +119,9 @@ class PersistentCudaSearchEngine final : public ICudaSearchEngine {
       cancellation_watch.request_stop();
       if (timings) timings->cuda_child_wait_us = elapsed_us(
           SearchClock::now() - wait_started);
+      // request_stop() only signals the watcher; it does not synchronize its
+      // access to session_. Join before any completion branch can reset it.
+      if (cancellation_watch.joinable()) cancellation_watch.join();
       if (timings) {
         timings->persistent_request_timings = completion.persistent_timings;
         timings->persistent_ipc_timings = completion.persistent_ipc_timings;

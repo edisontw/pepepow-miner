@@ -13,7 +13,7 @@
 #include <thread>
 
 extern "C" void hoohashv110(const void*, std::size_t, std::uint8_t output[32]) {
-  std::fill_n(output, 32U, 0U);
+  std::fill_n(output, 32U, std::uint8_t{0});
 }
 
 namespace {
@@ -36,7 +36,8 @@ pepepow::CudaSearchProcessOptions options_for(
     int argc, char** argv,
     bool mismatch_digest = false,
     bool wait_for_cancel = true,
-    std::uint32_t delay_search_ms = 0U) {
+    std::uint32_t delay_search_ms = 0U,
+    bool engine_error_after_cancel = false) {
   pepepow::CudaSearchProcessOptions options;
   options.engine = engine;
   options.cpu_oracle = "synthetic-test-oracle";
@@ -47,6 +48,11 @@ pepepow::CudaSearchProcessOptions options_for(
     options.engine_prefix_arguments.push_back("--mismatch-candidate-digest");
   else if (wait_for_cancel)
     options.engine_prefix_arguments.push_back("--wait-for-cancel");
+  if (engine_error_after_cancel) {
+    options.engine_prefix_arguments.push_back("--engine-error-after-cancel");
+    options.engine_prefix_arguments.push_back("--cancel-ack-delay-ms");
+    options.engine_prefix_arguments.push_back("100");
+  }
   if (delay_search_ms != 0U) {
     options.engine_prefix_arguments.push_back("--delay-search-ms");
     options.engine_prefix_arguments.push_back(std::to_string(delay_search_ms));
@@ -147,6 +153,26 @@ void mismatched_candidate_digest_is_rejected(
   std::filesystem::remove(counter, ignored);
 }
 
+void cancellation_watcher_finishes_before_engine_error_resets_session(
+    const std::filesystem::path& fake_engine,
+    const std::filesystem::path& counter, int argc, char** argv) {
+  pepepow::CpuWorkerPool cpu(1U);
+  pepepow::PersistentCudaSearchEngine engine(
+      cpu, options_for(fake_engine, counter, argc, argv, false, false, 0U, true));
+  std::atomic_bool cancel{false};
+  std::jthread request_cancel([&](std::stop_token stop) {
+    std::this_thread::sleep_for(40ms);
+    if (!stop.stop_requested()) cancel.store(true, std::memory_order_release);
+  });
+  const auto result = engine.search(
+      work_for(34U), pepepow::SearchClock::now() + 2s, &cancel);
+  request_cancel.request_stop();
+  require(result.status == pepepow::SearchStatus::Invalid && !result.candidate,
+          "engine error during cancellation must reset only after its watcher joins");
+  std::error_code ignored;
+  std::filesystem::remove(counter, ignored);
+}
+
 void changed_job_generation_discards_late_result(
     const std::filesystem::path& fake_engine,
     const std::filesystem::path& counter, int argc, char** argv) {
@@ -210,6 +236,8 @@ int main(int argc, char** argv) {
     persistent_session_reuses_child_and_rechecks_candidates(
         fake_engine, reuse_counter, argc, argv);
     mismatched_candidate_digest_is_rejected(
+        fake_engine, counter_path(), argc, argv);
+    cancellation_watcher_finishes_before_engine_error_resets_session(
         fake_engine, counter_path(), argc, argv);
     changed_job_generation_discards_late_result(
         fake_engine, counter_path(), argc, argv);

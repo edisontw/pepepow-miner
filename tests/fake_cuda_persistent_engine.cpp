@@ -114,6 +114,8 @@ int run(int argc, char** argv) {
   const bool mismatch_request = has_mode(argc, argv, "--mismatch-request");
   const bool mismatch_engine = has_mode(argc, argv, "--mismatch-engine");
   const bool protocol_error = has_mode(argc, argv, "--protocol-error");
+  const bool engine_error_after_cancel =
+      has_mode(argc, argv, "--engine-error-after-cancel");
   const bool late_cancel_ack = has_mode(argc, argv, "--late-cancel-ack");
   const bool late_cancel_ack_after_result =
       has_mode(argc, argv, "--late-cancel-ack-after-next-result");
@@ -121,6 +123,7 @@ int run(int argc, char** argv) {
   const bool mismatch_candidate_digest =
       has_mode(argc, argv, "--mismatch-candidate-digest");
   unsigned delayed_search_ms = 0U;
+  unsigned cancel_ack_delay_ms = 0U;
   for (int i = 1; i + 1 < argc; ++i) {
     if (std::strcmp(argv[i], "--delay-search-ms") == 0) {
       char* end = nullptr;
@@ -128,6 +131,14 @@ int run(int argc, char** argv) {
       if (end == argv[i + 1] || *end != '\0' || parsed > 5'000U)
         throw std::runtime_error("invalid fake search delay");
       delayed_search_ms = static_cast<unsigned>(parsed);
+      break;
+    }
+    if (std::strcmp(argv[i], "--cancel-ack-delay-ms") == 0) {
+      char* end = nullptr;
+      const auto parsed = std::strtoul(argv[i + 1], &end, 10);
+      if (end == argv[i + 1] || *end != '\0' || parsed > 5'000U)
+        throw std::runtime_error("invalid fake cancel acknowledgement delay");
+      cancel_ack_delay_ms = static_cast<unsigned>(parsed);
       break;
     }
   }
@@ -176,7 +187,8 @@ int run(int argc, char** argv) {
              ",\"code\":\"cuda_runtime\"}");
         continue;
       }
-      if (has_mode(argc, argv, "--wait-for-cancel") &&
+      if ((has_mode(argc, argv, "--wait-for-cancel") ||
+           engine_error_after_cancel) &&
           !cancellation_fixture_consumed) {
         cancellation_fixture_consumed = true;
         cancelled_search = std::move(request);
@@ -200,7 +212,16 @@ int run(int argc, char** argv) {
           ",\"request_id\":" + protocol_detail::decimal(request.request_id) + "}";
       if (cancelled_search && cancelled_search->request_id() == request.request_id) {
         const auto terminal = encode_search_response(cancelled_response(*cancelled_search));
-        if (late_cancel_ack_after_result) {
+        if (engine_error_after_cancel) {
+          send(std::string("{\"protocol_version\":1,\"type\":\"protocol_error\",\"engine_instance_id\":") +
+               protocol_detail::quote_json(cancelled_search->engine_instance_id()) +
+               ",\"request_id\":" +
+               protocol_detail::decimal(cancelled_search->request_id()) +
+               ",\"code\":\"cuda_runtime\"}");
+          std::this_thread::sleep_for(
+              std::chrono::milliseconds(cancel_ack_delay_ms));
+          send(ack);
+        } else if (late_cancel_ack_after_result) {
           send(terminal);
           late_ack_pending = ack;
         } else if (late_cancel_ack) {

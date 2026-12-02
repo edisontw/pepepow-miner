@@ -2095,20 +2095,26 @@ int runPersistentStdio(std::uint32_t batch_size, const char *cpu_oracle_path,
     }
 
     try {
-      send_body(encode_search_response(response));
+      const std::string encoded_response = encode_search_response(response);
+      {
+        // Keep the input thread from observing an idle engine until the
+        // terminal frame is visible to the parent. A client that reads this
+        // frame can then send its next request without racing this transition.
+        std::lock_guard lock(state_mutex);
+        send_body(encoded_response);
+        request_active = false;
+        active_request_id = 0U;
+        if (response.status == TerminalStatus::Error) protocol_failed = true;
+      }
     } catch (const std::exception &error) {
       std::cerr << "persistent IPC response failed: " << error.what() << '\n';
       std::lock_guard lock(state_mutex);
+      request_active = false;
+      active_request_id = 0U;
       protocol_failed = true;
       input_closed = true;
       cancel_requested.store(true, std::memory_order_release);
       state_changed.notify_all();
-    }
-    {
-      std::lock_guard lock(state_mutex);
-      request_active = false;
-      active_request_id = 0U;
-      if (response.status == TerminalStatus::Error) protocol_failed = true;
     }
     if (response.status == TerminalStatus::Error) break;
   }

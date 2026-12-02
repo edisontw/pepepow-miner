@@ -332,6 +332,18 @@ def run_persistent(engine, oracle, evidence_dir):
         require(expected7 == digest7, "pinned Core nonce-7 KAT changed")
         evidence["requests"].append(response2)
 
+        # Send each next request immediately after consuming the previous
+        # terminal frame. This covers the child active-state/response handoff.
+        rapid_request_count = 16
+        for request_id in range(10, 10 + rapid_request_count):
+            write_frame(process.stdin, make_search(
+                request_id, HEADER_NONCE6, bytes([0xff]) * 32, 7, 1))
+            rapid_response = receive(messages)
+            check_response(rapid_response, request_id, 7, digest7)
+            require(rapid_response["persistent_cuda_timings"]["matrix_cache_hit"] is True,
+                    "rapid sequential request lost its persistent matrix cache")
+        evidence["rapid_sequential_request_count"] = rapid_request_count
+
         changed_header = bytearray(HEADER_NONCE6)
         changed_header[0] ^= 1
         digest8 = oracle_digests(oracle, changed_header, 8, 1, evidence_dir)[0]
@@ -414,7 +426,10 @@ def run_persistent(engine, oracle, evidence_dir):
         stderr = process.stderr.read().decode("utf-8", errors="replace")
         cache_outcomes = re.findall(r"persistent_cuda_request request_id=\d+ matrix_cache=(hit|miss)",
                                     stderr)
-        require(cache_outcomes == ["miss", "hit", "miss", "hit", "miss"],
+        expected_cache_outcomes = (["miss", "hit"] +
+                                   ["hit"] * rapid_request_count +
+                                   ["miss", "hit", "miss"])
+        require(cache_outcomes == expected_cache_outcomes,
                 f"persistent matrix cache hit/invalidation sequence was {cache_outcomes}")
         evidence["matrix_cache_outcomes"] = cache_outcomes
         evidence["child_stderr"] = stderr.strip().splitlines()

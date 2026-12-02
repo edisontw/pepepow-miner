@@ -412,6 +412,35 @@ class BoundedProfileCollector:
                     self.metric_samples[replacement] = row
 
 
+def cuda_engine_arguments(
+    engine: Path,
+    oracle: Path,
+    batch_size: int,
+    engine_mode: str,
+    process_guard: Path | None,
+    *,
+    windows: bool,
+) -> list[str]:
+    arguments = [
+        "--device", "cuda", "--cuda-engine", str(engine),
+        "--cpu-oracle", str(oracle), "--cuda-batch-size", str(batch_size),
+        "--cuda-engine-mode", engine_mode,
+    ]
+    if windows:
+        if process_guard is not None:
+            raise ValueError("--cuda-process-guard applies only to POSIX persistent profiles")
+    elif engine_mode == "persistent":
+        if process_guard is None:
+            raise ValueError("POSIX persistent CUDA profiling requires --cuda-process-guard")
+        guard = Path(process_guard).resolve()
+        if not guard.is_file():
+            raise ValueError(f"CUDA process guard does not exist: {guard}")
+        arguments.extend(("--cuda-process-guard", str(guard)))
+    elif process_guard is not None:
+        raise ValueError("--cuda-process-guard applies only to POSIX persistent profiles")
+    return arguments
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--miner", required=True, type=Path)
@@ -422,6 +451,8 @@ def main() -> int:
     parser.add_argument("--cuda-engine", type=Path)
     parser.add_argument("--cuda-engine-mode", choices=("one-shot", "persistent"),
                         default="one-shot")
+    parser.add_argument("--cuda-process-guard", type=Path,
+                        help="required child process guard for POSIX persistent CUDA")
     parser.add_argument("--cpu-oracle", type=Path)
     parser.add_argument("--cuda-batch-size", type=int, default=128)
     parser.add_argument("--output", required=True, type=Path)
@@ -448,6 +479,10 @@ def main() -> int:
         parser.error("--cuda-engine and --cpu-oracle apply only to --device cuda")
     if args.device == "cpu" and args.cuda_engine_mode != "one-shot":
         parser.error("--cuda-engine-mode applies only to --device cuda")
+    if args.cuda_process_guard is not None and (
+            args.device != "cuda" or args.cuda_engine_mode != "persistent" or
+            sys.platform == "win32"):
+        parser.error("--cuda-process-guard applies only to POSIX persistent CUDA profiles")
     if output.exists():
         parser.error(f"refusing to overwrite profile output: {output}")
     profiler_sha256 = digest(Path(__file__).resolve())
@@ -473,10 +508,12 @@ def main() -> int:
         "--batch-size", str(args.nonce_count),
     ]
     if args.device == "cuda" and engine is not None and oracle is not None:
-        run_args.extend(("--device", "cuda", "--cuda-engine", str(engine),
-                         "--cpu-oracle", str(oracle), "--cuda-batch-size",
-                         str(args.cuda_batch_size), "--cuda-engine-mode",
-                         args.cuda_engine_mode))
+        try:
+            run_args.extend(cuda_engine_arguments(
+                engine, oracle, args.cuda_batch_size, args.cuda_engine_mode,
+                args.cuda_process_guard, windows=sys.platform == "win32"))
+        except ValueError as error:
+            parser.error(str(error))
 
     with tempfile.TemporaryDirectory(prefix="pepepow-v013-profile-") as temporary:
         stop_file = Path(temporary) / "stop.request"

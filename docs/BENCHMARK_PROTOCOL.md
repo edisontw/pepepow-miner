@@ -72,6 +72,8 @@ A terminal `complete` response with candidates may stop after the processed pref
 
 Startup fields measure device discovery, context selection/initialization, bounded buffer allocation, and CUDA event creation once for a child lifetime. Per-request fields distinguish matrix cache hit/miss, job preparation, matrix preparation event time, kernel event time, transfers, and helper-side full candidate recheck/count. Teardown reports event destruction and device buffer free after the final shutdown request. Parent-observed frame-send and response-decode are narrow wall intervals. `terminal_frame_receive_wait_wall_us` sums time blocked reading child response frames until completion; it includes child scheduling and CUDA execution (and any intervening cancellation acknowledgement), so it is a response-wait boundary, not pure IPC latency. It overlaps child work and must not be added to CUDA event or transfer intervals.
 
+On POSIX, a persistent CUDA localhost profile must pass `--cuda-process-guard PATH` to `tools/profile_loopback_mining.py`; the profiler validates and forwards this existing child-process guard to the miner. One-shot profiles do not require the option.
+
 ## Required benchmark record
 
 Record source and binary SHA-256, profiler/fixture SHA-256, host and OS build, CPU/GPU model, driver/runtime/compiler versions, thermal/power policy as observed (no automatic adjustment), job/header profile, nonce count, batch size, thread count, warm-up policy, start/end timestamps, event counts, rate formulas, distributions, failures, and instrumentation gaps. Keep live-pool samples, localhost fixtures, offline benchmarks, and GPU hardware tests separate.

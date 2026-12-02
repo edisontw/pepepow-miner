@@ -11,12 +11,35 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 from profile_loopback_mining import (  # noqa: E402
     BoundedProfileCollector,
+    cuda_engine_arguments,
     gpu_observation,
     timing_distributions,
 )
 
 
 def main() -> int:
+    guard_file = Path(__file__).resolve()
+    posix_persistent_args = cuda_engine_arguments(
+        Path("engine"), Path("oracle"), 128, "persistent", guard_file,
+        windows=False)
+    assert posix_persistent_args[-2:] == [
+        "--cuda-process-guard", str(guard_file)]
+    posix_one_shot_args = cuda_engine_arguments(
+        Path("engine"), Path("oracle"), 128, "one-shot", None,
+        windows=False)
+    assert "--cuda-process-guard" not in posix_one_shot_args
+    windows_persistent_args = cuda_engine_arguments(
+        Path("engine"), Path("oracle"), 128, "persistent", None,
+        windows=True)
+    assert "--cuda-process-guard" not in windows_persistent_args
+    try:
+        cuda_engine_arguments(Path("engine"), Path("oracle"), 128,
+                              "persistent", None, windows=False)
+    except ValueError as error:
+        assert "requires --cuda-process-guard" in str(error)
+    else:
+        raise AssertionError("POSIX persistent profiling must require its process guard")
+
     def collect() -> BoundedProfileCollector:
         collector = BoundedProfileCollector(metric_capacity=7, event_type_capacity=4, seed=19)
         collector.record({"event": "run_started", "process_startup_us": 11})
