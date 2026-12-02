@@ -59,7 +59,7 @@ inline CudaMatrixCacheKey make_cuda_matrix_cache_key(
   CudaMatrixCacheKey key;
   key.normalized_header = header;
   std::fill(key.normalized_header.begin() + kCudaNonceOffset,
-            key.normalized_header.end(), 0U);
+            key.normalized_header.end(), std::uint8_t{0});
   key.algorithm_identity.assign(algorithm_identity);
   key.build_identity.assign(build_identity);
   key.device_identity.assign(device_identity);
