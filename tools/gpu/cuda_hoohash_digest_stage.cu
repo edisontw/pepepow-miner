@@ -53,6 +53,55 @@ namespace {
 
 [[maybe_unused]] constexpr std::uint32_t kMaximumBatch = 10000;
 constexpr char kOutputMagic[8] = {'P', 'P', 'W', 'D', 'I', 'G', '1', '\0'};
+constexpr std::size_t kMatrixEntryCount = 4096U;
+constexpr std::size_t kSimpleLookupEntryCount = 4096U * 16U;
+
+#if defined(PEPEPOW_CUDA_ADAPTIVE_Q22_Q28)
+constexpr std::size_t kSimpleLookupCount = 2U;
+#elif defined(PEPEPOW_CUDA_FP64_SIMPLE_LUT)
+constexpr std::size_t kSimpleLookupCount = 1U;
+#elif defined(PEPEPOW_CUDA_Q22_MOD32_RNE) || defined(PEPEPOW_CUDA_Q24_RNE) || \
+    defined(PEPEPOW_CUDA_Q28_RNE)
+constexpr std::size_t kSimpleLookupCount = 1U;
+#else
+constexpr std::size_t kSimpleLookupCount = 0U;
+#endif
+
+std::size_t matrixAllocationBytes() {
+  return kMatrixEntryCount * sizeof(double) +
+         kSimpleLookupCount * kSimpleLookupEntryCount * sizeof(std::uint64_t);
+}
+
+std::uint64_t *simpleLookupPointer(double *matrix, std::size_t slot) {
+  if (matrix == nullptr || slot >= kSimpleLookupCount) return nullptr;
+  auto *bytes = reinterpret_cast<std::uint8_t *>(matrix);
+  auto *lookup = reinterpret_cast<std::uint64_t *>(
+      bytes + kMatrixEntryCount * sizeof(double));
+  return lookup + slot * kSimpleLookupEntryCount;
+}
+
+double *simpleDoubleLookupPointer(double *matrix, std::size_t slot) {
+  return reinterpret_cast<double *>(simpleLookupPointer(matrix, slot));
+}
+
+#if defined(PEPEPOW_CUDA_Q22_MOD32_RNE)
+constexpr unsigned int kFixedPointBits = 22U;
+constexpr std::uint64_t kFixedAccumulatorMask = 0xffffffffULL;
+constexpr double kFixedQuantizationScale = 4194304.0;
+constexpr double kFixedSelectorScale = 0x1p-32;
+#elif defined(PEPEPOW_CUDA_Q24_RNE)
+constexpr unsigned int kFixedPointBits = 24U;
+constexpr std::uint64_t kFixedAccumulatorMask =
+    (std::uint64_t{1024} << kFixedPointBits) - 1U;
+constexpr double kFixedQuantizationScale = 16777216.0;
+constexpr double kFixedSelectorScale = 0x1p-34;
+#elif defined(PEPEPOW_CUDA_Q28_RNE)
+constexpr unsigned int kFixedPointBits = 28U;
+constexpr std::uint64_t kFixedAccumulatorMask =
+    (std::uint64_t{1024} << kFixedPointBits) - 1U;
+constexpr double kFixedQuantizationScale = 268435456.0;
+constexpr double kFixedSelectorScale = 0x1p-38;
+#endif
 
 __device__ __constant__ std::uint32_t kBlake3Iv[8] = {
     0x6A09E667U, 0xBB67AE85U, 0x3C6EF372U, 0xA54FF53AU,
@@ -163,6 +212,53 @@ __device__ void blake3Hash80(const std::uint8_t input[80],
   }
 }
 
+#if defined(PEPEPOW_CUDA_BLAKE3_MIDSTATE)
+__global__ void prepareJobBlake3Midstate(const std::uint8_t *header,
+                                         std::uint32_t *midstate,
+                                         std::uint8_t *matrix_seed) {
+  if (blockIdx.x != 0U || threadIdx.x != 0U) return;
+  std::uint8_t first_block[64];
+  for (unsigned int index = 0; index < 64U; ++index) {
+    first_block[index] = header[index];
+  }
+  std::uint32_t compressed[16];
+  blake3Compress(kBlake3Iv, first_block, 64U, 1U, compressed);
+  for (unsigned int index = 0; index < 8U; ++index) {
+    midstate[index] = compressed[index];
+  }
+
+  std::uint8_t second_block[64]{};
+  for (unsigned int index = 0; index < 12U; ++index) {
+    second_block[index] = header[64U + index];
+  }
+  blake3Compress(midstate, second_block, 16U, 2U | 8U, compressed);
+  for (unsigned int index = 0; index < 8U; ++index) {
+    store32LittleEndian(compressed[index], matrix_seed + 4U * index);
+  }
+}
+
+__global__ void prepareHashInputsMidstate(const std::uint8_t *header,
+                                          const std::uint32_t *midstate,
+                                          std::uint32_t nonce_start,
+                                          std::uint32_t count,
+                                          std::uint8_t *first_passes) {
+  const std::uint32_t index = blockIdx.x * blockDim.x + threadIdx.x;
+  if (index >= count) return;
+  std::uint8_t second_block[64]{};
+  for (unsigned int byte = 0; byte < 12U; ++byte) {
+    second_block[byte] = header[64U + byte];
+  }
+  const std::uint32_t nonce = nonce_start + index;
+  store32LittleEndian(nonce, second_block + 12U);
+  std::uint32_t compressed[16];
+  blake3Compress(midstate, second_block, 16U, 2U | 8U, compressed);
+  std::uint8_t *output = first_passes + static_cast<std::size_t>(index) * 32U;
+  for (unsigned int word = 0; word < 8U; ++word) {
+    store32LittleEndian(compressed[word], output + word * 4U);
+  }
+}
+#endif
+
 __device__ void blake3Hash32(const std::uint8_t input[32],
                              std::uint8_t output[32]) {
   std::uint8_t block[64]{};
@@ -245,8 +341,226 @@ __global__ void generateMatrix(const std::uint8_t *matrix_seed,
   }
 }
 
+#if defined(PEPEPOW_CUDA_ADAPTIVE_Q22_Q28) || \
+    defined(PEPEPOW_CUDA_FP64_SIMPLE_LUT) || \
+    defined(PEPEPOW_CUDA_Q22_MOD32_RNE) || defined(PEPEPOW_CUDA_Q24_RNE) || \
+    defined(PEPEPOW_CUDA_Q28_RNE)
+template <unsigned int FractionBits>
+__global__ void generateSimpleLookup(const double *matrix,
+                                     std::uint64_t *lookup) {
+  const std::size_t index = static_cast<std::size_t>(blockIdx.x) *
+                                blockDim.x + threadIdx.x;
+  if (index >= kSimpleLookupEntryCount) return;
+  const std::size_t cell = index >> 4U;
+  const std::uint32_t vector_value = static_cast<std::uint32_t>(index & 0x0fU);
+  const double term = matrix[cell] * 0.0001 * static_cast<double>(vector_value);
+  constexpr double scale = static_cast<double>(std::uint64_t{1} << FractionBits);
+  lookup[index] = __double2ull_rn(term * scale);
+}
+
+#if defined(PEPEPOW_CUDA_FP64_SIMPLE_LUT)
+__global__ void generateSimpleDoubleLookup(const double *matrix,
+                                           double *lookup) {
+  const std::size_t index = static_cast<std::size_t>(blockIdx.x) *
+                                blockDim.x + threadIdx.x;
+  if (index >= kSimpleLookupEntryCount) return;
+  const std::size_t cell = index >> 4U;
+  const std::uint32_t vector_value = static_cast<std::uint32_t>(index & 0x0fU);
+  lookup[index] = matrix[cell] * 0.0001 * static_cast<double>(vector_value);
+}
+#endif
+
+cudaError_t generateSimpleLookups(double *matrix) {
+  constexpr unsigned int threads = 256U;
+  constexpr unsigned int blocks = static_cast<unsigned int>(
+      (kSimpleLookupEntryCount + threads - 1U) / threads);
+#if defined(PEPEPOW_CUDA_FP64_SIMPLE_LUT)
+  generateSimpleDoubleLookup<<<blocks, threads>>>(
+      matrix, simpleDoubleLookupPointer(matrix, 0U));
+  return cudaGetLastError();
+#else
+  std::uint64_t *first = simpleLookupPointer(matrix, 0U);
+#if defined(PEPEPOW_CUDA_ADAPTIVE_Q22_Q28)
+  generateSimpleLookup<22U><<<blocks, threads>>>(matrix, first);
+  cudaError_t error = cudaGetLastError();
+  if (error != cudaSuccess) return error;
+  generateSimpleLookup<28U><<<blocks, threads>>>(
+      matrix, simpleLookupPointer(matrix, 1U));
+  return cudaGetLastError();
+#elif defined(PEPEPOW_CUDA_Q22_MOD32_RNE)
+  generateSimpleLookup<22U><<<blocks, threads>>>(matrix, first);
+  return cudaGetLastError();
+#elif defined(PEPEPOW_CUDA_Q24_RNE)
+  generateSimpleLookup<24U><<<blocks, threads>>>(matrix, first);
+  return cudaGetLastError();
+#else
+  generateSimpleLookup<28U><<<blocks, threads>>>(matrix, first);
+  return cudaGetLastError();
+#endif
+#endif
+}
+#endif
+
+#if defined(PEPEPOW_CUDA_ADAPTIVE_Q22_Q28)
+__device__ __forceinline__ bool classifyFixedSelector(
+    std::uint64_t selector, std::uint64_t error, std::uint64_t mask,
+    std::uint64_t limit, bool &complex_branch) {
+  if (error > selector || error > mask - selector) return false;
+  if (selector + error <= limit) {
+    complex_branch = true;
+    return true;
+  }
+  if (selector - error > limit) {
+    complex_branch = false;
+    return true;
+  }
+  return false;
+}
+
+template <unsigned int FractionBits, bool Modulo32>
+__device__ bool calculateCertifiedMixed(
+    const double *matrix, const std::uint8_t vector[64],
+    const std::uint64_t *simple_lookup, std::uint32_t hash_xor,
+    double nonce_mod, std::uint8_t scaled_values[32]) {
+  constexpr std::uint64_t accumulator_mask = Modulo32
+      ? 0xffffffffULL
+      : (std::uint64_t{1024} << FractionBits) - 1U;
+  constexpr std::uint64_t scale = std::uint64_t{1} << FractionBits;
+  constexpr std::uint64_t limit = static_cast<std::uint64_t>(
+      0.02 * static_cast<double>(std::uint64_t{1} << (FractionBits + 10U)));
+  constexpr double quantization_scale = static_cast<double>(scale);
+  std::uint64_t selector = 0U;
+  std::uint64_t selector_error = 0U;
+  std::uint64_t even_product = 0U;
+
+  for (unsigned int row = 0; row < 64U; ++row) {
+    std::uint64_t sum = 0U;
+    std::uint64_t error = 0U;
+    for (unsigned int column = 0; column < 64U; ++column) {
+      const unsigned int cell = row * 64U + column;
+      bool complex_branch = false;
+      if (!classifyFixedSelector(selector, selector_error, accumulator_mask,
+                                 limit, complex_branch)) {
+        return false;
+      }
+
+      const std::uint8_t vector_byte = vector[column];
+      const double vector_value = static_cast<double>(vector_byte);
+      std::uint64_t quantized = 0U;
+      if (vector_byte != 0U) {
+        if (complex_branch) {
+          const double input = matrix[cell] * static_cast<double>(hash_xor) *
+                               vector_value + nonce_mod;
+          const double output_value = pepepow_cuda_v110::safeComplexTransform(input) *
+                                      vector_value * 1234.0;
+          if (!(output_value >= 0.0 && output_value < 80000.0)) return false;
+          quantized = __double2ull_rn(output_value * quantization_scale);
+        } else {
+          quantized = simple_lookup[cell * 16U + vector_byte];
+        }
+        ++error;
+      }
+
+      if constexpr (Modulo32) {
+        sum = static_cast<std::uint32_t>(
+            static_cast<std::uint32_t>(sum) +
+            static_cast<std::uint32_t>(quantized));
+      } else {
+        sum = (sum + quantized) & accumulator_mask;
+      }
+      selector = sum;
+      selector_error = error;
+    }
+
+    const std::uint64_t fraction = sum & (scale - 1U);
+    if (error > fraction || error >= scale - fraction) return false;
+    const std::uint64_t integer = sum >> FractionBits;
+    if ((row & 1U) == 0U) {
+      even_product = integer;
+    } else {
+      scaled_values[row / 2U] = static_cast<std::uint8_t>(
+          (even_product + integer) & 0xffU);
+    }
+  }
+  return true;
+}
+
+__device__ void calculateStrictMixed(const double *matrix,
+                                     const std::uint8_t vector[64],
+                                     std::uint32_t hash_xor, double nonce_mod,
+                                     std::uint8_t scaled_values[32]) {
+#if defined(PEPEPOW_CUDA_INTEGER_SELECTOR)
+  bool complex_branch = true;
+#else
+  double selector = 0.0;
+#endif
+  std::uint64_t even_product = 0U;
+  for (unsigned int row = 0; row < 64U; ++row) {
+    double product = 0.0;
+    for (unsigned int column = 0; column < 64U; ++column) {
+      const unsigned int cell = row * 64U + column;
+      const double vector_value = static_cast<double>(vector[column]);
+      double output_value = 0.0;
+#if defined(PEPEPOW_CUDA_INTEGER_SELECTOR)
+      if (complex_branch) {
+#else
+      if (selector <= 0.02) {
+#endif
+        const double input = matrix[cell] * static_cast<double>(hash_xor) *
+                             vector_value + nonce_mod;
+        output_value = pepepow_cuda_v110::safeComplexTransform(input) *
+                       vector_value * 1234.0;
+      } else {
+        output_value = matrix[cell] * 0.0001 * vector_value;
+      }
+      product += output_value;
+#if defined(PEPEPOW_CUDA_INTEGER_SELECTOR)
+      if (!(product >= 0.0) || !isfinite(product)) {
+        complex_branch = pepepow_cuda_v110::transformFactor(product) <= 0.02;
+      } else {
+        const std::uint64_t bits = static_cast<std::uint64_t>(__double_as_longlong(product));
+        const unsigned int exponent_bits = static_cast<unsigned int>((bits >> 52U) & 0x7ffU);
+        const int exponent = static_cast<int>(exponent_bits) - 1023;
+        // Division by 1024 is exact binary scaling here. For exponents 10..61,
+        // the selector fraction is the low (62 - exponent) significand bits.
+        if (exponent < 10) {
+          complex_branch = product <= 20.48;
+        } else if (exponent >= 62) {
+          complex_branch = true;
+        } else {
+          const unsigned int shift = static_cast<unsigned int>(62 - exponent);
+          const std::uint64_t significand = (bits & 0x000fffffffffffffULL) |
+                                            0x0010000000000000ULL;
+          const std::uint64_t fraction =
+              significand & ((std::uint64_t{1} << shift) - 1U);
+          // Binary64 0.02 equals this numerator times 2^-58.
+          constexpr std::uint64_t kSelectorThresholdNumerator =
+              0x147ae147ae147bULL;
+          const std::uint64_t threshold =
+              kSelectorThresholdNumerator >> (58U - shift);
+          complex_branch = fraction <= threshold;
+        }
+      }
+#else
+      selector = pepepow_cuda_v110::transformFactor(product);
+#endif
+    }
+    const std::uint64_t integer = __double2ull_rz(product);
+    if ((row & 1U) == 0U) {
+      even_product = integer;
+    } else {
+      scaled_values[row / 2U] = static_cast<std::uint8_t>(
+          (even_product + integer) & 0xffU);
+    }
+  }
+}
+#endif
+
 __global__ void calculateDigests(const std::uint8_t *first_passes,
                                  const double *matrix,
+                                 const std::uint64_t *simple_lookup_q22,
+                                 const std::uint64_t *simple_lookup_q28,
+                                 const double *simple_lookup_fp64,
                                  std::uint32_t nonce_start,
                                  std::uint32_t count,
                                  std::uint8_t *digests) {
@@ -267,34 +581,93 @@ __global__ void calculateDigests(const std::uint8_t *first_passes,
 
   const std::uint32_t nonce = nonce_start + index;
   const double nonce_mod = static_cast<double>(nonce & 0xffU);
+  std::uint8_t scaled_values[32];
+#if !defined(PEPEPOW_CUDA_ADAPTIVE_Q22_Q28)
   double sw = 0.0;
   std::uint64_t even_product = 0U;
-  std::uint8_t scaled_values[32];
+#endif
+#if defined(PEPEPOW_CUDA_ADAPTIVE_Q22_Q28)
+  bool certified = calculateCertifiedMixed<22U, true>(
+      matrix, vector, simple_lookup_q22, hash_xor, nonce_mod, scaled_values);
+  if (!certified) {
+    certified = calculateCertifiedMixed<28U, false>(
+        matrix, vector, simple_lookup_q28, hash_xor, nonce_mod, scaled_values);
+  }
+  if (!certified) {
+    calculateStrictMixed(matrix, vector, hash_xor, nonce_mod, scaled_values);
+  }
+#else
+#if defined(PEPEPOW_CUDA_Q22_MOD32_RNE) || defined(PEPEPOW_CUDA_Q24_RNE) || \
+    defined(PEPEPOW_CUDA_Q28_RNE)
+  std::uint64_t fixed_product = 0U;
+#endif
   for (unsigned int row = 0; row < 64U; ++row) {
+#if defined(PEPEPOW_CUDA_Q22_MOD32_RNE) || defined(PEPEPOW_CUDA_Q24_RNE) || \
+    defined(PEPEPOW_CUDA_Q28_RNE)
+    fixed_product = 0U;
+#else
     double product = 0.0;
+#endif
     for (unsigned int column = 0; column < 64U; ++column) {
       const double matrix_value = matrix[row * 64U + column];
       const double vector_value = static_cast<double>(vector[column]);
+      const bool complex_branch = sw <= 0.02;
       double output_value = 0.0;
-      if (sw <= 0.02) {
+#if defined(PEPEPOW_CUDA_ZERO_VECTOR_SKIP)
+      if (vector_value == 0.0) {
+        output_value = 0.0;
+      } else
+#endif
+      if (complex_branch) {
         const double input = matrix_value * static_cast<double>(hash_xor) *
                             vector_value + nonce_mod;
         output_value = pepepow_cuda_v110::safeComplexTransform(input) *
                        vector_value * 1234.0;
       } else {
+#if defined(PEPEPOW_CUDA_FP64_SIMPLE_LUT)
+        output_value = simple_lookup_fp64[
+            row * 64U * 16U + column * 16U + vector[column]];
+#elif !defined(PEPEPOW_CUDA_Q22_MOD32_RNE) && !defined(PEPEPOW_CUDA_Q24_RNE) && \
+    !defined(PEPEPOW_CUDA_Q28_RNE)
         output_value = matrix_value * 0.0001 * vector_value;
+#endif
       }
+#if defined(PEPEPOW_CUDA_Q22_MOD32_RNE) || defined(PEPEPOW_CUDA_Q24_RNE) || \
+    defined(PEPEPOW_CUDA_Q28_RNE)
+      const std::uint32_t vector_byte = vector[column];
+      const std::uint64_t quantized_term = vector_byte == 0U
+          ? 0U
+          : complex_branch
+              ? __double2ull_rn(output_value * kFixedQuantizationScale)
+              : simple_lookup_q22[row * 64U * 16U + column * 16U + vector_byte];
+#if defined(PEPEPOW_CUDA_Q22_MOD32_RNE)
+      fixed_product = static_cast<std::uint32_t>(
+          static_cast<std::uint32_t>(fixed_product) +
+          static_cast<std::uint32_t>(quantized_term));
+#else
+      fixed_product += quantized_term;
+#endif
+      sw = static_cast<double>(fixed_product & kFixedAccumulatorMask) *
+           kFixedSelectorScale;
+#else
       product += output_value;
       sw = pepepow_cuda_v110::transformFactor(product);
+#endif
     }
+#if defined(PEPEPOW_CUDA_Q22_MOD32_RNE) || defined(PEPEPOW_CUDA_Q24_RNE) || \
+    defined(PEPEPOW_CUDA_Q28_RNE)
+    const std::uint64_t row_integer = fixed_product >> kFixedPointBits;
+#else
+    const std::uint64_t row_integer = __double2ull_rz(product);
+#endif
     if ((row & 1U) == 0U) {
-      even_product = __double2ull_rz(product);
+      even_product = row_integer;
     } else {
-      const std::uint64_t odd_product = __double2ull_rz(product);
       scaled_values[row / 2U] = static_cast<std::uint8_t>(
-          (even_product + odd_product) & 0xffU);
+          (even_product + row_integer) & 0xffU);
     }
   }
+#endif
 
   std::uint8_t result[32];
   for (unsigned int byte = 0; byte < 32U; ++byte) {
@@ -539,6 +912,9 @@ bool writeTranscript(const std::string &path, std::uint32_t count,
   std::uint8_t *device_header = nullptr;
   std::uint8_t *device_first_passes = nullptr;
   std::uint8_t *device_matrix_seed = nullptr;
+#if defined(PEPEPOW_CUDA_BLAKE3_MIDSTATE)
+  std::uint32_t *device_midstate = nullptr;
+#endif
   double *device_matrix = nullptr;
   std::uint8_t *device_digests = nullptr;
   cudaEvent_t pipeline_begin = nullptr;
@@ -557,8 +933,15 @@ bool writeTranscript(const std::string &path, std::uint32_t count,
   if (error == cudaSuccess) {
     error = cudaMalloc(reinterpret_cast<void **>(&device_matrix_seed), 32U);
   }
+#if defined(PEPEPOW_CUDA_BLAKE3_MIDSTATE)
   if (error == cudaSuccess) {
-    error = cudaMalloc(reinterpret_cast<void **>(&device_matrix), 4096U * sizeof(double));
+    error = cudaMalloc(reinterpret_cast<void **>(&device_midstate),
+                       8U * sizeof(std::uint32_t));
+  }
+#endif
+  if (error == cudaSuccess) {
+    error = cudaMalloc(reinterpret_cast<void **>(&device_matrix),
+                       matrixAllocationBytes());
   }
   if (error == cudaSuccess) {
     error = cudaMalloc(reinterpret_cast<void **>(&device_digests), digest_bytes);
@@ -575,22 +958,44 @@ bool writeTranscript(const std::string &path, std::uint32_t count,
   if (error == cudaSuccess) {
     constexpr unsigned int threads = 128U;
     const unsigned int blocks = (count + threads - 1U) / threads;
+#if defined(PEPEPOW_CUDA_BLAKE3_MIDSTATE)
+    prepareJobBlake3Midstate<<<1, 1>>>(device_header, device_midstate,
+                                       device_matrix_seed);
+    error = cudaGetLastError();
+    if (error == cudaSuccess) {
+      prepareHashInputsMidstate<<<blocks, threads>>>(
+          device_header, device_midstate, nonce_start, count,
+          device_first_passes);
+      error = cudaGetLastError();
+    }
+#else
     prepareHashInputs<<<blocks, threads>>>(device_header, nonce_start, count,
                                            device_first_passes,
                                            device_matrix_seed);
     error = cudaGetLastError();
+#endif
     if (error == cudaSuccess) error = cudaEventRecord(prepare_end);
   }
   if (error == cudaSuccess) {
     generateMatrix<<<1, 1>>>(device_matrix_seed, device_matrix);
     error = cudaGetLastError();
+#if defined(PEPEPOW_CUDA_ADAPTIVE_Q22_Q28) || \
+    defined(PEPEPOW_CUDA_FP64_SIMPLE_LUT) || \
+    defined(PEPEPOW_CUDA_Q22_MOD32_RNE) || defined(PEPEPOW_CUDA_Q24_RNE) || \
+    defined(PEPEPOW_CUDA_Q28_RNE)
+    if (error == cudaSuccess) error = generateSimpleLookups(device_matrix);
+#endif
     if (error == cudaSuccess) error = cudaEventRecord(matrix_end);
   }
   if (error == cudaSuccess) {
     constexpr unsigned int threads = 128U;
     const unsigned int blocks = (count + threads - 1U) / threads;
-    calculateDigests<<<blocks, threads>>>(device_first_passes, device_matrix,
-                                          nonce_start, count, device_digests);
+    calculateDigests<<<blocks, threads>>>(
+        device_first_passes, device_matrix,
+        simpleLookupPointer(device_matrix, 0U),
+        simpleLookupPointer(device_matrix, 1U),
+        simpleDoubleLookupPointer(device_matrix, 0U),
+        nonce_start, count, device_digests);
     error = cudaGetLastError();
   }
   if (error == cudaSuccess) error = cudaEventRecord(pipeline_end);
@@ -617,6 +1022,10 @@ bool writeTranscript(const std::string &path, std::uint32_t count,
   }
   const cudaError_t free_digests = device_digests == nullptr
       ? cudaSuccess : cudaFree(device_digests);
+#if defined(PEPEPOW_CUDA_BLAKE3_MIDSTATE)
+  const cudaError_t free_midstate = device_midstate == nullptr
+      ? cudaSuccess : cudaFree(device_midstate);
+#endif
   const cudaError_t free_matrix = device_matrix == nullptr
       ? cudaSuccess : cudaFree(device_matrix);
   const cudaError_t free_seed = device_matrix_seed == nullptr
@@ -636,6 +1045,9 @@ bool writeTranscript(const std::string &path, std::uint32_t count,
   if (error == cudaSuccess && free_digests != cudaSuccess) error = free_digests;
   if (error == cudaSuccess && free_matrix != cudaSuccess) error = free_matrix;
   if (error == cudaSuccess && free_seed != cudaSuccess) error = free_seed;
+#if defined(PEPEPOW_CUDA_BLAKE3_MIDSTATE)
+  if (error == cudaSuccess && free_midstate != cudaSuccess) error = free_midstate;
+#endif
   if (error == cudaSuccess && free_first_passes != cudaSuccess) error = free_first_passes;
   if (error == cudaSuccess && free_header != cudaSuccess) error = free_header;
   if (error == cudaSuccess && destroy_pipeline_end != cudaSuccess) {
@@ -685,8 +1097,13 @@ bool writeTranscript(const std::string &path, std::uint32_t count,
   KernelResources prepare_resources{};
   KernelResources matrix_resources{};
   KernelResources digest_resources{};
+#if defined(PEPEPOW_CUDA_BLAKE3_MIDSTATE)
+  error = queryKernelResources(prepareHashInputsMidstate, digest_threads,
+                               digest_blocks, properties, prepare_resources);
+#else
   error = queryKernelResources(prepareHashInputs, digest_threads,
                                digest_blocks, properties, prepare_resources);
+#endif
   if (error == cudaSuccess) {
     error = queryKernelResources(generateMatrix, 1, 1, properties,
                                  matrix_resources);
@@ -933,6 +1350,9 @@ struct SearchDeviceBuffers {
   std::uint8_t *target = nullptr;
   std::uint8_t *first_passes = nullptr;
   std::uint8_t *matrix_seed = nullptr;
+#if defined(PEPEPOW_CUDA_BLAKE3_MIDSTATE)
+  std::uint32_t *midstate = nullptr;
+#endif
   double *matrix = nullptr;
   std::uint8_t *digests = nullptr;
   std::uint32_t *candidate_count = nullptr;
@@ -967,8 +1387,13 @@ struct SearchDeviceBuffers {
     if (error == cudaSuccess) {
       error = allocate_buffer(&matrix_seed, 32U);
     }
+#if defined(PEPEPOW_CUDA_BLAKE3_MIDSTATE)
     if (error == cudaSuccess) {
-      error = allocate_buffer(&matrix, 4096U * sizeof(double));
+      error = allocate_buffer(&midstate, 8U * sizeof(std::uint32_t));
+    }
+#endif
+    if (error == cudaSuccess) {
+      error = allocate_buffer(&matrix, matrixAllocationBytes());
     }
     if (error == cudaSuccess) error = allocate_buffer(&digests, digest_bytes);
     if (error == cudaSuccess) {
@@ -1001,6 +1426,9 @@ struct SearchDeviceBuffers {
     free_buffer(candidate_count);
     free_buffer(digests);
     free_buffer(matrix);
+#if defined(PEPEPOW_CUDA_BLAKE3_MIDSTATE)
+    free_buffer(midstate);
+#endif
     free_buffer(matrix_seed);
     free_buffer(first_passes);
     free_buffer(target);
@@ -1600,14 +2028,25 @@ int runBoundedSearch(const std::uint8_t header[80],
     // this immutable job. Build once, then reuse them across every bounded batch.
     error = cudaEventRecord(kernel_events.started);
     if (error == cudaSuccess) {
+#if defined(PEPEPOW_CUDA_BLAKE3_MIDSTATE)
+      prepareJobBlake3Midstate<<<1, 1>>>(buffers.header, buffers.midstate,
+                                        buffers.matrix_seed);
+#else
       prepareHashInputs<<<1, 1>>>(buffers.header, nonce_start, 1U,
                                   buffers.first_passes, buffers.matrix_seed);
+#endif
       error = cudaGetLastError();
     }
     if (error == cudaSuccess) {
       generateMatrix<<<1, 1>>>(buffers.matrix_seed, buffers.matrix);
       error = cudaGetLastError();
     }
+#if defined(PEPEPOW_CUDA_ADAPTIVE_Q22_Q28) || \
+    defined(PEPEPOW_CUDA_FP64_SIMPLE_LUT) || \
+    defined(PEPEPOW_CUDA_Q22_MOD32_RNE) || defined(PEPEPOW_CUDA_Q24_RNE) || \
+    defined(PEPEPOW_CUDA_Q28_RNE)
+    if (error == cudaSuccess) error = generateSimpleLookups(buffers.matrix);
+#endif
     if (error == cudaSuccess) error = cudaEventRecord(kernel_events.finished);
     if (error == cudaSuccess) error = cudaEventSynchronize(kernel_events.finished);
     if (error == cudaSuccess) {
@@ -1664,12 +2103,22 @@ int runBoundedSearch(const std::uint8_t header[80],
     const unsigned int blocks = (count + 127U) / 128U;
     error = cudaEventRecord(kernel_events.started);
     if (error != cudaSuccess) break;
+#if defined(PEPEPOW_CUDA_BLAKE3_MIDSTATE)
+    prepareHashInputsMidstate<<<blocks, 128>>>(
+        buffers.header, buffers.midstate, batch_start, count,
+        buffers.first_passes);
+#else
     prepareHashInputs<<<blocks, 128>>>(buffers.header, batch_start, count,
                                        buffers.first_passes, buffers.matrix_seed);
+#endif
     error = cudaGetLastError();
     if (error == cudaSuccess) {
-      calculateDigests<<<blocks, 128>>>(buffers.first_passes, buffers.matrix,
-                                        batch_start, count, buffers.digests);
+      calculateDigests<<<blocks, 128>>>(
+          buffers.first_passes, buffers.matrix,
+          simpleLookupPointer(buffers.matrix, 0U),
+          simpleLookupPointer(buffers.matrix, 1U),
+          simpleDoubleLookupPointer(buffers.matrix, 0U),
+          batch_start, count, buffers.digests);
       error = cudaGetLastError();
     }
     if (error == cudaSuccess) error = cudaMemset(buffers.candidate_count, 0,
