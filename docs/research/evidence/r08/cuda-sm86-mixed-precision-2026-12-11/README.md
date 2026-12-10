@@ -119,7 +119,7 @@ python "$Repo/tools/research/r08/benchmark_cuda_exact_variant.py" --test-script 
 - Integer-selector CUDA executable SHA-256: `8c022d33da7085910d06450b2cf2fb0a90ea53ca469e38b3893f0c03d18c87d2`.
 - CUDA test helper SHA-256: `9a144298384ff0ac888861999b8f3efb3647b8b9c066c52a1a4ea2220ffb4de4`.
 - CUDA source SHA-256: `fba6ad6a49945abe50314da0ef03fe66c7fa64d26ac42a639e84a5ad8d6ffd44`.
-- CMake source SHA-256: `7dc4813e66431bcb6a3c881c32ed72bc8cb4eb47518b8da2f0d29e8c965bceff`.
+- CMake source SHA-256: `b8ab75d963865a40e35f88027f64923c5e1c98f35b98d3f766046cd1f1b5b937`.
 - Million comparer SHA-256: `ca9af1e0167d5634ca040f097dcabf4444602f4143e37bf0635ca0dd9a76658c`.
 - Paired benchmark runner SHA-256: `49ef8c5b0f28e7c671ef3c3ae7ef638894b243c6fd0e311f14e10cd082ad0af8`.
 - Committed Q22 mismatch CSV SHA-256: `7c1ceb9d25fdf8441d12716a783b8e4deea346346cf98c817c32cd1092acd9f1`.
@@ -142,3 +142,7 @@ ctest --test-dir C:/Users/yench/Documents/ChatGPT/pepepow-miner/R08-import-20261
 Full segment transcripts and executables remain local. Tracked files are GPU source, the two runner scripts, this report, the research index, and 35 complete Q22/Q24 mismatch rows. Starting source SHA: `e2c146181dd5704e22fcceaa587f4260496c88d6`. The final GPU commit SHA is recorded by the stacked PR branch.
 
 Next implementation priority: profile the exact FP64 LUT + zero-skip kernel's nonlinear cost, local-memory accesses, and branch divergence when Nsight Compute/PTX/SASS tools are available. Keep energy and accepted-share rates pending.
+
+## Follow-up CMake configuration review
+
+The zero-vector-skip option guard now requires full-digest tests, transform diagnostics, and `BUILD_TESTING=ON`, matching the block that defines its executable and CTest entry. A fresh negative CMake configure was attempted with those tests enabled and diagnostics disabled, but compiler discovery stopped first: the isolated MSVC try-compile failed with C1902 before `project()` completed, so the configure-level negative check did not reach the guard. The condition was reviewed in source; no configure-level pass is claimed.
