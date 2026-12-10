@@ -1,16 +1,23 @@
 # R08 CPU precision handoff — 2026-12-10
 
-Target: Edison host DESKTOP-PNBFBQE, native Windows and WSL, RTX 3060 (sm_86).
+Target: Edison host DESKTOP-PNBFBQE, native Windows and WSL, RTX 3060 (sm_86). This is a research handoff; formal G0–G5 gates and distribution clearance remain unchanged.
 
-## Baseline and evidence
-- Main observed at 3dd7945840ee626a9cbde11051eef9e60e925937; refresh before work.
-- Research 08 deep report is already on main. Round 1 and 2 reports and summary CSVs are archived on this branch; historical experiment statements are not new hardware validation.
-- Raw Q22 RNE: 129994/130000 full-digest matches; Q28 RNE: 130000/130000; tiered Q22/Q28/FP64: 100000/100000 against a system-libm mirror, not independent consensus certification. Tiered paths: 99818/177/5. Five historical KATs passed; no new physical GPU tests.
-- Original ZIP packages remain separate local downloads: R08_AB_CPU_PRECISION_ROUND1.zip (SHA256 f84975416de7603a7552573234b598f92e7342db7dd0f8b1053627b06ff3801e) and R08_B_CPU_PRECISION_ROUND2.zip (SHA256 4a1516a79c1d44f03d65ce3780abe78879cbd7d3e1d8dafc10b69). Verify actual hashes against original manifests before use. The cloud container cannot resolve github.com, and the connector cannot directly transfer local ZIP bytes. Import these archives locally rather than reconstructing source from summaries. Keep research-only code and raw data separate from production.
+## Baseline and imported evidence
 
-## Codex execution order
-1. Fetch main and this research branch; inspect AGENTS.md, roadmap, Research 08, both round reports, existing oracle build and CUDA sources. Use a clean separate worktree; do not overwrite local changes. Review source provenance and file notices before committing extracted research code. Preserve raw data and archive manifests; exclude binaries and build outputs.
-2. Extract both ZIPs in separate directories and verify SHA256SUMS.txt. Build the round-2 fallback_probe and oracle_export with strict floating-point flags following its README. Reproduce the stored failure and 5 KATs. Build the independent PPWDIG1 Core/OpenLibm oracle from clean pinned Core bc08108ceccd957c79040dc7fedc1d56d8d47f97 and OpenLibm 9fbeafcd4f1b6ef6aa3946c1c8faead50f38a94d. Record actual compilation/linkage and hashes. Run compare_pinned_oracle.py on all four shard corpus CSVs, fail closed on discrepancy; never substitute the mirror for the oracle.
-3. Freeze independent one-million-nonce corpus and adversarial threshold/wrap/truncation fixtures. Compare Q22/Q24/Q28, tiered fallback, and exact reference; preserve all mismatch inputs. Audit certificate assumptions, including identical terms, rounding and cross-row selector state. Distinguish empirical parity from proof.
-4. After independent parity gate, develop opt-in CUDA Q28 and true uint32 modular Q22 variants and optional interval fallback. Preserve strict FP64 engine and mandatory canonical candidate verification. Use RTX 3060 sm_86 and offline benchmarks; profile kernel throughput, registers, spills, divergence, power, job initialization and effective candidate recall. Do not confuse raw kernel throughput, whole-session rate and difficulty-weighted pool work. No live pool without explicit authorization.
-5. Keep the previous lifecycle/packaging work as historical evidence. Do not prioritize 24-hour soak while arithmetic is changing. Do not change formal G0–G5 or distribution gates. Record commands, exact SHA, hardware, all results and limitations in English. Open a focused draft PR with review and exact-head CI; do not merge or release without authorization.
+- Authoritative main was refreshed to 3dd7945840ee626a9cbde11051eef9e60e925937. PR #87 started at exact head 1b0bca6a0859b3bc68602cf0dafa0eda7db34da2 in a separate clean worktree.
+- The full Research 08 report is on main. Both original CPU packages, all source, raw data, error cases, logs, manifests, and test inputs are now retained in docs/research/evidence/r08/original-packages/. Package integrity and license findings are in IMPORT_AND_LICENSE_NOTES.md.
+- The two committed summary CSVs now match the original package bytes. The PR versions had an extra leading index column; it was removed by replacing them with the verified originals.
+- Round-one observations remain exploratory: Q22 RNE 29,998/30,000 and Q28 RNE 30,000/30,000 across the documented follow-up inputs, against a system-libm mirror. Round two observed raw Q22 99,996/100,000 and Q28 100,000/100,000 against that mirror; tiered Q22→Q28→FP64 matched 100,000/100,000. These historical results alone are not consensus certification or speed evidence.
+
+## P0 independent oracle — completed
+
+- Pinned Core bc08108ceccd957c79040dc7fedc1d56d8d47f97 and OpenLibm 9fbeafcd4f1b6ef6aa3946c1c8faead50f38a94d were independently built/linked under WSL Ubuntu 24.04.4 with strict FP flags. No system libm was linked; compiler, source pins, linkage, symbol audit, and hashes are in independent-oracle-parity-2026-12-10.md.
+- Five fixed KATs and all 100,000 round-two nonce digests matched byte-for-byte across the Core/OpenLibm oracle, strict system-libm mirror, and tiered candidate. No mismatch was observed. The stored Q22 failure was reproduced at row 9, cell 639 and the certificate reported row-truncation uncertainty.
+- This result validates only the exact inputs and builds recorded in the report. It does not certify a general precision bound or replace the one-million-case study.
+
+## Next implementation sequence
+
+1. Freeze and hash a reproducible one-million-nonce corpus combining actual chain header templates, randomized templates, all nonce low bytes, boundaries, known Q22 failures, and numerical-boundary cases. Compare strict FP64, Q20, modular Q22, Q24, Q28, tiered fallback, integer-only uncertainty checks, and safe row-local fallback. Preserve every mismatch with complete digest bytes.
+2. After the independent corpus review, add separately selectable experimental CUDA engines without changing the existing strict reference or default miner path.
+3. Run offline RTX 3060 sm_86 benchmarks and record raw/effective rate, digest agreement, recall, registers, occupancy, spills, latency, VRAM, power, energy per hash, fallback, and initialization cost. Keep mandatory strict CPU candidate verification.
+4. Do not connect to a live pool, change formal acceptance gates, or publish an unverified Miner binary. Long-duration stability work remains deferred while arithmetic is changing.
