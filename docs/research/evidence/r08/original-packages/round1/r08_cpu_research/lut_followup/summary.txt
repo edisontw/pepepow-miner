@@ -1,0 +1,6 @@
+nonces=10000
+q22_lut_equal_reference=9999
+q22_lut_equivalent_mod32=10000
+q28_equal_reference=10000
+branch_cell_diff=0
+lookup_bytes=262144
