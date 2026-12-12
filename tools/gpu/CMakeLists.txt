@@ -32,6 +32,24 @@ option(PEPEPOW_CUDA_FULL_DIGEST_TESTS
   "Build the experimental CUDA full HooHash V110 digest parity stage" OFF)
 option(PEPEPOW_CUDA_FULL_DIGEST_10000_TESTS
   "Run the bounded 10,000-nonce CUDA full-digest parity test" OFF)
+option(PEPEPOW_CUDA_ZERO_VECTOR_SKIP_TESTS
+  "Build and test the opt-in exact zero-vector skip CUDA digest engine" OFF)
+option(PEPEPOW_CUDA_Q28_RNE_TESTS
+  "Build and test the experimental Q28 round-to-even CUDA digest engine" OFF)
+option(PEPEPOW_CUDA_Q28_ZERO_SKIP_TESTS
+  "Build and test the experimental Q28 RNE engine with exact zero-vector skipping" OFF)
+option(PEPEPOW_CUDA_Q22_MOD32_ENGINE
+  "Build the experimental modular Q22 RNE CUDA digest engine" OFF)
+option(PEPEPOW_CUDA_Q24_RNE_ENGINE
+  "Build the experimental Q24 RNE CUDA digest engine" OFF)
+option(PEPEPOW_CUDA_ADAPTIVE_Q22_Q28_TESTS
+  "Build and test the Q22 to Q28 to strict interval-fallback CUDA engine" OFF)
+option(PEPEPOW_CUDA_FP64_SIMPLE_LUT_TESTS
+  "Build and test strict FP64 with exact simple-branch LUT and zero-vector skipping" OFF)
+option(PEPEPOW_CUDA_INTEGER_SELECTOR_TESTS
+  "Build and test exact integer FP64 selector predicate with simple LUT and zero skipping" OFF)
+option(PEPEPOW_CUDA_BLAKE3_MIDSTATE_TESTS
+  "Build and test BLAKE3 nonce midstate reuse with strict FP64 LUT and zero skipping" OFF)
 option(PEPEPOW_CUDA_BOUNDED_SEARCH_TESTS
   "Build the opt-in bounded CUDA nonce search engine and Core candidate-recheck contract" OFF)
 option(PEPEPOW_CUDA_RESOURCE_FAILURE_TESTS
@@ -57,6 +75,46 @@ endif()
 if(PEPEPOW_CUDA_FULL_DIGEST_10000_TESTS AND NOT PEPEPOW_CUDA_FULL_DIGEST_TESTS)
   message(FATAL_ERROR
     "PEPEPOW_CUDA_FULL_DIGEST_10000_TESTS requires PEPEPOW_CUDA_FULL_DIGEST_TESTS")
+endif()
+if(PEPEPOW_CUDA_ZERO_VECTOR_SKIP_TESTS AND
+   (NOT PEPEPOW_CUDA_FULL_DIGEST_TESTS OR NOT PEPEPOW_CUDA_TRANSFORM_DIAGNOSTICS OR NOT BUILD_TESTING))
+  message(FATAL_ERROR
+    "PEPEPOW_CUDA_ZERO_VECTOR_SKIP_TESTS requires full-digest tests, transform diagnostics, and BUILD_TESTING=ON")
+endif()
+if(PEPEPOW_CUDA_Q28_RNE_TESTS AND
+   (NOT PEPEPOW_CUDA_FULL_DIGEST_TESTS OR NOT PEPEPOW_CUDA_TRANSFORM_DIAGNOSTICS OR NOT BUILD_TESTING))
+  message(FATAL_ERROR
+    "PEPEPOW_CUDA_Q28_RNE_TESTS requires full-digest tests, transform diagnostics, and BUILD_TESTING=ON")
+endif()
+if(PEPEPOW_CUDA_Q28_ZERO_SKIP_TESTS AND
+   (NOT PEPEPOW_CUDA_FULL_DIGEST_TESTS OR NOT PEPEPOW_CUDA_TRANSFORM_DIAGNOSTICS OR NOT BUILD_TESTING))
+  message(FATAL_ERROR
+    "PEPEPOW_CUDA_Q28_ZERO_SKIP_TESTS requires full-digest tests, transform diagnostics, and BUILD_TESTING=ON")
+endif()
+if((PEPEPOW_CUDA_Q22_MOD32_ENGINE OR PEPEPOW_CUDA_Q24_RNE_ENGINE) AND
+   (NOT PEPEPOW_CUDA_FULL_DIGEST_TESTS OR NOT PEPEPOW_CUDA_TRANSFORM_DIAGNOSTICS))
+  message(FATAL_ERROR
+    "Q22 and Q24 research engines require full-digest tests and transform diagnostics")
+endif()
+if(PEPEPOW_CUDA_ADAPTIVE_Q22_Q28_TESTS AND
+   (NOT PEPEPOW_CUDA_FULL_DIGEST_TESTS OR NOT PEPEPOW_CUDA_TRANSFORM_DIAGNOSTICS OR NOT BUILD_TESTING))
+  message(FATAL_ERROR
+    "PEPEPOW_CUDA_ADAPTIVE_Q22_Q28_TESTS requires full-digest tests, transform diagnostics, and BUILD_TESTING=ON")
+endif()
+if(PEPEPOW_CUDA_FP64_SIMPLE_LUT_TESTS AND
+   (NOT PEPEPOW_CUDA_FULL_DIGEST_TESTS OR NOT PEPEPOW_CUDA_TRANSFORM_DIAGNOSTICS OR NOT BUILD_TESTING))
+  message(FATAL_ERROR
+    "PEPEPOW_CUDA_FP64_SIMPLE_LUT_TESTS requires full-digest tests, transform diagnostics, and BUILD_TESTING=ON")
+endif()
+if(PEPEPOW_CUDA_INTEGER_SELECTOR_TESTS AND
+   (NOT PEPEPOW_CUDA_FULL_DIGEST_TESTS OR NOT PEPEPOW_CUDA_TRANSFORM_DIAGNOSTICS OR NOT BUILD_TESTING))
+  message(FATAL_ERROR
+    "PEPEPOW_CUDA_INTEGER_SELECTOR_TESTS requires full-digest tests, transform diagnostics, and BUILD_TESTING=ON")
+endif()
+if(PEPEPOW_CUDA_BLAKE3_MIDSTATE_TESTS AND
+   (NOT PEPEPOW_CUDA_FULL_DIGEST_TESTS OR NOT PEPEPOW_CUDA_TRANSFORM_DIAGNOSTICS OR NOT BUILD_TESTING))
+  message(FATAL_ERROR
+    "PEPEPOW_CUDA_BLAKE3_MIDSTATE_TESTS requires full-digest tests, transform diagnostics, and BUILD_TESTING=ON")
 endif()
 if(PEPEPOW_CUDA_BOUNDED_SEARCH_TESTS AND
    (NOT PEPEPOW_CUDA_FULL_DIGEST_TESTS OR NOT BUILD_TESTING))
@@ -521,6 +579,285 @@ if(PEPEPOW_CUDA_TRANSFORM_DIAGNOSTICS)
                 --evidence-dir
                 "${CMAKE_CURRENT_BINARY_DIR}/cuda-full-digest-10000-evidence")
       set_tests_properties(hoohash_cuda_full_digest_10000_nonce_parity
+        PROPERTIES
+          TIMEOUT 1800
+          ENVIRONMENT_MODIFICATION
+            "PATH=path_list_prepend:${_pepepow_transform_compiler_dir};PATH=path_list_prepend:${CUDAToolkit_BIN_DIR}")
+    endif()
+
+    if(PEPEPOW_CUDA_ZERO_VECTOR_SKIP_TESTS)
+      add_executable(pepepow-cuda-hoohash-digest-stage-zero-skip
+        cuda_hoohash_digest_stage.cu)
+      configure_cuda_probe_target(pepepow-cuda-hoohash-digest-stage-zero-skip)
+      target_compile_definitions(
+        pepepow-cuda-hoohash-digest-stage-zero-skip PRIVATE
+        PEPEPOW_CUDA_ZERO_VECTOR_SKIP=1)
+      target_compile_options(pepepow-cuda-hoohash-digest-stage-zero-skip PRIVATE
+        "$<$<COMPILE_LANGUAGE:CUDA>:--fmad=false>"
+        "$<$<COMPILE_LANGUAGE:CUDA>:--ftz=false>"
+        "$<$<COMPILE_LANGUAGE:CUDA>:--prec-div=true>"
+        "$<$<COMPILE_LANGUAGE:CUDA>:--prec-sqrt=true>")
+      set_target_properties(pepepow-cuda-hoohash-digest-stage-zero-skip PROPERTIES
+        CUDA_ARCHITECTURES "${PEPEPOW_CUDA_TEST_ARCHITECTURE}")
+      add_dependencies(pepepow-cuda-hoohash-digest-stage-zero-skip
+        pepepow-hoohash-digest-core-oracle-build)
+
+      add_test(NAME hoohash_cuda_zero_vector_skip_10000_nonce_parity
+        COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/test_cuda_hoohash_digest.py"
+                --oracle "${_pepepow_digest_oracle}"
+                --device-stage
+                "$<TARGET_FILE:pepepow-cuda-hoohash-digest-stage-zero-skip>"
+                --batch-start 0
+                --batch-count 10000
+                --batch-template-count 4
+                --evidence-dir
+                "${CMAKE_CURRENT_BINARY_DIR}/cuda-zero-vector-skip-10000-evidence")
+      set_tests_properties(hoohash_cuda_zero_vector_skip_10000_nonce_parity
+        PROPERTIES
+          TIMEOUT 1800
+          ENVIRONMENT_MODIFICATION
+            "PATH=path_list_prepend:${_pepepow_transform_compiler_dir};PATH=path_list_prepend:${CUDAToolkit_BIN_DIR}")
+    endif()
+
+    if(PEPEPOW_CUDA_Q28_RNE_TESTS)
+      add_executable(pepepow-cuda-hoohash-digest-stage-q28-rne
+        cuda_hoohash_digest_stage.cu)
+      configure_cuda_probe_target(pepepow-cuda-hoohash-digest-stage-q28-rne)
+      target_compile_definitions(pepepow-cuda-hoohash-digest-stage-q28-rne PRIVATE
+        PEPEPOW_CUDA_Q28_RNE=1)
+      target_compile_options(pepepow-cuda-hoohash-digest-stage-q28-rne PRIVATE
+        "$<$<COMPILE_LANGUAGE:CUDA>:--fmad=false>"
+        "$<$<COMPILE_LANGUAGE:CUDA>:--ftz=false>"
+        "$<$<COMPILE_LANGUAGE:CUDA>:--prec-div=true>"
+        "$<$<COMPILE_LANGUAGE:CUDA>:--prec-sqrt=true>")
+      set_target_properties(pepepow-cuda-hoohash-digest-stage-q28-rne PROPERTIES
+        CUDA_ARCHITECTURES "${PEPEPOW_CUDA_TEST_ARCHITECTURE}")
+      add_dependencies(pepepow-cuda-hoohash-digest-stage-q28-rne
+        pepepow-hoohash-digest-core-oracle-build)
+
+      add_test(NAME hoohash_cuda_q28_rne_10000_nonce_parity
+        COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/test_cuda_hoohash_digest.py"
+                --oracle "${_pepepow_digest_oracle}"
+                --device-stage
+                "$<TARGET_FILE:pepepow-cuda-hoohash-digest-stage-q28-rne>"
+                --batch-start 0
+                --batch-count 10000
+                --batch-template-count 4
+                --evidence-dir
+                "${CMAKE_CURRENT_BINARY_DIR}/cuda-q28-rne-10000-evidence")
+      set_tests_properties(hoohash_cuda_q28_rne_10000_nonce_parity
+        PROPERTIES
+          TIMEOUT 1800
+          ENVIRONMENT_MODIFICATION
+            "PATH=path_list_prepend:${_pepepow_transform_compiler_dir};PATH=path_list_prepend:${CUDAToolkit_BIN_DIR}")
+    endif()
+
+    if(PEPEPOW_CUDA_Q28_ZERO_SKIP_TESTS)
+      add_executable(pepepow-cuda-hoohash-digest-stage-q28-zero-skip
+        cuda_hoohash_digest_stage.cu)
+      configure_cuda_probe_target(pepepow-cuda-hoohash-digest-stage-q28-zero-skip)
+      target_compile_definitions(pepepow-cuda-hoohash-digest-stage-q28-zero-skip PRIVATE
+        PEPEPOW_CUDA_Q28_RNE=1
+        PEPEPOW_CUDA_ZERO_VECTOR_SKIP=1)
+      target_compile_options(pepepow-cuda-hoohash-digest-stage-q28-zero-skip PRIVATE
+        "$<$<COMPILE_LANGUAGE:CUDA>:--fmad=false>"
+        "$<$<COMPILE_LANGUAGE:CUDA>:--ftz=false>"
+        "$<$<COMPILE_LANGUAGE:CUDA>:--prec-div=true>"
+        "$<$<COMPILE_LANGUAGE:CUDA>:--prec-sqrt=true>")
+      set_target_properties(pepepow-cuda-hoohash-digest-stage-q28-zero-skip PROPERTIES
+        CUDA_ARCHITECTURES "${PEPEPOW_CUDA_TEST_ARCHITECTURE}")
+      add_dependencies(pepepow-cuda-hoohash-digest-stage-q28-zero-skip
+        pepepow-hoohash-digest-core-oracle-build)
+
+      add_test(NAME hoohash_cuda_q28_zero_skip_10000_nonce_parity
+        COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/test_cuda_hoohash_digest.py"
+                --oracle "${_pepepow_digest_oracle}"
+                --device-stage
+                "$<TARGET_FILE:pepepow-cuda-hoohash-digest-stage-q28-zero-skip>"
+                --batch-start 0
+                --batch-count 10000
+                --batch-template-count 4
+                --evidence-dir
+                "${CMAKE_CURRENT_BINARY_DIR}/cuda-q28-zero-skip-10000-evidence")
+      set_tests_properties(hoohash_cuda_q28_zero_skip_10000_nonce_parity
+        PROPERTIES
+          TIMEOUT 1800
+          ENVIRONMENT_MODIFICATION
+            "PATH=path_list_prepend:${_pepepow_transform_compiler_dir};PATH=path_list_prepend:${CUDAToolkit_BIN_DIR}")
+    endif()
+
+    if(PEPEPOW_CUDA_Q22_MOD32_ENGINE)
+      add_executable(pepepow-cuda-hoohash-digest-stage-q22-mod32
+        cuda_hoohash_digest_stage.cu)
+      configure_cuda_probe_target(pepepow-cuda-hoohash-digest-stage-q22-mod32)
+      target_compile_definitions(pepepow-cuda-hoohash-digest-stage-q22-mod32 PRIVATE
+        PEPEPOW_CUDA_Q22_MOD32_RNE=1)
+      target_compile_options(pepepow-cuda-hoohash-digest-stage-q22-mod32 PRIVATE
+        "$<$<COMPILE_LANGUAGE:CUDA>:--fmad=false>"
+        "$<$<COMPILE_LANGUAGE:CUDA>:--ftz=false>"
+        "$<$<COMPILE_LANGUAGE:CUDA>:--prec-div=true>"
+        "$<$<COMPILE_LANGUAGE:CUDA>:--prec-sqrt=true>")
+      set_target_properties(pepepow-cuda-hoohash-digest-stage-q22-mod32 PROPERTIES
+        CUDA_ARCHITECTURES "${PEPEPOW_CUDA_TEST_ARCHITECTURE}")
+      add_dependencies(pepepow-cuda-hoohash-digest-stage-q22-mod32
+        pepepow-hoohash-digest-core-oracle-build)
+    endif()
+
+    if(PEPEPOW_CUDA_Q24_RNE_ENGINE)
+      add_executable(pepepow-cuda-hoohash-digest-stage-q24-rne
+        cuda_hoohash_digest_stage.cu)
+      configure_cuda_probe_target(pepepow-cuda-hoohash-digest-stage-q24-rne)
+      target_compile_definitions(pepepow-cuda-hoohash-digest-stage-q24-rne PRIVATE
+        PEPEPOW_CUDA_Q24_RNE=1)
+      target_compile_options(pepepow-cuda-hoohash-digest-stage-q24-rne PRIVATE
+        "$<$<COMPILE_LANGUAGE:CUDA>:--fmad=false>"
+        "$<$<COMPILE_LANGUAGE:CUDA>:--ftz=false>"
+        "$<$<COMPILE_LANGUAGE:CUDA>:--prec-div=true>"
+        "$<$<COMPILE_LANGUAGE:CUDA>:--prec-sqrt=true>")
+      set_target_properties(pepepow-cuda-hoohash-digest-stage-q24-rne PROPERTIES
+        CUDA_ARCHITECTURES "${PEPEPOW_CUDA_TEST_ARCHITECTURE}")
+      add_dependencies(pepepow-cuda-hoohash-digest-stage-q24-rne
+        pepepow-hoohash-digest-core-oracle-build)
+    endif()
+
+    if(PEPEPOW_CUDA_ADAPTIVE_Q22_Q28_TESTS)
+      add_executable(pepepow-cuda-hoohash-digest-stage-adaptive-q22-q28
+        cuda_hoohash_digest_stage.cu)
+      configure_cuda_probe_target(pepepow-cuda-hoohash-digest-stage-adaptive-q22-q28)
+      target_compile_definitions(pepepow-cuda-hoohash-digest-stage-adaptive-q22-q28 PRIVATE
+        PEPEPOW_CUDA_ADAPTIVE_Q22_Q28=1)
+      target_compile_options(pepepow-cuda-hoohash-digest-stage-adaptive-q22-q28 PRIVATE
+        "$<$<COMPILE_LANGUAGE:CUDA>:--fmad=false>"
+        "$<$<COMPILE_LANGUAGE:CUDA>:--ftz=false>"
+        "$<$<COMPILE_LANGUAGE:CUDA>:--prec-div=true>"
+        "$<$<COMPILE_LANGUAGE:CUDA>:--prec-sqrt=true>")
+      set_target_properties(pepepow-cuda-hoohash-digest-stage-adaptive-q22-q28 PROPERTIES
+        CUDA_ARCHITECTURES "${PEPEPOW_CUDA_TEST_ARCHITECTURE}")
+      add_dependencies(pepepow-cuda-hoohash-digest-stage-adaptive-q22-q28
+        pepepow-hoohash-digest-core-oracle-build)
+
+      add_test(NAME hoohash_cuda_adaptive_q22_q28_10000_nonce_parity
+        COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/test_cuda_hoohash_digest.py"
+                --oracle "${_pepepow_digest_oracle}"
+                --device-stage
+                "$<TARGET_FILE:pepepow-cuda-hoohash-digest-stage-adaptive-q22-q28>"
+                --batch-start 0
+                --batch-count 10000
+                --batch-template-count 4
+                --evidence-dir
+                "${CMAKE_CURRENT_BINARY_DIR}/cuda-adaptive-q22-q28-10000-evidence")
+      set_tests_properties(hoohash_cuda_adaptive_q22_q28_10000_nonce_parity
+        PROPERTIES
+          TIMEOUT 1800
+          ENVIRONMENT_MODIFICATION
+            "PATH=path_list_prepend:${_pepepow_transform_compiler_dir};PATH=path_list_prepend:${CUDAToolkit_BIN_DIR}")
+    endif()
+
+    if(PEPEPOW_CUDA_FP64_SIMPLE_LUT_TESTS)
+      add_executable(pepepow-cuda-hoohash-digest-stage-fp64-simple-lut
+        cuda_hoohash_digest_stage.cu)
+      configure_cuda_probe_target(pepepow-cuda-hoohash-digest-stage-fp64-simple-lut)
+      target_compile_definitions(pepepow-cuda-hoohash-digest-stage-fp64-simple-lut PRIVATE
+        PEPEPOW_CUDA_FP64_SIMPLE_LUT=1
+        PEPEPOW_CUDA_ZERO_VECTOR_SKIP=1)
+      target_compile_options(pepepow-cuda-hoohash-digest-stage-fp64-simple-lut PRIVATE
+        "$<$<COMPILE_LANGUAGE:CUDA>:--fmad=false>"
+        "$<$<COMPILE_LANGUAGE:CUDA>:--ftz=false>"
+        "$<$<COMPILE_LANGUAGE:CUDA>:--prec-div=true>"
+        "$<$<COMPILE_LANGUAGE:CUDA>:--prec-sqrt=true>")
+      set_target_properties(pepepow-cuda-hoohash-digest-stage-fp64-simple-lut PROPERTIES
+        CUDA_ARCHITECTURES "${PEPEPOW_CUDA_TEST_ARCHITECTURE}")
+      add_dependencies(pepepow-cuda-hoohash-digest-stage-fp64-simple-lut
+        pepepow-hoohash-digest-core-oracle-build)
+
+      add_test(NAME hoohash_cuda_fp64_simple_lut_10000_nonce_parity
+        COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/test_cuda_hoohash_digest.py"
+                --oracle "${_pepepow_digest_oracle}"
+                --device-stage
+                "$<TARGET_FILE:pepepow-cuda-hoohash-digest-stage-fp64-simple-lut>"
+                --batch-start 0
+                --batch-count 10000
+                --batch-template-count 4
+                --evidence-dir
+                "${CMAKE_CURRENT_BINARY_DIR}/cuda-fp64-simple-lut-10000-evidence")
+      set_tests_properties(hoohash_cuda_fp64_simple_lut_10000_nonce_parity
+        PROPERTIES
+          TIMEOUT 1800
+          ENVIRONMENT_MODIFICATION
+            "PATH=path_list_prepend:${_pepepow_transform_compiler_dir};PATH=path_list_prepend:${CUDAToolkit_BIN_DIR}")
+    endif()
+
+    if(PEPEPOW_CUDA_BLAKE3_MIDSTATE_TESTS)
+      add_executable(pepepow-cuda-hoohash-digest-stage-blake3-midstate
+        cuda_hoohash_digest_stage.cu)
+      configure_cuda_probe_target(pepepow-cuda-hoohash-digest-stage-blake3-midstate)
+      target_compile_definitions(pepepow-cuda-hoohash-digest-stage-blake3-midstate PRIVATE
+        PEPEPOW_CUDA_BLAKE3_MIDSTATE=1
+        PEPEPOW_CUDA_FP64_SIMPLE_LUT=1
+        PEPEPOW_CUDA_ZERO_VECTOR_SKIP=1)
+      target_compile_options(pepepow-cuda-hoohash-digest-stage-blake3-midstate PRIVATE
+        "$<$<COMPILE_LANGUAGE:CUDA>:--fmad=false>"
+        "$<$<COMPILE_LANGUAGE:CUDA>:--ftz=false>"
+        "$<$<COMPILE_LANGUAGE:CUDA>:--prec-div=true>"
+        "$<$<COMPILE_LANGUAGE:CUDA>:--prec-sqrt=true>")
+      set_target_properties(pepepow-cuda-hoohash-digest-stage-blake3-midstate PROPERTIES
+        CUDA_ARCHITECTURES "${PEPEPOW_CUDA_TEST_ARCHITECTURE}")
+      add_dependencies(pepepow-cuda-hoohash-digest-stage-blake3-midstate
+        pepepow-hoohash-digest-core-oracle-build)
+
+      add_test(NAME hoohash_cuda_blake3_midstate_10000_nonce_parity
+        COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/test_cuda_hoohash_digest.py"
+                --oracle "${_pepepow_digest_oracle}"
+                --device-stage
+                "$<TARGET_FILE:pepepow-cuda-hoohash-digest-stage-blake3-midstate>"
+                --batch-start 0
+                --batch-count 10000
+                --batch-template-count 4
+                --evidence-dir
+                "${CMAKE_CURRENT_BINARY_DIR}/cuda-blake3-midstate-10000-evidence")
+      set_tests_properties(hoohash_cuda_blake3_midstate_10000_nonce_parity
+        PROPERTIES
+          TIMEOUT 1800
+          ENVIRONMENT_MODIFICATION
+            "PATH=path_list_prepend:${_pepepow_transform_compiler_dir};PATH=path_list_prepend:${CUDAToolkit_BIN_DIR}")
+    endif()
+
+    if(PEPEPOW_CUDA_INTEGER_SELECTOR_TESTS)
+      add_executable(pepepow-cuda-hoohash-digest-stage-integer-selector
+        cuda_hoohash_digest_stage.cu)
+      configure_cuda_probe_target(pepepow-cuda-hoohash-digest-stage-integer-selector)
+      target_compile_definitions(pepepow-cuda-hoohash-digest-stage-integer-selector PRIVATE
+        PEPEPOW_CUDA_INTEGER_SELECTOR=1
+        PEPEPOW_CUDA_FP64_SIMPLE_LUT=1
+        PEPEPOW_CUDA_ZERO_VECTOR_SKIP=1)
+      target_compile_options(pepepow-cuda-hoohash-digest-stage-integer-selector PRIVATE
+        "$<$<COMPILE_LANGUAGE:CUDA>:--fmad=false>"
+        "$<$<COMPILE_LANGUAGE:CUDA>:--ftz=false>"
+        "$<$<COMPILE_LANGUAGE:CUDA>:--prec-div=true>"
+        "$<$<COMPILE_LANGUAGE:CUDA>:--prec-sqrt=true>")
+      set_target_properties(pepepow-cuda-hoohash-digest-stage-integer-selector PROPERTIES
+        CUDA_ARCHITECTURES "${PEPEPOW_CUDA_TEST_ARCHITECTURE}")
+      add_dependencies(pepepow-cuda-hoohash-digest-stage-integer-selector
+        pepepow-hoohash-digest-core-oracle-build)
+
+      add_test(NAME hoohash_cuda_integer_selector_10000_nonce_parity
+        COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/test_cuda_hoohash_digest.py"
+                --oracle "${_pepepow_digest_oracle}"
+                --device-stage
+                "$<TARGET_FILE:pepepow-cuda-hoohash-digest-stage-integer-selector>"
+                --batch-start 0
+                --batch-count 10000
+                --batch-template-count 4
+                --evidence-dir
+                "${CMAKE_CURRENT_BINARY_DIR}/cuda-integer-selector-10000-evidence")
+      set_tests_properties(hoohash_cuda_integer_selector_10000_nonce_parity
         PROPERTIES
           TIMEOUT 1800
           ENVIRONMENT_MODIFICATION

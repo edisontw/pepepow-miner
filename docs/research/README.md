@@ -13,6 +13,10 @@ These documents are research and product-planning references, not current accept
 | 07 — Cross-platform lifecycle, security and distribution | [Reconstructed working report](07_CROSS_PLATFORM_LIFECYCLE_SECURITY_DISTRIBUTION.md) | — |
 | 08 — HooHash V110 mixed precision and advanced acceleration | [Research report](08_HOOHASH_V110_MIXED_PRECISION_AND_ADVANCED_ACCELERATION.md) | — |
 
+## R08 implementation evidence
+
+- [Native RTX 3060 sm_86 mixed-precision and exact-path study](evidence/r08/cuda-sm86-mixed-precision-2026-12-11/README.md) — pinned Core/OpenLibm full-digest comparisons, one-million-nonce GPU parity, paired CUDA-event measurements, kernel resource outputs, mismatch fixtures, and explicit measurement limits. Research-only; no default engine or release gate changed.
+
 Reports 04–06 retain their examined SHAs and historical evidence. Generated chat citation, filecite, and sandbox markers in these reports have been removed: report 04 uses its existing references where resolvable and explicitly retains the missing Owner-brief source gap; report 05 had no clickable URLs in its References section, so its source identifiers were removed without guessing; report 06 points to its in-document source sets, including Pool files pinned to the verified Pool main revision. Report 07 retains its reconstruction and source limitations. The [research integration review](../RESEARCH_LEDGER.md#phase-ii-research-04-07-integration-review) records the comparison against implementation, ADR-0001, event schema, benchmark protocol, and acceptance matrix. Original chat citation markers in reports 01 and 02 are historical pointers and are not treated as evidence. Consult the [source audit](../G0_SOURCE_AUDIT.md) and pinned primary sources before changing consensus or protocol behavior.
 
 [Return to project README](../../README.md) · [Technical documentation index](../README.md)
