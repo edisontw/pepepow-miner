@@ -20,6 +20,17 @@ def sha(path):
     return digest.hexdigest()
 
 
+def artifact_identity(path):
+    path = pathlib.Path(path).resolve(strict=True)
+    return {"path": str(path), "sha256": sha(path)}
+
+
+def require_same_identity(label, expected, observed):
+    if expected != observed:
+        raise RuntimeError(
+            f"{label} identity changed: expected {expected}, observed {observed}")
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--test-script", required=True, type=pathlib.Path)
@@ -39,6 +50,8 @@ def main():
     if a.repeats < 3 or not 1 <= a.batch_count <= 10000:
         p.error("repeats must be >=3 and batch-count must be in 1..10000")
 
+    if a.out_dir.exists() and (not a.out_dir.is_dir() or any(a.out_dir.iterdir())):
+        p.error("out-dir must be new or empty; use a fresh directory for each run")
     a.out_dir.mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
     paths = [str(x) for x in (a.cuda_bin, a.transform_bin) if x]
@@ -51,6 +64,26 @@ def main():
     experimental = a.experimental_name
     engines = {reference: a.reference_stage,
                experimental: a.experimental_stage}
+    artifact_ids = {
+        "runner": artifact_identity(__file__),
+        "oracle": artifact_identity(a.oracle),
+        "test_script": artifact_identity(a.test_script),
+        "engines": {name: artifact_identity(path) for name, path in engines.items()},
+    }
+    manifest = {
+        "schema_version": 1,
+        "status": "running",
+        "created_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "repeats": a.repeats,
+        "batch_count": a.batch_count,
+        "reference_name": reference,
+        "experimental_name": experimental,
+        "order_policy": "alternating engine order by repetition",
+        "artifacts": artifact_ids,
+    }
+    manifest_path = a.out_dir / "run-manifest.json"
+    with manifest_path.open("x", encoding="utf-8") as stream:
+        stream.write(json.dumps(manifest, indent=2) + "\n")
     runs = []
     paired = {}
     for rep in range(1, a.repeats + 1):
@@ -61,6 +94,19 @@ def main():
         for engine in order:
             out = a.out_dir / f"rep-{rep:02d}-{engine}"
             out.mkdir(parents=True, exist_ok=True)
+            before = {
+                "runner": artifact_identity(__file__),
+                "oracle": artifact_identity(a.oracle),
+                "test_script": artifact_identity(a.test_script),
+                "engine": artifact_identity(engines[engine]),
+            }
+            require_same_identity("runner before run", artifact_ids["runner"], before["runner"])
+            require_same_identity("oracle before run", artifact_ids["oracle"], before["oracle"])
+            require_same_identity(
+                "test script before run", artifact_ids["test_script"], before["test_script"])
+            require_same_identity(
+                f"{engine} executable before run", artifact_ids["engines"][engine],
+                before["engine"])
             command = [
                 sys.executable, str(a.test_script),
                 "--oracle", str(a.oracle), "--device-stage", str(engines[engine]),
@@ -76,6 +122,15 @@ def main():
                 f"wall_seconds={wall:.6f}\n\n{result.stdout}\n{result.stderr}",
                 encoding="utf-8",
             )
+            after = {
+                "runner": artifact_identity(__file__),
+                "oracle": artifact_identity(a.oracle),
+                "test_script": artifact_identity(a.test_script),
+                "engine": artifact_identity(engines[engine]),
+            }
+            for role in before:
+                require_same_identity(f"{role} during {engine} rep {rep}",
+                                     before[role], after[role])
             if result.returncode:
                 raise RuntimeError(f"{engine} rep {rep} failed: {result.stderr[-1200:]}")
             report_path = out / "full-digest-report.json"
@@ -101,6 +156,7 @@ def main():
                     for c in cases},
                 "case_transcript_sha256": {
                     c["case_id"]: c["gpu_transcript_sha256"] for c in cases},
+                "artifact_identity": before,
                 "report_sha256": sha(report_path), "evidence_dir": str(out),
             }
             paired[rep][engine] = item
@@ -130,8 +186,15 @@ def main():
         "reference_name": reference,
         "experimental_name": experimental,
         "order_policy": "alternating engine order by repetition",
-        "oracle_sha256": sha(a.oracle), "test_script_sha256": sha(a.test_script),
-        "engine_sha256": {name: sha(path) for name, path in engines.items()},
+        "runner_path": artifact_ids["runner"]["path"],
+        "runner_sha256": artifact_ids["runner"]["sha256"],
+        "oracle_path": artifact_ids["oracle"]["path"],
+        "oracle_sha256": artifact_ids["oracle"]["sha256"],
+        "test_script_path": artifact_ids["test_script"]["path"],
+        "test_script_sha256": artifact_ids["test_script"]["sha256"],
+        "engine_path": {name: artifact_ids["engines"][name]["path"] for name in engines},
+        "engine_sha256": {name: artifact_ids["engines"][name]["sha256"] for name in engines},
+        "artifact_identity_manifest": manifest_path.name,
         f"{reference}_pipeline_median_digests_per_second": statistics.median(reference_rates),
         f"{experimental}_pipeline_median_digests_per_second": statistics.median(optimized),
         "paired_pipeline_speedup_median_percent": (statistics.median(speedup) - 1) * 100,
@@ -143,6 +206,10 @@ def main():
     }
     report = a.out_dir / "paired-benchmark-summary.json"
     report.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    manifest["status"] = "complete"
+    manifest["completed_utc"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    manifest["summary_sha256"] = sha(report)
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     print(f"summary={report}")
     print(f"{reference}_pipeline_median_hps={result[f'{reference}_pipeline_median_digests_per_second']:.2f}")
     print(f"{experimental}_pipeline_median_hps={result[f'{experimental}_pipeline_median_digests_per_second']:.2f}")
