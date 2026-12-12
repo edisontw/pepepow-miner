@@ -126,6 +126,20 @@ python "$Repo/tools/research/r08/benchmark_cuda_exact_variant.py" --test-script 
 - Committed Q24 mismatch CSV SHA-256: `eb6da7ca51ff0e48699eb3fcf38be3c1eb9f679c1ac1b3595a239be601959305`.
 - Integer-selector GPU digest stream SHA-256: `9f4c8b7660b5cb055097fac83aa63fe64caf7111b0d92af745602084314a08b8`, identical to Core/OpenLibm and strict-reference streams.
 
+## Local artifact identity audit (2026-12-12)
+
+This read-only audit compared the retained Windows build outputs and reports. It did not execute a binary or rerun a CUDA corpus.
+
+The retained FP64-LUT million-digest report at `R08-import-20261210/build-r08/cuda-fp64-lut-million/cuda-million-parity-report.json` records device executable SHA-256 `3a3779a1beeefb45339a4f0d01783a0169bfbaafe68605cad90d7eeae984265f` and Core/OpenLibm oracle executable SHA-256 `c0ca96c381a6224bf067e3617df75c3b4fca7477465901566e4a99c826fb556c`. It records one million nonces and zero mismatches. Its corpus, manifest, strict-reference transcript, and digest-stream hashes match the entries above.
+
+The first retained FP64 paired summary records the same `3a3779...` device executable and `c0ca96...` oracle. The later `cuda-integer-selector-paired-bench-final/paired-benchmark-summary.json` records FP64-LUT executable SHA-256 `2babcd33fd69b5dbad3fec5213d732ea781bbb418a6f9e665ec148172e29ad85`, integer-selector executable SHA-256 `8c022d33da7085910d06450b2cf2fb0a90ea53ca469e38b3893f0c03d18c87d2`, and oracle SHA-256 `b9e837831921a51617d68914837a952aa492ff01c11549e0e9b89863cdfb8cc2`. The paired runner hashes the executable paths when writing its summary, so these are run-specific identities, not transcript hashes.
+
+The FP64 executable SHA-256 `4d50675e0f9c1cb65f7353e7ec080153593175f607da7cb7ce27b2aab7a2e61c` listed above cannot be mapped to a retained binary or JSON report in the audited `build-r08` tree. The reproduction command names `cuda-fp64-lut-zero-skip-million` as its output directory, but that directory is absent; the retained million-digest report is under `cuda-fp64-lut-million` and records `3a3779...`/`c0ca96...`. The `4d50675...` value remains an unreconciled value from the earlier artifact table. Do not attribute it, or the `b9e837...` oracle from the later selector run, to the retained FP64 million-digest report.
+
+The current files in `native-gpu-zero-skip` are a later build: FP64-LUT executable SHA-256 `26a52507c27b34db1714ed39438241c38e92dcc4f957fb7721ead330ab059e34`, integer-selector executable SHA-256 `20deb5abcde17546216219e0c58aba6b8b5ded8ae67e32940f38ab352c82cbe2`, and oracle SHA-256 `1188f70c1c0bc59f4e231d98186dade10095d8e0b6078f20d5123bf81db36427`. The existing 10,000-nonce CTest log records FP64-LUT parity with pinned Core/OpenLibm; its report does not embed executable hashes. These current files do not replace the missing historical million-run executables. The build cache also has `PEPEPOW_CUDA_BOUNDED_SEARCH_TESTS=OFF`, so it does not provide the bounded-search executable.
+
+The tracked CUDA source and CMake file still hash to `fba6ad6a49945abe50314da0ef03fe66c7fa64d26ac42a639e84a5ad8d6ffd44` and `b8ab75d963865a40e35f88027f64923c5e1c98f35b98d3f766046cd1f1b5b937`, respectively. The tracked paired-runner currently hashes to `80addd869562d51f620d3bff398233d720b4e21d395450dd22415d8caa02f739`, not the `49ef8c...` value in the artifact table; the original runner bytes were not retained with the paired summary. Consequently, the exact origin of the `4d50675...` executable and `49ef8c...` runner hashes is unresolved from the retained files.
+
 ## Commands actually run for the final selector comparison
 
 These commands ran in the Visual Studio 2022 x64 developer environment established by `VsDevCmd.bat`, using the existing pinned build tree:
@@ -139,7 +153,7 @@ python tools/research/r08/benchmark_cuda_exact_variant.py --test-script C:/Users
 ctest --test-dir C:/Users/yench/Documents/ChatGPT/pepepow-miner/R08-import-20261210/build-r08/native-gpu-zero-skip -R 'hoohash_cuda_(full_digest_10000_nonce_parity|zero_vector_skip_10000_nonce_parity|q28_rne_10000_nonce_parity|q28_zero_skip_10000_nonce_parity|adaptive_q22_q28_10000_nonce_parity|fp64_simple_lut_10000_nonce_parity|blake3_midstate_10000_nonce_parity|integer_selector_10000_nonce_parity)' --output-on-failure
 ```
 
-Full segment transcripts and executables remain local. Tracked files are GPU source, the two runner scripts, this report, the research index, and 35 complete Q22/Q24 mismatch rows. Starting source SHA: `e2c146181dd5704e22fcceaa587f4260496c88d6`. The final GPU commit SHA is recorded by the stacked PR branch.
+The segment transcripts and reports remain in the local evidence package and are not committed. The exact historical executable is not retained for every run; see the artifact identity audit above. Tracked files are GPU source, the two runner scripts, this report, the research index, and 35 complete Q22/Q24 mismatch rows. Starting source SHA: `e2c146181dd5704e22fcceaa587f4260496c88d6`. The final GPU commit SHA is recorded by the stacked PR branch.
 
 Next implementation priority: profile the exact FP64 LUT + zero-skip kernel's nonlinear cost, local-memory accesses, and branch divergence when Nsight Compute/PTX/SASS tools are available. Keep energy and accepted-share rates pending.
 
