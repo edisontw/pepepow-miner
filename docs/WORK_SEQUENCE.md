@@ -44,3 +44,89 @@
 ## Cross-platform and release work
 
 Stage native Linux CLI/compiler, GUI and process-containment validation after the Windows P0 boundary is stable. Do not claim Linux CUDA support without a native compiler/runtime/device run. AMD remains deferred without physical-device evidence. Long-duration stability, Owner GUI acceptance, G1–G5 and Distribution License Compliance remain separate items in [ROADMAP.md](ROADMAP.md) and [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
+
+## GPU throughput development plan
+
+**Planning snapshot** 2026-12-23, Asia/Taipei. This section organizes existing evidence and proposes future work. No new build, benchmark, test, pool session, hardware adjustment or release action was performed for this plan. The Owner decides when to authorize the next execution step. [ROADMAP.md](ROADMAP.md) remains the authority for formal gates and distribution status.
+
+### Baseline and evidence boundaries
+
+- Local checkout `D:/Dev/pepepow-miner` was on `codex/windows-ui-maintenance-20261222` at `c588011dd2c9162d78efab2bf7465b57ca3b447c`, equal to local `main` at inspection. The working tree already contained uncommitted UI, transport, CUDA and documentation changes. Their contents remain outside this plan's baseline claims. No worktree or branch was created.
+- The committed CUDA path in `tools/gpu/cuda_hoohash_digest_stage.cu` uses FP64 matrix values, the existing transform and selector, and full digest handling. The committed GUI presents one-shot as the default and persistent CUDA as experimental. Persistent mode reuses a child and a bounded matrix cache. The working copy also has pre-existing cache/preparation and Windows oracle-launch changes. The source inspection does not identify the executable the Owner actually ran.
+- The R08 CPU and native `sm_86` studies live in local Git objects. The research tip `d41db20a67ddb5861c33f5a07fbb4ccc67cf6d66` is not an ancestor of the inspected HEAD. It includes the CPU handoff at `604531882d615cd3a7bc260bc6e9fa9a269501a1` and research-only CUDA variants. The mainline [R08 research report](research/08_HOOHASH_V110_MIXED_PRECISION_AND_ADVANCED_ACCELERATION.md) is an analysis document. Its proposed speed tiers are unverified objectives.
+- Read the retained detailed reports with `git show d41db20a67ddb5861c33f5a07fbb4ccc67cf6d66:docs/research/R08_CODEX_HOST_HANDOFF.md`, `git show d41db20a67ddb5861c33f5a07fbb4ccc67cf6d66:docs/research/evidence/r08/million-nonce-precision-2026-12-11/README.md`, and `git show d41db20a67ddb5861c33f5a07fbb4ccc67cf6d66:docs/research/evidence/r08/cuda-sm86-mixed-precision-2026-12-11/README.md`. These paths belong to the research commit.
+- The pinned independent reference was Core `bc08108ceccd957c79040dc7fedc1d56d8d47f97` with OpenLibm `9fbeafcd4f1b6ef6aa3946c1c8faead50f38a94d`. The CPU P0 report records five KATs and 100,000 round-two full digests. CPU P1 records 1,000,000/1,000,000 strict FP64 matches on a frozen synthetic corpus of 400 headers, including 10 historical and five known-failure headers. The corpus covers nonce low bytes and uint32 boundaries. Earlier system-libm comparisons have a different reference and overlapping inputs.
+- CPU P1 recorded 108 Q20, 30 modular Q22 and five Q24 mismatches per million. Q28 RNE and the tested whole-nonce and row-local fallback variants had zero observed mismatches. The whole-nonce tier used Q22 for 998,057 cases, Q28 for 1,911 and FP64 for 32. The certificate and exceptional-input behavior remain unproven for arbitrary inputs. A CPU recheck of returned GPU candidates cannot recover candidates the GPU failed to return.
+- The native RTX 3060 `sm_86` report records eight 10,000-nonce parity variants. Its million-case FP64 LUT plus zero-skip replay reports zero full-digest mismatches. Q22 and Q24 each missed one positive at both the 4-bit and 8-bit synthetic target thresholds. The 12-bit sample had 250 positives. The report's Q28 plus LUT/zero-skip and adaptive variants also show zero observed mismatches. These observations cover the recorded corpus and target ladder.
+- Eight alternating-order, 10,000-digest pairs reported FP64 LUT plus zero skip at a +4.055% median paired CUDA-event pipeline delta, zero skip alone at +3.036%, and Q28 plus LUT/zero skip at +3.410%. Q28 alone was +0.009%, Q22 plus LUT +0.587%, Q24 plus LUT +0.469%, and adaptive Q22/Q28 fallback −46.887%. BLAKE3 midstate and integer-selector additions showed +0.006% and −0.085% against the FP64 LUT path. The 800-segment million-case FP64 LUT replay reported 75,316.66 event-pipeline digests/s. Different batch boundaries change the measured rate.
+- The research report's local artifact audit records different device/oracle hashes for the million replay and later paired summaries. The older runner hashed paths at summary time. The later runner adds before/after identity checks. Treat the exact binaries used in each older repetition as unresolved until reconciled. Source, compiler flags, corpus and executable identity must accompany any future comparison.
+- [The mainline paired localhost profile](VALIDATION_EVIDENCE/G4/persistent-cuda-main-paired-2026-12-02.md) recorded approximately 2.20–2.24 kH/s one-shot and 4.03 kH/s persistent whole-session across two reversed-order 12-second pairs, with one worker, 512 nonces per search and batch size 128. The active search rates were approximately 5.02 kH/s in both modes. No candidates were returned in those profiles. These are workload-specific session observations.
+- The Owner's later screenshot showed 3.34 kH/s active, 82.30 H/s whole-session and 19.68 H/s accepted work, with a separately reported pool estimate of 1.83 MH/s. The pool's worker, averaging window and difficulty normalization were not independently verified. No conversion between these values is established.
+
+### Measurement rules
+
+Use [BENCHMARK_PROTOCOL.md](BENCHMARK_PROTOCOL.md) for timing boundaries. Keep each numerator, denominator, unit, workload and source identity with the result.
+
+| Quantity | Interpretation |
+| --- | --- |
+| Exact implementation improvement | Less work or better reuse while preserving the consensus digest for every input. Verify full 32-byte output against the pinned independent oracle. |
+| CUDA event pipeline rate | Digests divided by the documented device-event intervals. The R08 harness includes preparation, matrix/LUT generation and digest events, with host setup, transfers, oracle and output excluded. Intervals can include device idle while the host queues work. |
+| Active search rate | Completed hashes divided by the documented active-search duration. Record the treatment of overlapping workers. |
+| Whole-session rate | Completed hashes divided by the miner session timer. Record startup, waits, retries, cancellation and teardown boundaries. |
+| Accepted work and pool estimate | Accepted work is difficulty-weighted pool work using the local reported window. A pool estimate uses the pool's own worker and time window. Capture difficulty, window and units before comparing. |
+| UI display | Reports the selected event-derived values and their labels. Preserve existing Windows GUI behavior. Display changes alone cannot establish a compute gain. |
+
+### Prioritized stages
+
+The following PASS and NO-GO criteria are proposed development decisions for future authorized work. They leave all formal gates unchanged. Each stage keeps the existing strict path available for rollback.
+
+#### 1. Freeze evidence and comparison boundaries
+
+- **Depends on** the inspected local HEAD, dirty-file inventory, R08 reports and mainline paired report.
+- **Output** a source and artifact manifest for the future candidate, including exact source state, relevant uncommitted changes, toolchain and flags, oracle pins, corpus hashes, binary hashes captured before and after execution, device identity and timing scope. Record unknowns and the Owner's actual executable identity if supplied.
+- **PASS** when the proposed comparison has traceable inputs and distinct stage, session and pool metrics. **NO-GO** for a speed claim when identities or denominators cannot be established.
+- **Stop and rollback** preserve the existing working tree and original receipts. Use the committed source as a reference only where its identity is established.
+
+#### 2. Prioritize exact FP64 LUT plus zero skipping
+
+- **Depends on** stage 1 and the R08 research implementation. This is the strongest recorded exact-path improvement in the paired device study. The +4.055% result is a screening lead for that workload.
+- **Output** a separately selectable implementation proposal that precomputes the simple-branch terms and skips only contributions known to be zero. Preserve selector updates, operation order, FP64 rounding and exceptional behavior. Include the LUT's 512 KiB storage and 32 KiB matrix in the resource budget.
+- **PASS** requires full-digest agreement with the pinned oracle on KATs, saved failures, boundary inputs and the frozen corpus for the changed binary. For performance promotion, propose at least eight alternating-order matched pairs, a median paired gain of at least 3% and positive deltas in at least six pairs.
+- **NO-GO** on any digest mismatch, unbounded storage, invalid artifact identity or a result below the proposed performance threshold. Preserve the failing inputs. Keep the strict path selected and retain the candidate for diagnosis only.
+
+#### 3. Establish end-to-end benefit and cache behavior
+
+- **Depends on** a stage 2 candidate with exactness evidence. Start with the existing one-shot and persistent implementations, including current cache and generation fencing.
+- **Output** a bounded offline comparison of active-search and whole-session rates, startup, job changes, cache hits and misses, transfer, child wait, CPU candidate recheck and cancellation. Compare like-for-like nonce counts, batch sizes and job-change schedules. Keep nested timing intervals separate.
+- **PASS** requires exact returned candidates, correct cache invalidation on changed work or device/build identity, bounded cancellation and cleanup, and no greater than 2% whole-session regression against the matched strict baseline. A session gain must be demonstrated before advertising one.
+- **NO-GO** on stale work, missed candidates, leaks, cancellation regression against the existing contract or a session regression above the proposed limit. Revert to the existing strict engine and cache behavior.
+
+#### 4. Profile the remaining exact-path bottlenecks
+
+- **Depends on** stage 3 showing where time is spent. The R08 kernel reported 80 registers/thread, 688 local stack bytes/thread, zero reported spill loads/stores and 50% theoretical occupancy on `sm_86`. Actual occupancy, cache behavior, stalls and energy remain unmeasured in that report.
+- **Output** a ranked list of measured bottlenecks and one isolated candidate at a time. Consider memory layout, reuse and scheduling only where the profile supports them. The historical BLAKE3 midstate reduced preparation registers from 72 to 40 with a noise-level pipeline delta. The integer selector also showed no useful gain.
+- **PASS** requires the stage 2 full-digest and paired-rate criteria, plus stage 3 session and lifecycle criteria for changes that affect integration. Report actual and theoretical occupancy separately.
+- **NO-GO** when the bottleneck is unmeasured, the gain stays within noise, resource use exceeds the agreed budget or correctness changes. Remove the isolated variant and return to the last accepted exact path.
+
+#### 5. Assess Q28 with a defensible error bound
+
+- **Depends on** the exact path and R08 numerical edge cases. Q28 RNE had zero observed CPU mismatches on the frozen million cases. The combined GPU Q28/LUT/zero-skip result includes changes beyond precision.
+- **Output** a bounded numerical analysis of rounding, branch thresholds, integer conversion, range and exceptional values. Specify an exact fallback for every input outside the proven region. Keep the consensus definition and strict reference unchanged.
+- **PASS** requires a sound bound or equivalent proof for the claimed region, complete digest agreement on the frozen and independent adversarial holdout cases, zero missed candidates on the target ladder, and the stage 2/3 performance criteria including fallback cost.
+- **NO-GO** on an unclassified boundary, unsupported input, missed candidate or unproven region without fallback. Retain Q28 as research-only and select the exact path.
+
+#### 6. Keep Q22 and Q24 conditional
+
+- **Depends on** a credible stage 5 bound and evidence that a cheaper guard can reduce total work. Raw Q22 and Q24 already produced 30 and five mismatches in the frozen corpus. The recorded adaptive fallback was substantially slower.
+- **Output** a costed proposal for a guard and strict fallback, including worst-case fallback frequency, branch and integer-boundary handling, and full candidate recall. Scope any future work to a separately selectable research variant.
+- **PASS** requires zero uncaught mismatches or missed candidates, a sound guard across the claimed input domain, and the same paired and session gains after guard and fallback overhead.
+- **NO-GO** if the guard cannot establish safety or the full cost fails the performance criteria. Retire that variant and keep FP64. Raw approximate outputs remain unsuitable for submission.
+
+#### 7. Prepare a decision and rollback package
+
+- **Depends on** evidence from any future stages that the Owner authorizes. Preserve the Windows GUI, existing resource controls and strict default.
+- **Output** a local decision record with exact artifacts, full-digest results, paired and session measurements, limitations, resource observations and a tested rollback procedure. Keep release and distribution decisions separate.
+- **PASS** for an internal recommendation requires reproducible evidence and a reversible selection of the candidate. **NO-GO** if evidence is incomplete or any preceding safety condition remains open. Formal gate status and private handoff HOLD remain unchanged.
+- **Stop and rollback** restore the strict implementation and existing engine selection. Any later live pool test, hardware work, release or distribution requires its own authorization.
+
+Before any future GPU execution, follow the existing resource rules and agree on a bounded duration and resource budget with the Owner. Do not stop other workloads or change clocks, voltage or power settings. The next decision is whether to authorize a focused offline stage 2 implementation and validation after the evidence identities are reconciled. No execution is scheduled by this plan.

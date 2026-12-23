@@ -115,6 +115,14 @@ if(BUILD_TESTING)
 
   if(WIN32)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_test(NAME desktop_alpha_cli_start_failure_smoke
+      COMMAND pepepow-desktop-alpha --self-test-cli-start-failure --self-test-en)
+    add_test(NAME desktop_alpha_cli_start_failure_traditional_chinese_smoke
+      COMMAND pepepow-desktop-alpha --self-test-cli-start-failure --self-test-zh)
+    set_tests_properties(
+      desktop_alpha_cli_start_failure_smoke
+      desktop_alpha_cli_start_failure_traditional_chinese_smoke
+      PROPERTIES TIMEOUT 8 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     if(PEPEPOW_ENABLE_PROCESS_TEST_HOOKS)
       add_test(NAME desktop_alpha_process_containment_fail_closed
         COMMAND "${Python3_EXECUTABLE}"

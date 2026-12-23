@@ -782,6 +782,54 @@ class MainWindow final : public QMainWindow {
     backend_.set_tick_interval_for_test(milliseconds);
   }
 
+  bool run_cli_start_failure_self_test() {
+    QTemporaryDir fixture;
+    if (!fixture.isValid()) return false;
+    auto* start = findChild<QPushButton*>(QStringLiteral("startButton"));
+    auto* stop = findChild<QPushButton*>(QStringLiteral("stopButton"));
+    if (!start || !stop) return false;
+
+    backend_selector_->setCurrentIndex(backend_selector_->findData(QStringLiteral("cli")));
+    device_->setCurrentIndex(device_->findData(QStringLiteral("cpu")));
+    endpoint_->setText(QStringLiteral("stratum+tcp://127.0.0.1:1"));
+    payout_->setText(QStringLiteral("synthetic-public-address"));
+    cpu_executable_->setText(QDir(fixture.path()).filePath(QStringLiteral("missing.exe")));
+    start->click();
+    const bool missing_rejected = start->isEnabled() && !stop->isEnabled() &&
+        connection_status_->text() == tr("Connection failed") &&
+        status_->text() == tr("Select an existing miner executable for this device or keep it in the Alpha bundle's bin folder.");
+
+    // A deliberately invalid local file exercises QProcess's failed-start path.
+    const auto invalid_path = QDir(fixture.path()).filePath(QStringLiteral("invalid-fixture.exe"));
+    QFile invalid(invalid_path);
+    if (!invalid.open(QIODevice::WriteOnly) || invalid.write("invalid fixture") != 15) return false;
+    invalid.close();
+    cpu_executable_->setText(invalid_path);
+    start->click();
+    bool completed = false;
+    QEventLoop loop;
+    QTimer poll;
+    poll.setInterval(5);
+    QObject::connect(&poll, &QTimer::timeout, &loop, [&] {
+      if (!session_active_ && !cli_backend_.is_running()) {
+        completed = true;
+        loop.quit();
+      }
+    });
+    QTimer::singleShot(2000, &loop, &QEventLoop::quit);
+    poll.start();
+    loop.exec();
+    const auto error_prefix = tr("Miner process failed to start: %1")
+                                  .section(QStringLiteral("%1"), 0, 0);
+    const bool passed = missing_rejected && completed && isVisible() && start->isEnabled() &&
+        !stop->isEnabled() && connection_status_->text() == tr("Connection failed") &&
+        status_->text().startsWith(error_prefix);
+    if (!passed)
+      std::fprintf(stderr, "CLI start failure: missing=%d completed=%d visible=%d status=%s\n",
+                   missing_rejected, completed, isVisible(), status_->text().toUtf8().constData());
+    return passed;
+  }
+
   bool run_mock_self_test(bool expect_traditional_chinese = false) {
     auto* start = findChild<QPushButton*>(QStringLiteral("startButton"));
     auto* stop = findChild<QPushButton*>(QStringLiteral("stopButton"));
@@ -810,6 +858,7 @@ class MainWindow final : public QMainWindow {
     QEventLoop loop;
     bool second_start_scheduled = false;
     bool user_stop_scheduled = false;
+    bool repeated_start_ignored = false;
     QTimer poll;
     poll.setInterval(5);
     QObject::connect(&poll, &QTimer::timeout, &loop, [&] {
@@ -826,10 +875,17 @@ class MainWindow final : public QMainWindow {
       if (current_events.count(QStringLiteral("\"event\":\"run_started\"")) >= 2 &&
           !user_stop_scheduled) {
         user_stop_scheduled = true;
-        QTimer::singleShot(50, stop, &QPushButton::click);
+        QTimer::singleShot(50, stop, [stop] {
+          stop->click();
+          stop->click();
+        });
       }
     });
-    QTimer::singleShot(0, start, &QPushButton::click);
+    QTimer::singleShot(0, start, [&] {
+      start->click();
+      repeated_start_ignored = !start->isEnabled() && stop->isEnabled();
+      start->click();
+    });
     QTimer::singleShot(4000, &loop, &QEventLoop::quit);
     poll.start();
     loop.exec();
@@ -837,6 +893,7 @@ class MainWindow final : public QMainWindow {
 
     const QString events = log->toPlainText();
     const bool passed = default_cli_and_no_auto_start && developer_and_diagnostics_collapsed &&
+           repeated_start_ignored &&
            cli_paths_hidden_in_mock &&
            events.count(QStringLiteral("\"event\":\"run_started\"")) == 2 &&
            events.contains(QStringLiteral("\"event\":\"connected\"")) &&
@@ -2514,6 +2571,8 @@ class MainWindow final : public QMainWindow {
       connection_status_->setText(tr("Connection failed"));
       return;
     }
+    cli_process_started_ = false;
+    cli_start_diagnostic_.clear();
     active_cli_session_ = true;
     set_session_active(true);
     status_->setText(tr("Starting configured miner process…"));
@@ -2721,19 +2780,26 @@ class MainWindow final : public QMainWindow {
                       {QStringLiteral("backend"), QStringLiteral("gui")},
                       {QStringLiteral("message"), message}};
     event = redact_diagnostic_object(event);
+    if (active_cli_session_ && !cli_process_started_)
+      cli_start_diagnostic_ = event.value(QStringLiteral("message")).toString();
     append_diagnostic_record(event);
     log_->appendPlainText(QString::fromUtf8(QJsonDocument(event).toJson(QJsonDocument::Compact)));
     status_->setText(event.value(QStringLiteral("message")).toString());
   }
 
   void on_cli_started() {
+    cli_process_started_ = true;
+    cli_start_diagnostic_.clear();
     status_->setText(tr("Miner CLI process running"));
   }
 
   void on_cli_finished(int exit_code, QProcess::ExitStatus exit_status) {
+    const bool start_failed = !cli_process_started_ && !cli_start_diagnostic_.isEmpty();
     active_cli_session_ = false;
     set_session_active(false);
-    if (!cli_terminal_status_.isEmpty()) {
+    if (start_failed) {
+      status_->setText(cli_start_diagnostic_);
+    } else if (!cli_terminal_status_.isEmpty()) {
       status_->setText(cli_terminal_status_);
     } else {
       status_->setText(exit_status == QProcess::NormalExit && exit_code == 0
@@ -2742,7 +2808,7 @@ class MainWindow final : public QMainWindow {
                            : tr("Miner process stopped after an error (exit %1)")
                                  .arg(exit_code));
     }
-    connection_status_->setText(tr("Stopped"));
+    connection_status_->setText(start_failed ? tr("Connection failed") : tr("Stopped"));
     job_status_->setText(QStringLiteral("—"));
     cli_terminal_status_.clear();
     last_cli_failure_status_.clear();
@@ -2966,6 +3032,8 @@ class MainWindow final : public QMainWindow {
   MockMinerBackend backend_;
   LiveCliBackend cli_backend_;
   bool active_cli_session_ = false;
+  bool cli_process_started_ = false;
+  QString cli_start_diagnostic_;
   bool close_after_cli_ = false;
   QString last_cli_failure_status_;
   QString cli_terminal_status_;
@@ -3273,6 +3341,8 @@ int main(int argc, char** argv) {
 
   const bool mock_self_test = app.arguments().contains(QStringLiteral("--self-test-mock"));
   const bool tray_self_test = app.arguments().contains(QStringLiteral("--self-test-tray"));
+  const bool cli_start_failure_self_test =
+      arguments.contains(QStringLiteral("--self-test-cli-start-failure"));
   const bool layout_self_test = arguments.contains(QStringLiteral("--self-test-layout"));
   const bool telemetry_self_test = arguments.contains(QStringLiteral("--self-test-telemetry"));
   const auto cli_test_index = arguments.indexOf(QStringLiteral("--self-test-cli"));
@@ -3307,11 +3377,18 @@ int main(int argc, char** argv) {
   const bool cuda_handshake_self_test = cuda_handshake_test_index >= 0 &&
                                         cuda_handshake_test_index + 4 < arguments.size();
   const bool any_self_test = settings_self_test || mock_self_test || tray_self_test ||
+      cli_start_failure_self_test ||
       layout_self_test || telemetry_self_test || cli_self_test || cli_cuda_mode_self_test ||
       cli_orphan_self_test ||
       cli_repeat_self_test || cli_exit_self_test ||
       cli_reconnect_self_test || cpu_cli_loopback_self_test || cuda_handshake_self_test;
   MainWindow window(settings_self_test || (!any_self_test), !any_self_test);
+  if (cli_start_failure_self_test) {
+    window.show();
+    const bool passed = window.run_cli_start_failure_self_test();
+    window.close();
+    return passed ? 0 : 1;
+  }
   if (settings_self_test) {
     const bool passed = run_settings_persistence_self_test(window);
     if (!passed) std::fprintf(stderr, "settings persistence self-test failed\n");
