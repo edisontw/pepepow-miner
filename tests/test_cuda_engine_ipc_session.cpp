@@ -2,17 +2,31 @@
 
 #include <array>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <mutex>
 #include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <csignal>
+#include <sys/types.h>
+#include <unistd.h>
+#endif
 
 namespace {
 
@@ -72,6 +86,44 @@ void wait_for_search(PersistentEngineSession& session) {
   throw std::runtime_error("search did not become in flight");
 }
 
+std::uint64_t read_process_id(const std::filesystem::path& path) {
+  for (int attempt = 0; attempt < 200; ++attempt) {
+    std::ifstream input(path);
+    std::uint64_t process_id = 0;
+    if (input >> process_id && process_id != 0) return process_id;
+    std::this_thread::sleep_for(5ms);
+  }
+  throw std::runtime_error("fake engine did not record its PID after shutdown request");
+}
+
+bool process_is_running(std::uint64_t process_id) {
+#ifdef _WIN32
+  if (process_id > std::numeric_limits<DWORD>::max()) {
+    throw std::runtime_error("fake engine PID does not fit the Windows process ID type");
+  }
+  HANDLE process = OpenProcess(SYNCHRONIZE, FALSE, static_cast<DWORD>(process_id));
+  if (process == nullptr) {
+    const DWORD error = GetLastError();
+    if (error == ERROR_INVALID_PARAMETER) return false;
+    throw std::runtime_error("could not inspect fake engine process after shutdown");
+  }
+  const DWORD state = WaitForSingleObject(process, 0);
+  (void)CloseHandle(process);
+  if (state == WAIT_OBJECT_0) return false;
+  if (state == WAIT_TIMEOUT) return true;
+  throw std::runtime_error("could not wait on fake engine process after shutdown");
+#else
+  if (process_id > static_cast<std::uint64_t>(std::numeric_limits<pid_t>::max())) {
+    throw std::runtime_error("fake engine PID does not fit the POSIX process ID type");
+  }
+  errno = 0;
+  if (kill(static_cast<pid_t>(process_id), 0) == 0) return true;
+  if (errno == ESRCH) return false;
+  if (errno == EPERM) return true;
+  throw std::runtime_error("could not inspect fake engine process after shutdown");
+#endif
+}
+
 void test_ready_handshake_search_staleness_and_shutdown(const std::string& engine,
                                                         const std::string& guard) {
   auto session = PersistentEngineSession::launch(config_for(engine, guard), after(3s));
@@ -112,6 +164,56 @@ void test_ready_handshake_search_staleness_and_shutdown(const std::string& engin
   }
   require(stopped_session_rejected_search,
           "search was accepted after graceful session shutdown");
+}
+
+void test_shutdown_timeout_escalates_and_retires_session(
+    const std::string& engine, const std::string& guard) {
+  const auto pid_file = std::filesystem::temp_directory_path() /
+      ("pepepow-ipc-shutdown-timeout-" +
+       std::to_string(PersistentEngineSession::Clock::now().time_since_epoch().count()) +
+       ".pid");
+  std::filesystem::remove(pid_file);
+  auto session = PersistentEngineSession::launch(
+      config_for(engine, guard,
+                 {"--withhold-shutdown-ack", "--shutdown-pid-file", pid_file.string()}),
+      after(3s));
+
+  const auto shutdown_started = PersistentEngineSession::Clock::now();
+  bool timed_out = false;
+  try {
+    session->graceful_shutdown(after(250ms), 100ms);
+  } catch (const ProcessTimeout&) {
+    timed_out = true;
+  }
+  const auto elapsed = PersistentEngineSession::Clock::now() - shutdown_started;
+  const auto child_pid = read_process_id(pid_file);
+  std::filesystem::remove(pid_file);
+  require(timed_out,
+          "withheld shutdown acknowledgement did not surface the bounded deadline timeout");
+  require(elapsed >= 150ms && elapsed < 6s,
+          "shutdown timeout escalation did not complete within its bounded window");
+
+  bool child_reaped = false;
+  for (int attempt = 0; attempt < 200; ++attempt) {
+    if (!process_is_running(child_pid)) {
+      child_reaped = true;
+      break;
+    }
+    std::this_thread::sleep_for(5ms);
+  }
+  require(child_reaped, "shutdown timeout escalation left the fake engine process running");
+  require(!session->restart_after_failure(after(1s)),
+          "timed-out shutdown allowed the retired session to launch a replacement");
+
+  bool retired_session_rejected_search = false;
+  try {
+    (void)session->search(make_request(session->engine_instance_id(), 1),
+                          [] { return current(); }, after(1s));
+  } catch (const ProcessError&) {
+    retired_session_rejected_search = true;
+  }
+  require(retired_session_rejected_search,
+          "timed-out shutdown left the retired session available for search");
 }
 
 void test_cancel_during_search_and_backpressure(const std::string& engine,
@@ -540,6 +642,8 @@ int main(int argc, char** argv) {
     const std::string guard = argc > 2 ? argv[2] : std::string{};
     std::cerr << "session test: handshake, generations, shutdown\n";
     test_ready_handshake_search_staleness_and_shutdown(engine, guard);
+    std::cerr << "session test: shutdown timeout escalation and retirement\n";
+    test_shutdown_timeout_escalates_and_retires_session(engine, guard);
     std::cerr << "session test: active cancellation and backpressure\n";
     test_cancel_during_search_and_backpressure(engine, guard);
     std::cerr << "session test: terminal/cancel retirement race\n";

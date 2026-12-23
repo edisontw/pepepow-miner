@@ -2,6 +2,7 @@
 #include "pepepow/cuda_engine_ipc_protocol.hpp"
 
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -87,6 +88,14 @@ bool has_mode(int argc, char** argv, const char* mode) {
   return false;
 }
 
+std::uint64_t current_process_id() {
+#ifdef _WIN32
+  return static_cast<std::uint64_t>(GetCurrentProcessId());
+#else
+  return static_cast<std::uint64_t>(getpid());
+#endif
+}
+
 unsigned increment_start_counter(const std::filesystem::path& path) {
   unsigned count = 0;
   {
@@ -122,6 +131,14 @@ int run(int argc, char** argv) {
   const bool candidate_on_search = has_mode(argc, argv, "--candidate-on-search");
   const bool mismatch_candidate_digest =
       has_mode(argc, argv, "--mismatch-candidate-digest");
+  const bool withhold_shutdown_ack = has_mode(argc, argv, "--withhold-shutdown-ack");
+  std::filesystem::path shutdown_pid_file;
+  for (int i = 1; i + 1 < argc; ++i) {
+    if (std::strcmp(argv[i], "--shutdown-pid-file") == 0) {
+      shutdown_pid_file = argv[i + 1];
+      break;
+    }
+  }
   unsigned delayed_search_ms = 0U;
   unsigned cancel_ack_delay_ms = 0U;
   for (int i = 1; i + 1 < argc; ++i) {
@@ -239,6 +256,19 @@ int run(int argc, char** argv) {
       continue;
     }
     const auto request = std::get<ShutdownRequest>(std::move(message));
+    if (withhold_shutdown_ack) {
+      if (shutdown_pid_file.empty()) {
+        throw std::runtime_error("withheld shutdown acknowledgement requires a PID file");
+      }
+      std::ofstream output(shutdown_pid_file, std::ios::trunc);
+      if (!output || !(output << current_process_id())) {
+        throw std::runtime_error("could not write fake engine shutdown PID");
+      }
+      output.flush();
+      if (!output) throw std::runtime_error("could not flush fake engine shutdown PID");
+      output.close();
+      for (;;) std::this_thread::sleep_for(1s);
+    }
     send(encode_shutdown_ack(ShutdownAck{
         request.engine_instance_id,
         PersistentCudaTeardownTimings{31, 32}}));
