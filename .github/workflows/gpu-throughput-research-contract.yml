@@ -9,6 +9,7 @@ on:
       - 'tests/test_gpu_throughput*.py'
       - 'tests/test_gpu_stage8_research.py'
       - 'tests/test_gpu_session_timing_analyze.py'
+      - 'tests/test_gpu_session_wait_compare.py'
       - 'include/pepepow/search_completion.hpp'
       - 'tests/test_q28*.py'
       - 'tests/test_cuda_hoohash_digest.py'
@@ -21,6 +22,7 @@ on:
       - 'tests/test_gpu_throughput*.py'
       - 'tests/test_gpu_stage8_research.py'
       - 'tests/test_gpu_session_timing_analyze.py'
+      - 'tests/test_gpu_session_wait_compare.py'
       - 'include/pepepow/search_completion.hpp'
       - 'tests/test_q28*.py'
       - 'tests/test_cuda_hoohash_digest.py'
@@ -56,6 +58,8 @@ jobs:
         run: python -B -m unittest discover -s tests -p "test_gpu_stage8_research.py"
       - name: Run session timing analysis tests
         run: python -B -m unittest discover -s tests -p "test_gpu_session_timing_analyze.py"
+      - name: Run session wait comparison tests
+        run: python -B -m unittest discover -s tests -p "test_gpu_session_wait_compare.py"
       - name: Build and test completion notification
         run: |
           cmake -S tools/research/session_wait -B build/session-wait-contract -DCMAKE_BUILD_TYPE=Release
