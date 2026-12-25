@@ -210,4 +210,11 @@ need separate validation before a default change can be considered.
 The [Windows socket-event research](VALIDATION_EVIDENCE/G4/socket-event-wait-cpu-20261225.md)
 preserves the short CPU session gain while reducing observed cancellation
 latency. A separate loopback-only target is available for an Owner-approved
-extended GPU comparison. GPU behavior remains unmeasured for this target.
+extended GPU comparison.
+
+The [extended socket-event GPU comparison](VALIDATION_EVIDENCE/G4/socket-event-wait-gpu-20261225.md)
+completed two reversed ten-second pairs at each of 64, 128 and 256 batch sizes.
+Whole-session median paired gains were +10.19%, +14.38% and +25.00%.
+Job replacements passed in the local probe. The 256-batch replacement median
+and stop-to-exit observations warrant a longer stress test. Keep the candidate
+default-off and Stage 7 NO-GO pending further evidence.
