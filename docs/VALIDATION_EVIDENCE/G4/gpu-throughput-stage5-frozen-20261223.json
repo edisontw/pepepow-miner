@@ -1,0 +1,31 @@
+{
+  "status": "passed",
+  "mode": "frozen",
+  "cpu_only": true,
+  "totals": {
+    "count": 1000000,
+    "certified": 999968,
+    "branch_fallback": 4,
+    "row_fallback": 28,
+    "range_fallback": 0,
+    "mismatches": 0
+  },
+  "groups": {
+    "frozen": 1000000
+  },
+  "target_bits": [
+    4,
+    8,
+    12
+  ],
+  "target_positives": [
+    62907,
+    3957,
+    250
+  ],
+  "independent_oracle_samples": 17,
+  "segments": 800,
+  "schedule_sha256": "6845c2952ffb5f666814ecc2f8bf380a2785b2a4be418a60bdf4c5c8399ce821",
+  "digest_sha256": "9f4c8b7660b5cb055097fac83aa63fe64caf7111b0d92af745602084314a08b8",
+  "elapsed_seconds": 290.5032035999975
+}

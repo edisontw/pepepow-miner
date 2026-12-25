@@ -1,0 +1,49 @@
+[11/14] Building CUDA object CMakeFiles\pepepow-cuda-hoohash-search-exact-lut.dir\cuda_hoohash_digest_stage.cu.obj
+ptxas info    : 0 bytes gmem, 312 bytes cmem[3]
+ptxas info    : Compiling entry function '_ZN57_GLOBAL__N__d24b1fc4_28_cuda_hoohash_digest_stage_cu_main23collectTargetCandidatesEPKhPhjjPjS3_S2_' for 'sm_86'
+ptxas info    : Function properties for _ZN57_GLOBAL__N__d24b1fc4_28_cuda_hoohash_digest_stage_cu_main23collectTargetCandidatesEPKhPhjjPjS3_S2_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 22 registers, used 0 barriers, 400 bytes cmem[0]
+ptxas info    : Compile time = 0.000 ms
+ptxas info    : Compiling entry function '_ZN57_GLOBAL__N__d24b1fc4_28_cuda_hoohash_digest_stage_cu_main16calculateDigestsEPKhPKdS3_jjPh' for 'sm_86'
+ptxas info    : Function properties for _ZN57_GLOBAL__N__d24b1fc4_28_cuda_hoohash_digest_stage_cu_main16calculateDigestsEPKhPKdS3_jjPh
+    688 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 80 registers, used 0 barriers, 688 bytes cumulative stack size, 392 bytes cmem[0], 464 bytes cmem[2]
+ptxas info    : Compile time = 0.000 ms
+ptxas info    : Compiling entry function '_ZN57_GLOBAL__N__d24b1fc4_28_cuda_hoohash_digest_stage_cu_main20generateSimpleLookupEPKdPd' for 'sm_86'
+ptxas info    : Function properties for _ZN57_GLOBAL__N__d24b1fc4_28_cuda_hoohash_digest_stage_cu_main20generateSimpleLookupEPKdPd
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 14 registers, used 0 barriers, 368 bytes cmem[0], 8 bytes cmem[2]
+ptxas info    : Compile time = 0.000 ms
+ptxas info    : Compiling entry function '_ZN57_GLOBAL__N__d24b1fc4_28_cuda_hoohash_digest_stage_cu_main14generateMatrixEPKhPd' for 'sm_86'
+ptxas info    : Function properties for _ZN57_GLOBAL__N__d24b1fc4_28_cuda_hoohash_digest_stage_cu_main14generateMatrixEPKhPd
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 38 registers, used 0 barriers, 368 bytes cmem[0], 8 bytes cmem[2]
+ptxas info    : Compile time = 0.000 ms
+ptxas info    : Compiling entry function '_ZN57_GLOBAL__N__d24b1fc4_28_cuda_hoohash_digest_stage_cu_main17prepareHashInputsEPKhjjPhS2_' for 'sm_86'
+ptxas info    : Function properties for _ZN57_GLOBAL__N__d24b1fc4_28_cuda_hoohash_digest_stage_cu_main17prepareHashInputsEPKhjjPhS2_
+    64 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 72 registers, used 0 barriers, 64 bytes cumulative stack size, 384 bytes cmem[0]
+ptxas info    : Compile time = 0.000 ms
+[12/14] Building CUDA object CMakeFiles\pepepow-cuda-hoohash-search.dir\cuda_hoohash_digest_stage.cu.obj
+ptxas info    : 0 bytes gmem, 312 bytes cmem[3]
+ptxas info    : Compiling entry function '_ZN57_GLOBAL__N__d24b1fc4_28_cuda_hoohash_digest_stage_cu_main23collectTargetCandidatesEPKhPhjjPjS3_S2_' for 'sm_86'
+ptxas info    : Function properties for _ZN57_GLOBAL__N__d24b1fc4_28_cuda_hoohash_digest_stage_cu_main23collectTargetCandidatesEPKhPhjjPjS3_S2_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 22 registers, used 0 barriers, 400 bytes cmem[0]
+ptxas info    : Compile time = 0.000 ms
+ptxas info    : Compiling entry function '_ZN57_GLOBAL__N__d24b1fc4_28_cuda_hoohash_digest_stage_cu_main16calculateDigestsEPKhPKdjjPh' for 'sm_86'
+ptxas info    : Function properties for _ZN57_GLOBAL__N__d24b1fc4_28_cuda_hoohash_digest_stage_cu_main16calculateDigestsEPKhPKdjjPh
+    688 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 80 registers, used 0 barriers, 688 bytes cumulative stack size, 384 bytes cmem[0], 472 bytes cmem[2]
+ptxas info    : Compile time = 0.000 ms
+ptxas info    : Compiling entry function '_ZN57_GLOBAL__N__d24b1fc4_28_cuda_hoohash_digest_stage_cu_main14generateMatrixEPKhPd' for 'sm_86'
+ptxas info    : Function properties for _ZN57_GLOBAL__N__d24b1fc4_28_cuda_hoohash_digest_stage_cu_main14generateMatrixEPKhPd
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 38 registers, used 0 barriers, 368 bytes cmem[0], 8 bytes cmem[2]
+ptxas info    : Compile time = 0.000 ms
+ptxas info    : Compiling entry function '_ZN57_GLOBAL__N__d24b1fc4_28_cuda_hoohash_digest_stage_cu_main17prepareHashInputsEPKhjjPhS2_' for 'sm_86'
+ptxas info    : Function properties for _ZN57_GLOBAL__N__d24b1fc4_28_cuda_hoohash_digest_stage_cu_main17prepareHashInputsEPKhjjPhS2_
+    64 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 72 registers, used 0 barriers, 64 bytes cumulative stack size, 384 bytes cmem[0]
+ptxas info    : Compile time = 0.000 ms

@@ -1,0 +1,25 @@
+{
+  "elevation_requested": false,
+  "gpu_workload_started": false,
+  "plan_approved": false,
+  "plan_sha256": "99e1f7facf5146ad4347fcd65456a7e195a563cf01b2be4a213ab56fafa90e6e",
+  "preflight": {
+    "client_count": 20,
+    "identities_match": true,
+    "idle_limit_percent": 15,
+    "outside_last_approved_plan": [
+      4
+    ],
+    "outside_retry_plan": [],
+    "utilization_percent_samples": [
+      6,
+      16,
+      16,
+      0,
+      1
+    ]
+  },
+  "reason": "Idle utilization exceeded 15 percent during read-only preflight",
+  "recorded_utc": "2026-12-24T14:51:27.746680+00:00",
+  "status": "stopped_at_readonly_preflight"
+}

@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "status": "aborted_before_gpu_work",
+  "approved_seconds": 150,
+  "approved_client_count": 15,
+  "approved_utilization_samples": [
+    1,
+    1,
+    0,
+    0,
+    0
+  ],
+  "watchdog_elapsed_seconds": 0.8291227999998227,
+  "watchdog_exit_code": 1,
+  "watchdog_timeout": false,
+  "supervisor_error": "GPU clients changed since the recorded baseline",
+  "gpu_profiles_written": 0,
+  "gpu_workload_started": false,
+  "read_only_followup_samples": [
+    {
+      "client_count": 16,
+      "added_since_approved": 3,
+      "removed_since_approved": 2,
+      "utilization_percent": 0,
+      "same_gpu": true
+    },
+    {
+      "client_count": 16,
+      "added_since_approved": 3,
+      "removed_since_approved": 2,
+      "utilization_percent": 0,
+      "same_gpu": true
+    },
+    {
+      "client_count": 16,
+      "added_since_approved": 3,
+      "removed_since_approved": 2,
+      "utilization_percent": 0,
+      "same_gpu": true
+    }
+  ],
+  "current_client_list_stable_across_three_samples": true,
+  "manifest_sha256": "5e589b44da82f273d14582e4d9402aafae1ca9c25af09f8b384ebb993e5d5e30",
+  "watchdog_receipt_sha256": "cabb6ef3957eba51e474a56d35e34ad3293e44569dd29490fa5915a93cfc5b5b",
+  "supervisor_log_sha256": "24eb556e5903eb18ed28e74500bf09efb66facfa9ac845a0ec21950fe3bc24de",
+  "background_proposal_path": "D:\\Dev\\pepepow-miner\\build\\gpu-throughput-20261223\\followup-retry-20261223\\proposed-background.json"
+}

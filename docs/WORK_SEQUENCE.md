@@ -47,7 +47,52 @@ Stage native Linux CLI/compiler, GUI and process-containment validation after th
 
 ## GPU throughput development plan
 
-**Planning snapshot** 2026-12-23, Asia/Taipei. This section organizes existing evidence and proposes future work. No new build, benchmark, test, pool session, hardware adjustment or release action was performed for this plan. The Owner decides when to authorize the next execution step. [ROADMAP.md](ROADMAP.md) remains the authority for formal gates and distribution status.
+**Execution record, 2026-12-23.** Stage 1 source and artifact boundaries are
+recorded in [the local evidence report](VALIDATION_EVIDENCE/G4/gpu-throughput-stage1-20261223.md).
+The [public evidence export](VALIDATION_EVIDENCE/G4/gpu-throughput-public-evidence-20261225.md)
+documents redacted machine identifiers and the original evidence hashes.
+**Stage 2 and 3 execution.** The opt-in FP64 lookup passed the frozen
+full-digest comparison. The corrected stage 3 candidate passed bounded and
+persistent contracts. Two corrected-binary pairs per mode stayed within the
+2% whole-session regression limit. The persistent session gain was small and
+negative. The one-shot results varied in sign. See the
+[stage 2 evidence](VALIDATION_EVIDENCE/G4/gpu-throughput-stage2-20261223.md) and
+[stage 3 evidence](VALIDATION_EVIDENCE/G4/gpu-throughput-stage3-20261223.md).
+The strict default and formal gates remain unchanged.
+
+**Stage 4 preliminary analysis.** The original profiles and offline compiler
+resource reports identify the digest kernel as the largest steady-state
+interval. Corrected-helper session pairs are now recorded, with no consistent
+whole-session gain. Nsight Compute is available in a separate D drive directory.
+The non-administrator counter query was denied. The Owner approved one revised
+collection, which stopped at read-only preflight when idle utilization reached
+18% against the 15% limit. The [profiler readiness
+record](VALIDATION_EVIDENCE/G4/gpu-throughput-stage4-20261224.md) covers the
+static analysis and both stop receipts. The 2026-12-25 offline supervisor
+review added single-use claims and dependency identities. All recorded
+proposals remain stopped. See the original
+[stage 4 evidence](VALIDATION_EVIDENCE/G4/gpu-throughput-stage4-20261223.md).
+**Stage 5 CPU assessment.** A conditional Q28 certificate with whole-nonce
+fallback matched the frozen million and the separate holdout. GPU term
+equivalence and fallback cost remain unverified. Stage 5 is pending its
+performance criteria. See the
+[stage 5 evidence](VALIDATION_EVIDENCE/G4/gpu-throughput-stage5-20261223.md).
+
+**Stage 6 decision.** Raw Q22 and Q24 remain unsuitable for submission. The
+conditional guard cost and stopping rule are recorded in the
+[stage 6 decision](VALIDATION_EVIDENCE/G4/gpu-throughput-stage6-20261223.md).
+
+**Stage 7 local decision.** The corrected helper improved active rates but
+showed no consistent whole-session gain. Hardware profiling remains open and
+promotion remains NO-GO. See the
+[stage 7 decision](VALIDATION_EVIDENCE/G4/gpu-throughput-stage7-20261223.md).
+The
+[corrected-helper follow-up](VALIDATION_EVIDENCE/G4/gpu-throughput-corrected-followup-20261223.md)
+records two pairs per mode. The separate
+[retry history](VALIDATION_EVIDENCE/G4/gpu-throughput-retry-proposal-20261223.md)
+records the preflight abort after a background change.
+
+**Planning snapshot** 2026-12-24, Asia/Taipei. Stage 2 and corrected Stage 3 measurements are recorded in the linked evidence. The latest Stage 4 work added static disassembly and a proposed counter collection. No profiling workload, pool session, hardware adjustment or release action was performed. [ROADMAP.md](ROADMAP.md) remains the authority for formal gates and distribution status.
 
 ### Baseline and evidence boundaries
 
@@ -103,7 +148,7 @@ The following PASS and NO-GO criteria are proposed development decisions for fut
 
 #### 4. Profile the remaining exact-path bottlenecks
 
-- **Depends on** stage 3 showing where time is spent. The R08 kernel reported 80 registers/thread, 688 local stack bytes/thread, zero reported spill loads/stores and 50% theoretical occupancy on `sm_86`. Actual occupancy, cache behavior, stalls and energy remain unmeasured in that report.
+- **Depends on** stage 3 showing where time is spent. The R08 kernel reported 80 registers/thread, 688 local stack bytes/thread, zero reported spill loads/stores and 50% theoretical occupancy on `sm_86`. Actual occupancy, cache behavior, stalls and energy remain unmeasured. The [current profiler readiness record](VALIDATION_EVIDENCE/G4/gpu-throughput-stage4-20261224.md) covers the permission error and new background clients.
 - **Output** a ranked list of measured bottlenecks and one isolated candidate at a time. Consider memory layout, reuse and scheduling only where the profile supports them. The historical BLAKE3 midstate reduced preparation registers from 72 to 40 with a noise-level pipeline delta. The integer selector also showed no useful gain.
 - **PASS** requires the stage 2 full-digest and paired-rate criteria, plus stage 3 session and lifecycle criteria for changes that affect integration. Report actual and theoretical occupancy separately.
 - **NO-GO** when the bottleneck is unmeasured, the gain stays within noise, resource use exceeds the agreed budget or correctness changes. Remove the isolated variant and return to the last accepted exact path.
@@ -129,4 +174,4 @@ The following PASS and NO-GO criteria are proposed development decisions for fut
 - **PASS** for an internal recommendation requires reproducible evidence and a reversible selection of the candidate. **NO-GO** if evidence is incomplete or any preceding safety condition remains open. Formal gate status and private handoff HOLD remain unchanged.
 - **Stop and rollback** restore the strict implementation and existing engine selection. Any later live pool test, hardware work, release or distribution requires its own authorization.
 
-Before any future GPU execution, follow the existing resource rules and agree on a bounded duration and resource budget with the Owner. Do not stop other workloads or change clocks, voltage or power settings. The next decision is whether to authorize a focused offline stage 2 implementation and validation after the evidence identities are reconciled. No execution is scheduled by this plan.
+Before any future GPU execution, follow the existing resource rules and use a bounded duration and current background-client baseline. Do not stop other workloads or change clocks, voltage or power settings. The approved Stage 4 collection and the read-only retry check both exceeded the 15% idle limit. The [readiness record](VALIDATION_EVIDENCE/G4/gpu-throughput-stage4-20261224.md) links both stop receipts.

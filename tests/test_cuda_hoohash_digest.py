@@ -110,7 +110,7 @@ def validate_error(completed):
     return error
 
 
-def validate_success(completed, start, count):
+def validate_success(completed, start, count, fp64_lut=False):
     require(completed.returncode == 0, "CUDA full-digest stage must exit 0")
     try:
         payload = json.loads(completed.stdout)
@@ -131,6 +131,11 @@ def validate_success(completed, start, count):
     elapsed_ms = payload["gpu_pipeline_ms"]
     digests_per_second = payload["gpu_pipeline_digests_per_second"]
     timing_scope = (
+        "CUDA event intervals bracket preparation, matrix and lookup generation, "
+        "and digest kernels; exclude host setup, allocation, transfer, oracle, "
+        "and output; intervals may include device idle time while the host "
+        "queues launches; not miner hashrate"
+    ) if fp64_lut else (
         "CUDA event intervals bracket the three ordered kernels; exclude host "
         "setup, allocation, transfer, oracle, and output; intervals may include "
         "device idle time while the host queues launches; not miner hashrate"
@@ -176,6 +181,8 @@ def validate_success(completed, start, count):
     kernel_names = {
         "prepareHashInputs", "generateMatrix", "calculateDigests",
     }
+    if fp64_lut:
+        kernel_names.add("generateSimpleLookup")
     resource_fields = {
         "threads_per_block", "grid_blocks", "registers_per_thread",
         "local_memory_bytes_per_thread",
@@ -220,7 +227,11 @@ def validate_success(completed, start, count):
             (count + metrics["threads_per_block"] - 1) //
             metrics["threads_per_block"]
         )
-        if kernel_name == "generateMatrix":
+        if kernel_name == "generateSimpleLookup":
+            require(metrics["threads_per_block"] == 256 and
+                    metrics["grid_blocks"] == 256,
+                    "lookup generation launch dimensions changed")
+        elif kernel_name == "generateMatrix":
             require(metrics["threads_per_block"] == 1 and
                     metrics["grid_blocks"] == 1,
                     "matrix generation launch dimensions changed")
@@ -330,6 +341,29 @@ def validate_success_contract_fixture():
     )
     validate_success(valid, 23, 4)
 
+    lookup_payload = json.loads(json.dumps(payload))
+    lookup_payload["gpu_pipeline_timing_scope"] = (
+        "CUDA event intervals bracket preparation, matrix and lookup generation, "
+        "and digest kernels; exclude host setup, allocation, transfer, oracle, "
+        "and output; intervals may include device idle time while the host "
+        "queues launches; not miner hashrate"
+    )
+    lookup_payload["kernel_resources"]["generateSimpleLookup"] = dict(
+        lookup_payload["kernel_resources"]["prepareHashInputs"],
+        threads_per_block=256, grid_blocks=256,
+    )
+    lookup_valid = subprocess.CompletedProcess(
+        args=["mock-cuda-lut-stage"], returncode=0,
+        stdout=json.dumps(lookup_payload), stderr="",
+    )
+    validate_success(lookup_valid, 23, 4, fp64_lut=True)
+    try:
+        validate_success(lookup_valid, 23, 4)
+    except DigestStageError:
+        pass
+    else:
+        raise DigestStageError("strict metadata accepted a lookup experiment")
+
     invalid_payloads = []
     invalid_elapsed = dict(payload, gpu_pipeline_ms=float("nan"))
     invalid_payloads.append(invalid_elapsed)
@@ -401,7 +435,7 @@ def validate_batch_template_contract():
     print("MULTI-TEMPLATE CONTRACT: 4 unique headers; each covers nonce low bytes 0–255")
 
 
-def run_case(stage, case_id, header, start, count, root, cpu):
+def run_case(stage, case_id, header, start, count, root, cpu, fp64_lut=False):
     gpu_path = root / f"gpu-{case_id}-{start}-{count}.bin"
     completed = subprocess.run([
         stage, "--header-hex", header.hex(), "--nonce-start", str(start),
@@ -419,7 +453,7 @@ def run_case(stage, case_id, header, start, count, root, cpu):
         return {"status": "skipped_no_device", "error": error["code"],
                 "device": None, "gpu_path": None}
 
-    payload = validate_success(completed, start, count)
+    payload = validate_success(completed, start, count, fp64_lut)
     gpu = read_transcript(gpu_path, count)
     for offset, (cpu_digest, gpu_digest) in enumerate(zip(cpu, gpu)):
         if cpu_digest != gpu_digest:
@@ -441,7 +475,7 @@ def run_case(stage, case_id, header, start, count, root, cpu):
                 "gpu_pipeline_digests_per_second"]}
 
 
-def write_report(path, cases, result):
+def write_report(path, cases, result, fp64_lut=False):
     reports = []
     for case_id, header, start, count, cpu_path, cpu_digests, device_result in cases:
         gpu_path = device_result["gpu_path"]
@@ -476,6 +510,7 @@ def write_report(path, cases, result):
         "schema_version": 1,
         "stage": "hoohash_v110_full_digest_experiment",
         "diagnostic_only": True,
+        "fp64_lookup_experiment": fp64_lut,
         "full_digest_parity_passed": result == "live",
         "gpu_status": result,
         "core_sha": CORE_SHA,
@@ -484,6 +519,11 @@ def write_report(path, cases, result):
         "nonce_encoding": "little_endian_uint32_at_header_offsets_76_to_79",
         "digest_bytes_compared_per_case": 32,
         "timing_scope": (
+            "CUDA event intervals bracket preparation, matrix and lookup generation, "
+            "and digest kernels; exclude host setup, allocations, transfers, "
+            "oracle work, and output; intervals may include device idle time "
+            "while the host queues launches; not miner hashrate"
+        ) if fp64_lut else (
             "CUDA event intervals bracket the three ordered kernels; exclude "
             "host setup, allocations, transfers, oracle work, and output; "
             "intervals may include device idle time while the host queues "
@@ -511,6 +551,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--oracle", required=True)
     parser.add_argument("--device-stage", required=True)
+    parser.add_argument("--fp64-lut", action="store_true",
+                        help="Require the offline FP64 lookup experiment's metadata")
     parser.add_argument("--batch-start", type=int)
     parser.add_argument("--batch-count", type=int)
     parser.add_argument("--batch-template-count", type=int, default=1)
@@ -571,14 +613,14 @@ def main():
         device_cases = []
         for case_id, case_header, start, count, cpu_path, cpu_digests in prepared:
             device_result = run_case(args.device_stage, case_id, case_header,
-                                     start, count, root, cpu_digests)
+                                     start, count, root, cpu_digests, args.fp64_lut)
             device_cases.append((case_id, case_header, start, count, cpu_path,
                                  cpu_digests, device_result))
             if device_result["status"] == "skipped_no_device":
                 print("NO GPU: pinned Core full-digest fixtures passed; "
                       f"device execution explicitly skipped ({device_result['error']})")
                 write_report(root / "full-digest-report.json", device_cases,
-                             "skipped_no_device")
+                             "skipped_no_device", args.fp64_lut)
                 return 0
 
         invalid = subprocess.run([
@@ -589,7 +631,8 @@ def main():
         error = validate_error(invalid)
         require(error["code"] == "invalid_arguments",
                 "uint32 nonce wraparound must fail before CUDA initialization")
-        write_report(root / "full-digest-report.json", device_cases, "live")
+        write_report(root / "full-digest-report.json", device_cases, "live",
+                     args.fp64_lut)
 
     print("PINNED CORE FULL-DIGEST CORRECTNESS PASS; no production GPU miner "
           "or hashrate claim is made")

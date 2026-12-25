@@ -1,0 +1,19 @@
+{
+  "after": {
+    "fatbin_sha256": "61ebb83b446fb4971304d9eeda2bdefb3d75731f1a20b962786b07ad264ef336",
+    "fatbin_size_bytes": 240696,
+    "file_sha256": "68ab2422a65e42b3e4b358a54ba8f1760054d79f2264c361a538d25aed087b5e",
+    "file_size_bytes": 431616,
+    "name": "pepepow-cuda-hoohash-search.exe"
+  },
+  "before": {
+    "fatbin_sha256": "61ebb83b446fb4971304d9eeda2bdefb3d75731f1a20b962786b07ad264ef336",
+    "fatbin_size_bytes": 240696,
+    "file_sha256": "27e44959e7eeab96c74874835770a6029d3569363805b79406aabe5912e6c26a",
+    "file_size_bytes": 431616,
+    "name": "pepepow-cuda-hoohash-search.exe"
+  },
+  "fatbins_equal": true,
+  "schema_version": 1,
+  "scope": "PE .nv_fatb section only; host code and session performance are outside this comparison"
+}

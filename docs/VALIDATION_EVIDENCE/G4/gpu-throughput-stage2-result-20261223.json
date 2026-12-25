@@ -1,0 +1,93 @@
+{
+  "status": "pass",
+  "budget_seconds": 840,
+  "paired": [
+    {
+      "pair": 0,
+      "pipeline_ms": {
+        "strict": 84.05299377441406,
+        "candidate": 80.1812515258789
+      },
+      "gain_percent": 4.828737609920619
+    },
+    {
+      "pair": 1,
+      "pipeline_ms": {
+        "candidate": 80.16588592529297,
+        "strict": 77.3539810180664
+      },
+      "gain_percent": -3.507607849362493
+    },
+    {
+      "pair": 2,
+      "pipeline_ms": {
+        "strict": 77.34681701660156,
+        "candidate": 73.88159942626953
+      },
+      "gain_percent": 4.69023087919227
+    },
+    {
+      "pair": 3,
+      "pipeline_ms": {
+        "candidate": 73.91744232177734,
+        "strict": 77.34579467773438
+      },
+      "gain_percent": 4.638083040039098
+    },
+    {
+      "pair": 4,
+      "pipeline_ms": {
+        "strict": 77.65196990966797,
+        "candidate": 73.83961486816406
+      },
+      "gain_percent": 5.163021297322068
+    },
+    {
+      "pair": 5,
+      "pipeline_ms": {
+        "candidate": 74.10176086425781,
+        "strict": 77.3222427368164
+      },
+      "gain_percent": 4.346026106529344
+    },
+    {
+      "pair": 6,
+      "pipeline_ms": {
+        "strict": 77.3201904296875,
+        "candidate": 73.8897933959961
+      },
+      "gain_percent": 4.642585770008778
+    },
+    {
+      "pair": 7,
+      "pipeline_ms": {
+        "candidate": 73.88569641113281,
+        "strict": 77.35708618164062
+      },
+      "gain_percent": 4.698324491917161
+    }
+  ],
+  "corpus_count": 1000000,
+  "target_ladder": {
+    "4": {
+      "positive": 62907,
+      "false_negative": 0,
+      "false_positive": 0
+    },
+    "8": {
+      "positive": 3957,
+      "false_negative": 0,
+      "false_positive": 0
+    },
+    "12": {
+      "positive": 250,
+      "false_negative": 0,
+      "false_positive": 0
+    }
+  },
+  "corpus_schedule_sha256": "6845c2952ffb5f666814ecc2f8bf380a2785b2a4be418a60bdf4c5c8399ce821",
+  "corpus_digest_sha256": "9f4c8b7660b5cb055097fac83aa63fe64caf7111b0d92af745602084314a08b8",
+  "elapsed_seconds": 393.5221648999941,
+  "median_paired_gain_percent": 4.666408324600524,
+  "positive_pairs": 7
+}

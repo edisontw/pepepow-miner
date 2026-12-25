@@ -1,0 +1,18 @@
+{
+  "scope": "counter query only, no application workload",
+  "captured_utc": "2026-12-24T05:10:45.4321707Z",
+  "admin_token": false,
+  "ncu_sha256": "b6954379ca1a54c1566813016117e4d0841b666dad583e6ae680206638e9d87a",
+  "query_output": [
+    "Device NVIDIA GeForce RTX 3060 (GA106)",
+    "==ERROR== ERR_NVGPUCTRPERM - The user does not have permission to access NVIDIA GPU Performance Counters on the target device 0. For instructions on enabling permissions and to get more information see https://developer.nvidia.com/ERR_NVGPUCTRPERM",
+    ""
+  ],
+  "query_exit_code": 0,
+  "ncu_version": [
+    "NVIDIA (R) Nsight Compute Command Line Profiler",
+    "Copyright (c) 2018-2026 NVIDIA Corporation",
+    "Version 2026.2.1.0 (build 38283040) (public-release)"
+  ],
+  "signature_status": "Valid"
+}
