@@ -7,6 +7,7 @@ on:
       - 'tools/research/**'
       - 'tools/gpu_throughput_followup*.py'
       - 'tests/test_gpu_throughput*.py'
+      - 'tests/test_gpu_stage8_research.py'
       - 'tests/test_q28*.py'
       - 'tests/test_cuda_hoohash_digest.py'
   push:
@@ -16,6 +17,7 @@ on:
       - 'tools/research/**'
       - 'tools/gpu_throughput_followup*.py'
       - 'tests/test_gpu_throughput*.py'
+      - 'tests/test_gpu_stage8_research.py'
       - 'tests/test_q28*.py'
       - 'tests/test_cuda_hoohash_digest.py'
 
@@ -46,5 +48,7 @@ jobs:
         run: python -B -m unittest discover -s tests -p "test_gpu_throughput*.py"
       - name: Run offline Q28 tests
         run: python -B -m unittest discover -s tests -p "test_q28*.py"
+      - name: Run offline Stage 8 tests
+        run: python -B -m unittest discover -s tests -p "test_gpu_stage8_research.py"
       - name: Run mock CUDA contracts
         run: python -B -c "import sys;sys.path.insert(0,'tests');import test_cuda_hoohash_digest as t;t.validate_success_contract_fixture();t.validate_batch_template_contract()"
