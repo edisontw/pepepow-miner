@@ -195,3 +195,9 @@ and [machine-readable evidence](VALIDATION_EVIDENCE/G4/gpu-stage8-20261225.json)
 The next useful hardware step is a separately approved counter capture on an
 idle GPU. Further optimization should preserve full-digest parity and demonstrate
 repeatable whole-session gain before any default change.
+
+The [session wait follow-up](VALIDATION_EVIDENCE/G4/gpu-session-wait-20261225.md)
+found a Windows polling delay in CPU-only experiments. A loopback-only,
+default-off completion-notification candidate improved short CPU session rates.
+GPU performance and network response latency remain unverified. Request a new
+bounded GPU comparison before considering a change to the default wait path.
