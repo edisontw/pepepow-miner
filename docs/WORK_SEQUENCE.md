@@ -175,3 +175,23 @@ The following PASS and NO-GO criteria are proposed development decisions for fut
 - **Stop and rollback** restore the strict implementation and existing engine selection. Any later live pool test, hardware work, release or distribution requires its own authorization.
 
 Before any future GPU execution, follow the existing resource rules and use a bounded duration and current background-client baseline. Do not stop other workloads or change clocks, voltage or power settings. The approved Stage 4 collection and the read-only retry check both exceeded the 15% idle limit. The [readiness record](VALIDATION_EVIDENCE/G4/gpu-throughput-stage4-20261224.md) links both stop receipts.
+
+### Stage 4.1 and Stage 8, 2026-12-25
+
+The Owner-approved Stage 4.1 attempt paused when another GPU compute client
+appeared during the 30-second preflight. No hardware counters were collected.
+The Stage 8 exact reduction-outline candidate passed 10,005 full-digest
+comparisons at each of 64, 128 and 256 threads per block. Its compiler register
+count fell from 80 to 63, but the existing LUT was faster in the two isolated
+digest pairs. The outline's median whole-session change against strict was
+−1.18% in short localhost profiles. Promotion remains NO-GO and strict stays
+the default.
+
+The CPU-only hybrid probe passed 10,000 full-digest comparisons with no
+observed fallback. Its bound depends on the stated binary64 assumptions.
+GPU hybrid correctness and fallback cost remain unverified. See the
+[Stage 4.1 and Stage 8 report](VALIDATION_EVIDENCE/G4/gpu-stage8-20261225.md)
+and [machine-readable evidence](VALIDATION_EVIDENCE/G4/gpu-stage8-20261225.json).
+The next useful hardware step is a separately approved counter capture on an
+idle GPU. Further optimization should preserve full-digest parity and demonstrate
+repeatable whole-session gain before any default change.
