@@ -12,6 +12,9 @@
 #ifdef PEPEPOW_SESSION_WAIT_RESEARCH
 #include "pepepow/search_completion.hpp"
 #endif
+#ifdef PEPEPOW_SESSION_SOCKET_EVENT_RESEARCH
+#include "pepepow/socket_search_wait.hpp"
+#endif
 
 #include <atomic>
 #include <algorithm>
@@ -771,6 +774,13 @@ int mine_session(Socket socket, OfflineStratumController& controller,
                                   std::string(failed_stage) + "\"");
     return 1;
   }
+#ifdef PEPEPOW_SESSION_SOCKET_EVENT_RESEARCH
+  pepepow::SocketSearchWait socket_wait(socket);
+  if (!socket_wait.valid()) {
+    std::cerr << "Could not register the research socket wait\n";
+    return 1;
+  }
+#endif
   int exit_code = 1;
   std::optional<std::uint64_t> attempted_job_generation;
   std::optional<std::uint64_t> cursor_job_generation;
@@ -885,7 +895,14 @@ int mine_session(Socket socket, OfflineStratumController& controller,
     }
 
     std::atomic_bool cancel{false};
-#ifdef PEPEPOW_SESSION_WAIT_RESEARCH
+#if defined(PEPEPOW_SESSION_SOCKET_EVENT_RESEARCH)
+    if (!socket_wait.begin()) {
+      std::cerr << "Could not reset the research completion event\n";
+      exit_code = 1;
+      failed = true;
+      break;
+    }
+#elif defined(PEPEPOW_SESSION_WAIT_RESEARCH)
     pepepow::SearchCompletion completion;
 #else
     std::atomic_bool finished{false};
@@ -937,7 +954,9 @@ int mine_session(Socket socket, OfflineStratumController& controller,
         worker_search_intervals.emplace_back(cpu_started, cpu_ended);
         return result;
       });
-#ifdef PEPEPOW_SESSION_WAIT_RESEARCH
+#if defined(PEPEPOW_SESSION_SOCKET_EVENT_RESEARCH)
+      socket_wait.finish();
+#elif defined(PEPEPOW_SESSION_WAIT_RESEARCH)
       completion.finish();
 #else
       finished.store(true, std::memory_order_release);
@@ -951,14 +970,18 @@ int mine_session(Socket socket, OfflineStratumController& controller,
     std::uint64_t worker_socket_poll_wait_us = 0;
     std::uint64_t socket_poll_interval_samples = 0;
     bool timing_interval_cap_reached = false;
-#ifdef PEPEPOW_SESSION_WAIT_RESEARCH
+#if defined(PEPEPOW_SESSION_SOCKET_EVENT_RESEARCH)
+    while (!socket_wait.finished() &&
+#elif defined(PEPEPOW_SESSION_WAIT_RESEARCH)
     while (!completion.finished() &&
 #else
     while (!finished.load(std::memory_order_acquire) &&
 #endif
            !stop_requested && Clock::now() < search_deadline) {
       const auto socket_wait_started = Clock::now();
-#ifdef PEPEPOW_SESSION_WAIT_RESEARCH
+#if defined(PEPEPOW_SESSION_SOCKET_EVENT_RESEARCH)
+      const auto ready = socket_wait.wait();
+#elif defined(PEPEPOW_SESSION_WAIT_RESEARCH)
       const auto ready = socket_ready(socket, 0);
 #else
       const auto ready = socket_ready(socket, 1);
@@ -971,7 +994,7 @@ int mine_session(Socket socket, OfflineStratumController& controller,
         timing_interval_cap_reached = true;
       worker_socket_poll_wait_us += elapsed_microseconds(socket_wait_ended - socket_wait_started);
       if (ready == Readiness::Timeout) {
-#ifdef PEPEPOW_SESSION_WAIT_RESEARCH
+#if defined(PEPEPOW_SESSION_WAIT_RESEARCH) && !defined(PEPEPOW_SESSION_SOCKET_EVENT_RESEARCH)
         completion.wait_for(std::chrono::milliseconds(1));
 #endif
         continue;

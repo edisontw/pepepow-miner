@@ -11,6 +11,7 @@ option(PEPEPOW_ENABLE_DESKTOP_ALPHA "Build the opt-in Qt Desktop Alpha" OFF)
 option(PEPEPOW_ENABLE_PROCESS_TEST_HOOKS
   "Enable Windows process-containment fault injection for native tests" OFF)
 option(PEPEPOW_SESSION_WAIT_RESEARCH "Build the loopback-only completion-wait research miner" OFF)
+option(PEPEPOW_SESSION_SOCKET_EVENT_RESEARCH "Build the Windows loopback socket-event research miner" OFF)
 set(PEPEPOW_REFERENCE_LIBRARY "" CACHE FILEPATH "Reviewed library exporting hoohashv110")
 set(PEPEPOW_CORE_SOURCE_DIR "" CACHE PATH "Pinned external PePe-core checkout root (not vendored)")
 set(PEPEPOW_CORE_EXPECTED_SHA "" CACHE STRING "Full 40-hex reviewed Core commit SHA (required with source checkout)")
@@ -31,6 +32,9 @@ if(PEPEPOW_ENABLE_LIVE_POOL_MINER AND NOT PEPEPOW_NATIVE_STRATUM_SEARCH)
 endif()
 if(PEPEPOW_SESSION_WAIT_RESEARCH AND NOT PEPEPOW_ENABLE_LIVE_POOL_MINER)
   message(FATAL_ERROR "Session wait research requires the native live miner build")
+endif()
+if(PEPEPOW_SESSION_SOCKET_EVENT_RESEARCH AND (NOT WIN32 OR NOT PEPEPOW_ENABLE_LIVE_POOL_MINER))
+  message(FATAL_ERROR "Socket event research requires Windows and the native live miner build")
 endif()
 
 if(HARNESS_CONTRACT_TESTS_ONLY)
@@ -198,6 +202,24 @@ if(PEPEPOW_NATIVE_STRATUM_SEARCH)
         target_compile_options(pepepow-session-wait-research-miner PRIVATE /W4 /WX)
       else()
         target_compile_options(pepepow-session-wait-research-miner PRIVATE -Wall -Wextra -Werror -pedantic)
+      endif()
+    endif()
+
+    if(PEPEPOW_SESSION_SOCKET_EVENT_RESEARCH)
+      add_executable(pepepow-socket-event-research-miner
+        tools/offline_stratum_miner.cpp tools/cpu_benchmark.cpp
+        src/cuda_engine_ipc_process.cpp src/cuda_engine_ipc_session.cpp)
+      target_compile_features(pepepow-socket-event-research-miner PRIVATE cxx_std_20)
+      target_compile_definitions(pepepow-socket-event-research-miner PRIVATE
+        PEPEPOW_ENABLE_LIVE_POOL_MINER=1 PEPEPOW_ENABLE_CUDA_PROCESS_SEARCH=1
+        PEPEPOW_SESSION_WAIT_RESEARCH=1 PEPEPOW_SESSION_SOCKET_EVENT_RESEARCH=1)
+      target_include_directories(pepepow-socket-event-research-miner PRIVATE include)
+      target_link_libraries(pepepow-socket-event-research-miner PRIVATE
+        pepepow_core_reference OpenSSL::Crypto Threads::Threads ws2_32 psapi)
+      if(MSVC)
+        target_compile_options(pepepow-socket-event-research-miner PRIVATE /W4 /WX)
+      else()
+        target_compile_options(pepepow-socket-event-research-miner PRIVATE -Wall -Wextra -Werror -pedantic)
       endif()
     endif()
 

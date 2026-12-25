@@ -12,6 +12,9 @@ on:
       - 'tests/test_gpu_session_wait_compare.py'
       - 'tests/test_gpu_session_wait_long.py'
       - 'include/pepepow/search_completion.hpp'
+      - 'include/pepepow/socket_search_wait.hpp'
+      - 'tools/offline_stratum_miner.cpp'
+      - 'CMakeLists.txt'
       - 'tests/test_q28*.py'
       - 'tests/test_cuda_hoohash_digest.py'
   push:
@@ -26,6 +29,9 @@ on:
       - 'tests/test_gpu_session_wait_compare.py'
       - 'tests/test_gpu_session_wait_long.py'
       - 'include/pepepow/search_completion.hpp'
+      - 'include/pepepow/socket_search_wait.hpp'
+      - 'tools/offline_stratum_miner.cpp'
+      - 'CMakeLists.txt'
       - 'tests/test_q28*.py'
       - 'tests/test_cuda_hoohash_digest.py'
 
