@@ -1011,7 +1011,7 @@ def main() -> int:
     notify["params"][0] = "loopback-profile-job"
     difficulty = {"id": None, "method": "mining.set_difficulty", "params": [1e15]}
     collector = BoundedProfileCollector()
-    gpu_metadata = query_gpu_metadata()
+    gpu_metadata = query_gpu_metadata() if args.device == "cuda" else None
     gpu_sampler = None
     gpu_samples = None
     resource_samples: list[dict] = []
@@ -1125,7 +1125,7 @@ def main() -> int:
                     if not collector.search_started.is_set():
                         raise RuntimeError("miner did not start a search within five seconds")
 
-                    gpu_sampler = NvidiaSmiSampler.start()
+                    gpu_sampler = NvidiaSmiSampler.start() if args.device == "cuda" else None
                     profile_started = time.monotonic()
                     profile_deadline = profile_started + args.seconds
                     next_rss_sample = profile_started + RSS_SAMPLE_INTERVAL_SECONDS

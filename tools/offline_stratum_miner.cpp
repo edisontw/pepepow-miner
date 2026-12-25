@@ -9,6 +9,9 @@
 #include "pepepow/offline_stratum_search.hpp"
 #include "pepepow/stratum_nonce_cursor.hpp"
 #include "pepepow/stratum_endpoint.hpp"
+#ifdef PEPEPOW_SESSION_WAIT_RESEARCH
+#include "pepepow/search_completion.hpp"
+#endif
 
 #include <atomic>
 #include <algorithm>
@@ -453,6 +456,11 @@ bool parse_live_options(int argc, char** argv, Options& options) {
   if (options.fallback_endpoint && options.endpoint &&
       options.fallback_endpoint->host == options.endpoint->host &&
       options.fallback_endpoint->port == options.endpoint->port) return false;
+#ifdef PEPEPOW_SESSION_WAIT_RESEARCH
+  // This binary is for isolated loopback research only.
+  if (!options.endpoint || options.endpoint->host != "127.0.0.1" ||
+      (options.fallback_endpoint && options.fallback_endpoint->host != "127.0.0.1")) return false;
+#endif
   return true;
 }
 #endif
@@ -877,7 +885,11 @@ int mine_session(Socket socket, OfflineStratumController& controller,
     }
 
     std::atomic_bool cancel{false};
+#ifdef PEPEPOW_SESSION_WAIT_RESEARCH
+    pepepow::SearchCompletion completion;
+#else
     std::atomic_bool finished{false};
+#endif
     SearchStatus search_status = SearchStatus::Invalid;
     std::string cuda_diagnostic;
     std::uint64_t cpu_active_search_us = 0;
@@ -925,7 +937,11 @@ int mine_session(Socket socket, OfflineStratumController& controller,
         worker_search_intervals.emplace_back(cpu_started, cpu_ended);
         return result;
       });
+#ifdef PEPEPOW_SESSION_WAIT_RESEARCH
+      completion.finish();
+#else
       finished.store(true, std::memory_order_release);
+#endif
     });
     event("search_started", "\"job_id\":" + json_quote(job->id) + ",\"generation\":" +
                                 std::to_string(job->generation) +
@@ -935,10 +951,18 @@ int mine_session(Socket socket, OfflineStratumController& controller,
     std::uint64_t worker_socket_poll_wait_us = 0;
     std::uint64_t socket_poll_interval_samples = 0;
     bool timing_interval_cap_reached = false;
+#ifdef PEPEPOW_SESSION_WAIT_RESEARCH
+    while (!completion.finished() &&
+#else
     while (!finished.load(std::memory_order_acquire) &&
+#endif
            !stop_requested && Clock::now() < search_deadline) {
       const auto socket_wait_started = Clock::now();
+#ifdef PEPEPOW_SESSION_WAIT_RESEARCH
+      const auto ready = socket_ready(socket, 0);
+#else
       const auto ready = socket_ready(socket, 1);
+#endif
       const auto socket_wait_ended = Clock::now();
       ++socket_poll_interval_samples;
       if (socket_poll_intervals.size() < maximum_socket_poll_timing_intervals)
@@ -946,7 +970,12 @@ int mine_session(Socket socket, OfflineStratumController& controller,
       else
         timing_interval_cap_reached = true;
       worker_socket_poll_wait_us += elapsed_microseconds(socket_wait_ended - socket_wait_started);
-      if (ready == Readiness::Timeout) continue;
+      if (ready == Readiness::Timeout) {
+#ifdef PEPEPOW_SESSION_WAIT_RESEARCH
+        completion.wait_for(std::chrono::milliseconds(1));
+#endif
+        continue;
+      }
       if (ready == Readiness::Error) {
         controller.disconnected();
         failed = true;
