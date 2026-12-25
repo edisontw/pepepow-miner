@@ -199,5 +199,10 @@ repeatable whole-session gain before any default change.
 The [session wait follow-up](VALIDATION_EVIDENCE/G4/gpu-session-wait-20261225.md)
 found a Windows polling delay in CPU-only experiments. A loopback-only,
 default-off completion-notification candidate improved short CPU session rates.
-GPU performance and network response latency remain unverified. Request a new
-bounded GPU comparison before considering a change to the default wait path.
+The follow-up used the same strict CUDA helper to test the candidate on GPU.
+
+The [approved GPU follow-up](VALIDATION_EVIDENCE/G4/gpu-session-wait-gpu-20261225.md)
+measured a +13.63% median whole-session change in two short reversed pairs
+using the same strict CUDA helper. The notification candidate remains a
+loopback-only research target. Longer comparisons and network response tests
+need separate validation before a default change can be considered.
