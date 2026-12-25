@@ -1,0 +1,50 @@
+name: GPU throughput research contracts
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/gpu-throughput-research-contract.yml'
+      - 'tools/research/**'
+      - 'tools/gpu_throughput_followup*.py'
+      - 'tests/test_gpu_throughput*.py'
+      - 'tests/test_q28*.py'
+      - 'tests/test_cuda_hoohash_digest.py'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/gpu-throughput-research-contract.yml'
+      - 'tools/research/**'
+      - 'tools/gpu_throughput_followup*.py'
+      - 'tests/test_gpu_throughput*.py'
+      - 'tests/test_q28*.py'
+      - 'tests/test_cuda_hoohash_digest.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  offline-contracts:
+    name: ${{ matrix.os }} offline research contracts
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run offline throughput tests
+        run: python -B -m unittest discover -s tests -p "test_gpu_throughput*.py"
+      - name: Run offline Q28 tests
+        run: python -B -m unittest discover -s tests -p "test_q28*.py"
+      - name: Run mock CUDA contracts
+        run: python -B -c "import sys;sys.path.insert(0,'tests');import test_cuda_hoohash_digest as t;t.validate_success_contract_fixture();t.validate_batch_template_contract()"
