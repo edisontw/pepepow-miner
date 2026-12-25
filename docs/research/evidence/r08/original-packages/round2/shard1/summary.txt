@@ -1,0 +1,7 @@
+config,n,raw_mismatch,nonce_branch_mismatch,certified,uncertain_branch,uncertain_row,uncertain_range,caught_raw_mismatch,unnecessary_fallback,certificate_failure
+q22,25000,2,0,24956,3,41,0,2,42,0
+q28,25000,0,0,24998,0,2,0,0,2,0
+tiered_q22=24956
+tiered_q28=42
+tiered_fp64=2
+tiered_mismatch=0

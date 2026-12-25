@@ -85,3 +85,9 @@ Compared reports with [ADR-0001](adr/0001-persistent-cuda-engine.md), current/pr
 PR #63 exact head 2bd2d1454dd7f22baf22dc633e366cfe04cfd4e5 passed 20/20 focused Python tests on Windows 11/Python 3.13.17. Exact-head Actions run [46425084146](https://github.com/edisontw/pepepow-miner/actions/runs/46425084146) passed on Windows Server 2022 and Ubuntu 24.04, and Codex review reported no major issues. This verifies the Python protocol reference only; no C++ transport, CUDA engine or physical-GPU comparison was run. These checks were not rerun for this documentation update.
 
 The WSL 24-hour localhost CPU soak remains independent and pending its one-shot verifier; it was not polled or restarted for this review. After CPU isolation is no longer needed, run the focused Windows GUI process-tree tests, then the deterministic submit-latency fixture. Start the C++ transport/interface prototype after P0 lifecycle and mock IPC contracts pass applicable review and focused tests.
+
+## R08 current status — 2026-12-11
+
+- P0: the independently linked pinned Core/OpenLibm oracle passed five fixed KATs and 100,000 round-two cases; see [P0 evidence](research/evidence/r08/independent-oracle-parity-2026-12-10.md).
+- P1: the frozen one-million-nonce strict FP64 transcript matched that oracle on all 1,000,000 complete digests. Raw Q20/Q22/Q24 had 108/30/5 digest mismatches. Q28 had zero observed mismatches in this corpus; no general precision proof is claimed. Whole-nonce and row-local fallback experiments matched all strict digests.
+- Corpus, complete mismatch digests, interval/rounding edges, hashes, exact commands and limitations are retained in [the P1 report](research/evidence/r08/million-nonce-precision-2026-12-11/README.md). This update is research evidence only; ROADMAP.md remains the formal gate authority and no default or release status changes.
