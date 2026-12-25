@@ -19,7 +19,8 @@ sys.path.insert(0, str(ROOT / 'tools'))
 from profile_loopback_mining import cuda_engine_arguments, read_line, write_line
 
 
-def run(miner, device, batch, engine, oracle, directory, updates=6):
+def run(miner, device, batch, engine, oracle, directory, updates=6,
+        burst_size=1, interval_ms=100, burst_gap_ms=0):
     events = queue.Queue(maxsize=10000)
     observations = []
     errors = []
@@ -91,6 +92,7 @@ def run(miner, device, batch, engine, oracle, directory, updates=6):
                     raise RuntimeError('Non-loopback peer')
                 with peer:
                     peer.settimeout(5)
+                    peer.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
                     subscribe = json.loads(read_line(peer))
                     if subscribe.get('method') != 'mining.subscribe':
                         raise RuntimeError('Expected subscribe')
@@ -105,9 +107,17 @@ def run(miner, device, batch, engine, oracle, directory, updates=6):
                     await_event('search_started', 'job-0')
                     timings = []
                     for index in range(1, updates + 1):
-                        time.sleep(0.1)
-                        old, new = f'job-{index-1}', f'job-{index}'
-                        sent = notify(peer, new)
+                        time.sleep(interval_ms / 1000)
+                        old = f'job-{(index-1) * burst_size}'
+                        new = f'job-{index * burst_size}'
+                        sent = last_sent = None
+                        for offset in range(1, burst_size + 1):
+                            if offset > 1:
+                                time.sleep(burst_gap_ms / 1000)
+                            stamp = notify(peer, f'job-{(index-1) * burst_size + offset}')
+                            if sent is None:
+                                sent = stamp
+                            last_sent = stamp
                         cancel, _ = await_event('search_cancel_requested', old)
                         stale, event = await_event('stale_candidate', old)
                         if event.get('search_status') != 'cancelled':
@@ -115,7 +125,8 @@ def run(miner, device, batch, engine, oracle, directory, updates=6):
                         restart, _ = await_event('search_started', new)
                         timings.append({'cancel_observed_ms': (cancel-sent)/1e6,
                                         'stale_observed_ms': (stale-sent)/1e6,
-                                        'replacement_started_ms': (restart-sent)/1e6})
+                                        'replacement_started_ms': (restart-sent)/1e6,
+                                        'last_notify_to_restart_ms': (restart-last_sent)/1e6})
                     time.sleep(0.1)
                     stop_at = time.monotonic_ns()
                     stop.touch()
@@ -144,6 +155,8 @@ def run(miner, device, batch, engine, oracle, directory, updates=6):
 
     return {'status': 'pass', 'device': device, 'cuda_batch_size': batch if device == 'cuda' else None,
             'miner_sha256': identity(miner), 'engine_sha256': identity(engine), 'oracle_sha256': identity(oracle),
+            'burst_size': burst_size, 'interval_ms': interval_ms, 'burst_gap_ms': burst_gap_ms,
+            'notifications_sent': 1 + updates * burst_size,
             'updates': timings, 'stop_to_exit_ms': stop_ms, 'elapsed_s': time.monotonic()-started,
             'events_observed': len(observations), 'clock': 'external monotonic receipt time'}
 
@@ -154,13 +167,18 @@ def main():
     parser.add_argument('--device', choices=('cpu', 'cuda'), required=True)
     parser.add_argument('--batch', type=int, choices=(64, 128, 256), default=128)
     parser.add_argument('--updates', type=int, default=6)
+    parser.add_argument('--burst-size', type=int, default=1)
+    parser.add_argument('--interval-ms', type=int, default=100)
+    parser.add_argument('--burst-gap-ms', type=int, default=0)
     parser.add_argument('--engine', type=Path)
     parser.add_argument('--oracle', type=Path)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--owner-approved', action='store_true')
     args = parser.parse_args()
-    if not 1 <= args.updates <= 20:
-        parser.error('--updates must be in 1..20')
+    if not 1 <= args.updates <= 200 or not 1 <= args.burst_size <= 8:
+        parser.error('--updates must be in 1..200 and --burst-size in 1..8')
+    if not 0 <= args.interval_ms <= 1000 or not 0 <= args.burst_gap_ms <= 50:
+        parser.error('Invalid update interval or burst gap')
     if args.device == 'cuda' and not (args.owner_approved and args.engine and args.oracle):
         parser.error('CUDA requires Owner approval, engine and oracle')
     if args.device == 'cpu' and (args.engine or args.oracle):
@@ -172,7 +190,8 @@ def main():
     try:
         result = run(args.miner.resolve(), args.device, args.batch,
                      args.engine.resolve() if args.engine else None,
-                     args.oracle.resolve() if args.oracle else None, output.parent, args.updates)
+                     args.oracle.resolve() if args.oracle else None, output.parent, args.updates,
+                     args.burst_size, args.interval_ms, args.burst_gap_ms)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         result = {'status': 'failed', 'reason': str(error)}
     with output.open('x', encoding='utf-8') as stream:
