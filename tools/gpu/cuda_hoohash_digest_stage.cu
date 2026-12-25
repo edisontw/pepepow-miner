@@ -52,6 +52,7 @@
 #include <charconv>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <iomanip>
@@ -63,6 +64,15 @@
 namespace {
 
 [[maybe_unused]] constexpr std::uint32_t kMaximumBatch = 10000;
+#if defined(PEPEPOW_CUDA_STAGE8_DIGEST_THREADS)
+constexpr unsigned int kDigestThreads = PEPEPOW_CUDA_STAGE8_DIGEST_THREADS;
+static_assert(kDigestThreads == 64U || kDigestThreads == 128U ||
+              kDigestThreads == 256U, "Unsupported research block size");
+unsigned int stage8_digest_threads = kDigestThreads;
+unsigned int digestThreads() { return stage8_digest_threads; }
+#else
+constexpr unsigned int digestThreads() { return 128U; }
+#endif
 constexpr char kOutputMagic[8] = {'P', 'P', 'W', 'D', 'I', 'G', '1', '\0'};
 
 __device__ __constant__ std::uint32_t kBlake3Iv[8] = {
@@ -645,7 +655,7 @@ bool writeTranscript(const std::string &path, std::uint32_t count,
     if (error == cudaSuccess) error = cudaEventRecord(matrix_end);
   }
   if (error == cudaSuccess) {
-    constexpr unsigned int threads = 128U;
+    const unsigned int threads = digestThreads();
     const unsigned int blocks = (count + threads - 1U) / threads;
     calculateDigests<<<blocks, threads>>>(device_first_passes, device_matrix,
 #if defined(PEPEPOW_CUDA_EXACT_LUT_EXPERIMENT)
@@ -746,7 +756,7 @@ bool writeTranscript(const std::string &path, std::uint32_t count,
     emitError(code, error);
     return exitCode(code);
   }
-  constexpr int digest_threads = 128;
+  const int digest_threads = static_cast<int>(digestThreads());
   const int digest_blocks = static_cast<int>(
       (count + static_cast<std::uint32_t>(digest_threads) - 1U) /
       static_cast<std::uint32_t>(digest_threads));
@@ -756,8 +766,10 @@ bool writeTranscript(const std::string &path, std::uint32_t count,
 #if defined(PEPEPOW_CUDA_EXACT_LUT_EXPERIMENT)
   KernelResources lookup_resources{};
 #endif
-  error = queryKernelResources(prepareHashInputs, digest_threads,
-                               digest_blocks, properties, prepare_resources);
+  constexpr int prepare_threads = 128;
+  const int prepare_blocks = static_cast<int>((count + 127U) / 128U);
+  error = queryKernelResources(prepareHashInputs, prepare_threads,
+                               prepare_blocks, properties, prepare_resources);
   if (error == cudaSuccess) {
     error = queryKernelResources(generateMatrix, 1, 1, properties,
                                  matrix_resources);
@@ -1791,7 +1803,9 @@ int runBoundedSearch(const std::uint8_t header[80],
                                        buffers.first_passes, buffers.matrix_seed);
     error = cudaGetLastError();
     if (error == cudaSuccess) {
-      calculateDigests<<<blocks, 128>>>(buffers.first_passes, buffers.matrix,
+      const unsigned int digest_threads = digestThreads();
+      const unsigned int digest_blocks = (count + digest_threads - 1U) / digest_threads;
+      calculateDigests<<<digest_blocks, digest_threads>>>(buffers.first_passes, buffers.matrix,
 #if defined(PEPEPOW_CUDA_EXACT_LUT_SEARCH_EXPERIMENT)
                                         buffers.simple_lookup,
 #endif
@@ -2372,6 +2386,18 @@ int runPersistentStdio(std::uint32_t batch_size, const char *cpu_oracle_path,
 }  // namespace
 
 int main(int argc, char **argv) {
+#if defined(PEPEPOW_CUDA_STAGE8_DIGEST_THREADS)
+  if (const char *setting = std::getenv("PEPEPOW_STAGE8_DIGEST_THREADS")) {
+    const std::string_view value(setting);
+    if (value == "64") stage8_digest_threads = 64U;
+    else if (value == "128") stage8_digest_threads = 128U;
+    else if (value == "256") stage8_digest_threads = 256U;
+    else {
+      std::cerr << "invalid Stage 8 digest block size\n";
+      return 64;
+    }
+  }
+#endif
 #if defined(PEPEPOW_CUDA_BOUNDED_SEARCH_ENGINE)
   if ((argc == 6 ||
        (argc == 7 && std::string_view(argv[6]) == "--timing-telemetry")) &&
