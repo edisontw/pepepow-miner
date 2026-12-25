@@ -20,6 +20,7 @@ NCU = Path(r'D:\AI\Apps\nsight-compute-2026.2.1.5\prefix\Library\nsight-compute\
 BIN_DIR = ROOT / 'build/gpu-throughput-20261223/cuda-contract-msvc'
 BINARIES = {'strict': BIN_DIR / 'pepepow-cuda-hoohash-search.exe',
             'candidate': BIN_DIR / 'pepepow-cuda-hoohash-search-exact-lut.exe'}
+ORACLE = ROOT / 'build/gpu-throughput-20261223/cuda-search-build/pepepow-hoohash-digest-core-oracle.exe'
 EVIDENCE = ROOT / 'docs/VALIDATION_EVIDENCE/G4'
 PREVIOUS_PLAN = EVIDENCE / 'gpu-throughput-stage4-profile-proposal-revised-20261224.json'
 PREVIOUS_STOP = EVIDENCE / 'gpu-throughput-stage4-preflight-stopped-20261224.json'
@@ -62,6 +63,7 @@ def identities():
     dependencies = ('gpu_throughput_loopback.py', 'gpu_throughput_manifest.py',
                     'gpu_throughput_run.py')
     return {'script_sha256': sha256(Path(__file__)), 'ncu_sha256': sha256(NCU),
+            'oracle_sha256': sha256(ORACLE),
             'dependency_sha256': {name: sha256(Path(__file__).parent / name)
                                   for name in dependencies},
             'header_hex': HEADER_NONCE6.hex(),
@@ -106,6 +108,45 @@ def environment(output):
     return env
 
 
+def profile_command(binary, name, output):
+    command = [str(NCU), '--target-processes', 'application-only',
+               '--clock-control', 'none', '--cache-control', 'none',
+               '--kernel-name', 'regex:.*calculateDigests.*', '--launch-count', '1',
+               '--export', str(output / name), '--page', 'raw', '--csv']
+    for section in SECTIONS:
+        command.extend(['--section', section])
+    command.extend([str(binary), '--header-hex', HEADER_NONCE6.hex(),
+                    '--nonce-start', '0', '--nonce-count', str(NONCES),
+                    '--target-hex', '00' * 32, '--batch-size', '256',
+                    '--timeout-ms', '30000', '--cpu-oracle', str(ORACLE),
+                    '--cancel-file', str(output / 'cancel')])
+    return command
+
+
+def profile_result(stdout):
+    results = []
+    for line in stdout.splitlines():
+        try:
+            value = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(value, dict) and value.get('engine') == 'cuda_hoohash_v110_bounded_search':
+            results.append(value)
+    if len(results) != 1:
+        raise StopRun('Expected one bounded-search response from Nsight')
+    result = results[0]
+    if (result.get('schema_version') != 1 or result.get('status') != 'ok' or
+            result.get('search_status') != 'exhausted' or result.get('error') is not None or
+            result.get('nonce_start') != 0 or result.get('nonce_count') != NONCES or
+            result.get('processed_count') != NONCES or result.get('next_nonce') != NONCES or
+            result.get('target_encoding') != 'little_endian_uint256' or
+            result.get('cpu_recheck') != 'pinned_core_full_digest_and_target' or
+            result.get('candidates') != []):
+        raise StopRun('Profiled search did not exhaust the requested zero-target range')
+    return {key: result[key] for key in ('nonce_start', 'nonce_count', 'processed_count',
+                                        'next_nonce', 'search_status', 'candidates')}
+
+
 def worker(output):
     if sys.stdin.readline().strip() != 'GO':
         return 1
@@ -116,24 +157,19 @@ def worker(output):
         temporary.write_text(json.dumps({'phase': phase, 'name': name}), encoding='utf-8')
         temporary.replace(state)
 
+    results = []
     for name, binary in BINARIES.items():
         set_state('active', name)
-        command = [str(NCU), '--target-processes', 'application-only',
-                   '--clock-control', 'none', '--cache-control', 'none',
-                   '--kernel-name', 'regex:.*calculateDigests.*', '--launch-count', '1',
-                   '--export', str(output / name), '--page', 'raw', '--csv']
-        for section in SECTIONS:
-            command.extend(['--section', section])
-        command.extend([str(binary), '--header-hex', HEADER_NONCE6.hex(),
-                        '--nonce-start', '0', '--nonce-count', str(NONCES),
-                        '--output', str(output / (name + '.bin'))])
+        command = profile_command(binary, name, output)
         with (output / (name + '.log')).open('xb') as log:
-            subprocess.run(command, stdin=subprocess.DEVNULL, stdout=log,
-                           stderr=subprocess.STDOUT, env=environment(output), check=True)
+            completed = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                       stderr=log, text=True, env=environment(output), check=True)
+            log.write(completed.stdout.encode('utf-8'))
+        results.append(profile_result(completed.stdout))
         set_state('idle', name)
         time.sleep(3)
-    if (output / 'strict.bin').read_bytes() != (output / 'candidate.bin').read_bytes():
-        raise StopRun('Profiled helper outputs differ')
+    if results[0] != results[1]:
+        raise StopRun('Profiled search outcomes differ')
     for name in BINARIES:
         if not (output / (name + '.ncu-rep')).is_file():
             raise StopRun(f'Missing Nsight report for {name}')
