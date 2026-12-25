@@ -218,3 +218,9 @@ Whole-session median paired gains were +10.19%, +14.38% and +25.00%.
 Job replacements passed in the local probe. The 256-batch replacement median
 and stop-to-exit observations warrant a longer stress test. Keep the candidate
 default-off and Stage 7 NO-GO pending further evidence.
+
+The [batch 256 stability comparison](VALIDATION_EVIDENCE/G4/socket-event-stability-gpu-20261225.md)
+completed two reversed 60-second pairs and 100 burst rounds per miner.
+The median whole-session gain was +24.77% with comparable observed burst
+latency. An opt-in integration review is warranted. Production stability and
+default selection remain unverified.
