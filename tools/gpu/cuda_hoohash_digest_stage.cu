@@ -2,6 +2,17 @@
 
 #include "cuda_hoohash_fp64_diagnostic.cuh"
 
+#if defined(PEPEPOW_CUDA_EXACT_LUT_EXPERIMENT) && \
+    defined(PEPEPOW_CUDA_BOUNDED_SEARCH_ENGINE) && \
+    !defined(PEPEPOW_CUDA_EXACT_LUT_SEARCH_EXPERIMENT)
+#error The FP64 LUT search engine requires the explicit experimental target.
+#endif
+#if defined(PEPEPOW_CUDA_EXACT_LUT_SEARCH_EXPERIMENT) && \
+    (!defined(PEPEPOW_CUDA_EXACT_LUT_EXPERIMENT) || \
+     !defined(PEPEPOW_CUDA_BOUNDED_SEARCH_ENGINE))
+#error The FP64 LUT search experiment requires the LUT and bounded-search modes.
+#endif
+
 #if defined(PEPEPOW_CUDA_BOUNDED_SEARCH_ENGINE)
 #define NOMINMAX
 #ifdef _WIN32
@@ -245,8 +256,28 @@ __global__ void generateMatrix(const std::uint8_t *matrix_seed,
   }
 }
 
+#if defined(PEPEPOW_CUDA_EXACT_LUT_EXPERIMENT)
+constexpr std::size_t kSimpleLookupEntries = 4096U * 16U;
+constexpr unsigned int kLookupThreads = 256U;
+constexpr unsigned int kLookupBlocks =
+    static_cast<unsigned int>(kSimpleLookupEntries / kLookupThreads);
+
+__global__ void generateSimpleLookup(const double *matrix, double *lookup) {
+  const std::size_t index = static_cast<std::size_t>(blockIdx.x) * blockDim.x +
+                            threadIdx.x;
+  if (index >= kSimpleLookupEntries) return;
+  const std::size_t cell = index >> 4U;
+  const unsigned int value = static_cast<unsigned int>(index & 0x0fU);
+  // Retain the strict path's multiplication order and binary64 rounding.
+  lookup[index] = matrix[cell] * 0.0001 * static_cast<double>(value);
+}
+#endif
+
 __global__ void calculateDigests(const std::uint8_t *first_passes,
                                  const double *matrix,
+#if defined(PEPEPOW_CUDA_EXACT_LUT_EXPERIMENT)
+                                 const double *simple_lookup,
+#endif
                                  std::uint32_t nonce_start,
                                  std::uint32_t count,
                                  std::uint8_t *digests) {
@@ -276,13 +307,24 @@ __global__ void calculateDigests(const std::uint8_t *first_passes,
       const double matrix_value = matrix[row * 64U + column];
       const double vector_value = static_cast<double>(vector[column]);
       double output_value = 0.0;
+#if defined(PEPEPOW_CUDA_EXACT_LUT_EXPERIMENT)
+      // Zero vector entries contribute +0 on this nonnegative, finite path.
+      // The selector update below still runs for every cell.
+      if (vector[column] == 0U) {
+        output_value = 0.0;
+      } else
+#endif
       if (sw <= 0.02) {
         const double input = matrix_value * static_cast<double>(hash_xor) *
                             vector_value + nonce_mod;
         output_value = pepepow_cuda_v110::safeComplexTransform(input) *
                        vector_value * 1234.0;
       } else {
+#if defined(PEPEPOW_CUDA_EXACT_LUT_EXPERIMENT)
+        output_value = simple_lookup[(row * 64U + column) * 16U + vector[column]];
+#else
         output_value = matrix_value * 0.0001 * vector_value;
+#endif
       }
       product += output_value;
       sw = pepepow_cuda_v110::transformFactor(product);
@@ -540,6 +582,9 @@ bool writeTranscript(const std::string &path, std::uint32_t count,
   std::uint8_t *device_first_passes = nullptr;
   std::uint8_t *device_matrix_seed = nullptr;
   double *device_matrix = nullptr;
+#if defined(PEPEPOW_CUDA_EXACT_LUT_EXPERIMENT)
+  double *device_lookup = nullptr;
+#endif
   std::uint8_t *device_digests = nullptr;
   cudaEvent_t pipeline_begin = nullptr;
   cudaEvent_t prepare_end = nullptr;
@@ -560,6 +605,12 @@ bool writeTranscript(const std::string &path, std::uint32_t count,
   if (error == cudaSuccess) {
     error = cudaMalloc(reinterpret_cast<void **>(&device_matrix), 4096U * sizeof(double));
   }
+#if defined(PEPEPOW_CUDA_EXACT_LUT_EXPERIMENT)
+  if (error == cudaSuccess) {
+    error = cudaMalloc(reinterpret_cast<void **>(&device_lookup),
+                       kSimpleLookupEntries * sizeof(double));
+  }
+#endif
   if (error == cudaSuccess) {
     error = cudaMalloc(reinterpret_cast<void **>(&device_digests), digest_bytes);
   }
@@ -584,12 +635,22 @@ bool writeTranscript(const std::string &path, std::uint32_t count,
   if (error == cudaSuccess) {
     generateMatrix<<<1, 1>>>(device_matrix_seed, device_matrix);
     error = cudaGetLastError();
+#if defined(PEPEPOW_CUDA_EXACT_LUT_EXPERIMENT)
+    if (error == cudaSuccess) {
+      generateSimpleLookup<<<kLookupBlocks, kLookupThreads>>>(device_matrix,
+                                                              device_lookup);
+      error = cudaGetLastError();
+    }
+#endif
     if (error == cudaSuccess) error = cudaEventRecord(matrix_end);
   }
   if (error == cudaSuccess) {
     constexpr unsigned int threads = 128U;
     const unsigned int blocks = (count + threads - 1U) / threads;
     calculateDigests<<<blocks, threads>>>(device_first_passes, device_matrix,
+#if defined(PEPEPOW_CUDA_EXACT_LUT_EXPERIMENT)
+                                          device_lookup,
+#endif
                                           nonce_start, count, device_digests);
     error = cudaGetLastError();
   }
@@ -619,6 +680,10 @@ bool writeTranscript(const std::string &path, std::uint32_t count,
       ? cudaSuccess : cudaFree(device_digests);
   const cudaError_t free_matrix = device_matrix == nullptr
       ? cudaSuccess : cudaFree(device_matrix);
+#if defined(PEPEPOW_CUDA_EXACT_LUT_EXPERIMENT)
+  const cudaError_t free_lookup = device_lookup == nullptr
+      ? cudaSuccess : cudaFree(device_lookup);
+#endif
   const cudaError_t free_seed = device_matrix_seed == nullptr
       ? cudaSuccess : cudaFree(device_matrix_seed);
   const cudaError_t free_first_passes = device_first_passes == nullptr
@@ -635,6 +700,9 @@ bool writeTranscript(const std::string &path, std::uint32_t count,
       ? cudaSuccess : cudaEventDestroy(pipeline_begin);
   if (error == cudaSuccess && free_digests != cudaSuccess) error = free_digests;
   if (error == cudaSuccess && free_matrix != cudaSuccess) error = free_matrix;
+#if defined(PEPEPOW_CUDA_EXACT_LUT_EXPERIMENT)
+  if (error == cudaSuccess && free_lookup != cudaSuccess) error = free_lookup;
+#endif
   if (error == cudaSuccess && free_seed != cudaSuccess) error = free_seed;
   if (error == cudaSuccess && free_first_passes != cudaSuccess) error = free_first_passes;
   if (error == cudaSuccess && free_header != cudaSuccess) error = free_header;
@@ -685,6 +753,9 @@ bool writeTranscript(const std::string &path, std::uint32_t count,
   KernelResources prepare_resources{};
   KernelResources matrix_resources{};
   KernelResources digest_resources{};
+#if defined(PEPEPOW_CUDA_EXACT_LUT_EXPERIMENT)
+  KernelResources lookup_resources{};
+#endif
   error = queryKernelResources(prepareHashInputs, digest_threads,
                                digest_blocks, properties, prepare_resources);
   if (error == cudaSuccess) {
@@ -695,6 +766,12 @@ bool writeTranscript(const std::string &path, std::uint32_t count,
     error = queryKernelResources(calculateDigests, digest_threads,
                                  digest_blocks, properties, digest_resources);
   }
+#if defined(PEPEPOW_CUDA_EXACT_LUT_EXPERIMENT)
+  if (error == cudaSuccess) {
+    error = queryKernelResources(generateSimpleLookup, kLookupThreads,
+                                 kLookupBlocks, properties, lookup_resources);
+  }
+#endif
   if (error != cudaSuccess) {
     const ErrorCode code = classify(error);
     emitError(code, error);
@@ -719,10 +796,18 @@ bool writeTranscript(const std::string &path, std::uint32_t count,
             << ",\"gpu_pipeline_digests_per_second\":"
             << (static_cast<double>(count) * 1000.0 /
                 static_cast<double>(pipeline_elapsed_ms))
+#if defined(PEPEPOW_CUDA_EXACT_LUT_EXPERIMENT)
+            << ",\"gpu_pipeline_timing_scope\":\"CUDA event intervals bracket "
+               "preparation, matrix and lookup generation, and digest kernels; "
+               "exclude host setup, allocation, transfer, oracle, and output; "
+               "intervals may include device idle time while the host queues "
+               "launches; not miner hashrate\""
+#else
             << ",\"gpu_pipeline_timing_scope\":\"CUDA event intervals bracket "
                "the three ordered kernels; exclude host setup, allocation, "
                "transfer, oracle, and output; intervals may include device idle "
                "time while the host queues launches; not miner hashrate\""
+#endif
             << ",\"kernel_event_intervals_ms\":{"
             << "\"prepare_hash_inputs\":" << prepare_elapsed_ms
             << ",\"matrix_generation\":" << matrix_elapsed_ms
@@ -735,6 +820,10 @@ bool writeTranscript(const std::string &path, std::uint32_t count,
   writeKernelResources(std::cout, prepare_resources);
   std::cout << ",\"generateMatrix\":";
   writeKernelResources(std::cout, matrix_resources);
+#if defined(PEPEPOW_CUDA_EXACT_LUT_EXPERIMENT)
+  std::cout << ",\"generateSimpleLookup\":";
+  writeKernelResources(std::cout, lookup_resources);
+#endif
   std::cout << ",\"calculateDigests\":";
   writeKernelResources(std::cout, digest_resources);
   std::cout << '}'
@@ -934,6 +1023,9 @@ struct SearchDeviceBuffers {
   std::uint8_t *first_passes = nullptr;
   std::uint8_t *matrix_seed = nullptr;
   double *matrix = nullptr;
+#if defined(PEPEPOW_CUDA_EXACT_LUT_SEARCH_EXPERIMENT)
+  double *simple_lookup = nullptr;
+#endif
   std::uint8_t *digests = nullptr;
   std::uint32_t *candidate_count = nullptr;
   std::uint32_t *candidate_nonces = nullptr;
@@ -970,6 +1062,11 @@ struct SearchDeviceBuffers {
     if (error == cudaSuccess) {
       error = allocate_buffer(&matrix, 4096U * sizeof(double));
     }
+#if defined(PEPEPOW_CUDA_EXACT_LUT_SEARCH_EXPERIMENT)
+    if (error == cudaSuccess) {
+      error = allocate_buffer(&simple_lookup, kSimpleLookupEntries * sizeof(double));
+    }
+#endif
     if (error == cudaSuccess) error = allocate_buffer(&digests, digest_bytes);
     if (error == cudaSuccess) {
       error = allocate_buffer(&candidate_count, sizeof(std::uint32_t));
@@ -1000,6 +1097,9 @@ struct SearchDeviceBuffers {
     free_buffer(candidate_nonces);
     free_buffer(candidate_count);
     free_buffer(digests);
+#if defined(PEPEPOW_CUDA_EXACT_LUT_SEARCH_EXPERIMENT)
+    free_buffer(simple_lookup);
+#endif
     free_buffer(matrix);
     free_buffer(matrix_seed);
     free_buffer(first_passes);
@@ -1073,6 +1173,12 @@ struct SearchKernelEvents {
 
 #ifndef PEPEPOW_CUDA_BUILD_ID
 #define PEPEPOW_CUDA_BUILD_ID "unversioned-cuda-build"
+#endif
+
+#if defined(PEPEPOW_CUDA_EXACT_LUT_SEARCH_EXPERIMENT)
+constexpr char kCudaAlgorithmIdentity[] = "hoohash-v110-cuda-fp64-lut-zero-v1";
+#else
+constexpr char kCudaAlgorithmIdentity[] = "hoohash-v110-cuda-fp64-v1";
 #endif
 
 // Owns all CUDA allocations and events used by bounded search. A one-shot
@@ -1153,7 +1259,7 @@ class SearchDeviceResources final {
     std::array<std::uint8_t, pepepow::kCudaHeaderBytes> full_header{};
     std::copy_n(header, full_header.size(), full_header.begin());
     return matrix_cache_.matches(pepepow::make_cuda_matrix_cache_key(
-        full_header, "hoohash-v110-cuda-fp64-v1", PEPEPOW_CUDA_BUILD_ID,
+        full_header, kCudaAlgorithmIdentity, PEPEPOW_CUDA_BUILD_ID,
         device_identity(), connection_generation, job_generation));
   }
 
@@ -1163,7 +1269,7 @@ class SearchDeviceResources final {
     std::array<std::uint8_t, pepepow::kCudaHeaderBytes> full_header{};
     std::copy_n(header, full_header.size(), full_header.begin());
     matrix_cache_.remember(pepepow::make_cuda_matrix_cache_key(
-        full_header, "hoohash-v110-cuda-fp64-v1", PEPEPOW_CUDA_BUILD_ID,
+        full_header, kCudaAlgorithmIdentity, PEPEPOW_CUDA_BUILD_ID,
         device_identity(), connection_generation, job_generation));
   }
 
@@ -1302,15 +1408,24 @@ bool runCoreOracle(const std::string &oracle_path, const std::string &header_hex
     if (!command_line.empty()) command_line.push_back(' ');
     command_line.append(quoteWindowsArgument(argument));
   }
+  SECURITY_ATTRIBUTES inheritable{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
   HANDLE null_output = CreateFileA("NUL", GENERIC_WRITE,
                                   FILE_SHARE_READ | FILE_SHARE_WRITE,
-                                  nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL,
+                                  &inheritable, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL,
                                   nullptr);
   if (null_output == INVALID_HANDLE_VALUE) return false;
+  HANDLE null_input = CreateFileA("NUL", GENERIC_READ,
+                                  FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                  &inheritable, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL,
+                                  nullptr);
+  if (null_input == INVALID_HANDLE_VALUE) {
+    CloseHandle(null_output);
+    return false;
+  }
   STARTUPINFOA startup{};
   startup.cb = sizeof(startup);
   startup.dwFlags = STARTF_USESTDHANDLES;
-  startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+  startup.hStdInput = null_input;
   startup.hStdOutput = null_output;
   startup.hStdError = null_output;
   PROCESS_INFORMATION process{};
@@ -1318,6 +1433,7 @@ bool runCoreOracle(const std::string &oracle_path, const std::string &header_hex
       oracle_path.c_str(), command_line.data(), nullptr, nullptr, TRUE,
       CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process);
   CloseHandle(null_output);
+  CloseHandle(null_input);
   if (!created) return false;
   const auto deadline = std::chrono::steady_clock::now() +
                         std::chrono::seconds(10);
@@ -1608,6 +1724,13 @@ int runBoundedSearch(const std::uint8_t header[80],
       generateMatrix<<<1, 1>>>(buffers.matrix_seed, buffers.matrix);
       error = cudaGetLastError();
     }
+#if defined(PEPEPOW_CUDA_EXACT_LUT_SEARCH_EXPERIMENT)
+    if (error == cudaSuccess) {
+      generateSimpleLookup<<<kLookupBlocks, kLookupThreads>>>(
+          buffers.matrix, buffers.simple_lookup);
+      error = cudaGetLastError();
+    }
+#endif
     if (error == cudaSuccess) error = cudaEventRecord(kernel_events.finished);
     if (error == cudaSuccess) error = cudaEventSynchronize(kernel_events.finished);
     if (error == cudaSuccess) {
@@ -1669,6 +1792,9 @@ int runBoundedSearch(const std::uint8_t header[80],
     error = cudaGetLastError();
     if (error == cudaSuccess) {
       calculateDigests<<<blocks, 128>>>(buffers.first_passes, buffers.matrix,
+#if defined(PEPEPOW_CUDA_EXACT_LUT_SEARCH_EXPERIMENT)
+                                        buffers.simple_lookup,
+#endif
                                         batch_start, count, buffers.digests);
       error = cudaGetLastError();
     }

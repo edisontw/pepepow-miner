@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "scope": "Observed portable OpenLibm build provenance; current file comparison",
+  "pinned_head": "9fbeafcd4f1b6ef6aa3946c1c8faead50f38a94d",
+  "portable_source": "D:\\Dev\\pepepow-deps\\openlibm-purec-src",
+  "identical_tracked_files": 473,
+  "different_tracked_files": [
+    "CMakeLists.txt"
+  ],
+  "missing_tracked_files": [],
+  "cmake_changes": [
+    "Enable C only instead of C and ASM",
+    "Clear OPENLIBM_ASM_SOURCE to use portable C"
+  ],
+  "files": {
+    "portable_cmake": {
+      "path": "D:\\Dev\\pepepow-deps\\openlibm-purec-src\\CMakeLists.txt",
+      "sha256": "b05ed4d3233dd470c30f8514114676e6e61014b0308a29999d476fe696816500"
+    },
+    "pinned_cmake": {
+      "path": "D:\\Dev\\pepepow-deps\\openlibm\\CMakeLists.txt",
+      "sha256": "dd01e19cc02e1257f4b11bf55bbc53c400b263625004e55446365dc4068af067"
+    },
+    "portable_build_cache": {
+      "path": "D:\\Dev\\pepepow-deps\\openlibm-purec-build\\CMakeCache.txt",
+      "sha256": "92331a6285d50faf47f30fb10255c87271ecc3fdf8125c5ae98dd848bf6e17a5"
+    },
+    "portable_build_ninja": {
+      "path": "D:\\Dev\\pepepow-deps\\openlibm-purec-build\\build.ninja",
+      "sha256": "7c2f9e2ba1d78c4af968a2c88334576428d2656961ed01dc3e1344900d5dd6ba"
+    },
+    "portable_archive": {
+      "path": "D:\\Dev\\pepepow-deps\\openlibm-purec-build\\libopenlibm.a",
+      "sha256": "5cc52c48a9c9bf13d89e48c77999b8a01d1926b5fcf5854f165de1f8ee0dee24"
+    },
+    "portable_compiler": {
+      "path": "D:\\Dev\\pepepow-deps\\tools\\zig-cc.exe",
+      "sha256": "44f6d378af961aa2402306fd56b182426020717d46e004282bb79164c2e71f72"
+    }
+  },
+  "probe_compiler_target": "x86_64-w64-mingw32",
+  "probe_float_properties": {
+    "radix": 2,
+    "double_mantissa_bits": 53,
+    "double_max_exponent": 1024,
+    "float_eval_method": 0,
+    "sse2_math": true
+  }
+}

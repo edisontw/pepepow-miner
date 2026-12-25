@@ -1,0 +1,612 @@
+{
+  "build_script_sha256": "759f7db875ec9ca8bfaed36143d6ec339be8fc7464fcfe4467a2b4a456066e31",
+  "schema_version": 1,
+  "scope": "static calculateDigests source attribution",
+  "source_sha256": {
+    "cuda_hoohash_digest_stage.cu": "72a247c6f7b700c54cbf354e663563adf484495ab8a7fb3d582430fdc32cbe56",
+    "cuda_hoohash_fp64_diagnostic.cuh": "5f0953ef58e49211e1dfe2ca7d36b99f23a6430168fb9b192ee6d46f903f0e59",
+    "cuda_openlibm_trig_diagnostic.cuh": "610d419de6b369d6805116b25337618d11c127ed76750184f260ec5758ca8ba6"
+  },
+  "variants": {
+    "candidate": {
+      "annotated_disassembly_sha256": "55334bc2d04837240c2285b27de1e4ee822e5f4e156d002ed94d5ffeaceec1d3",
+      "binary": {
+        "name": "pepepow-cuda-hoohash-search-exact-lut.exe",
+        "sha256": "6b6c4837d9762a24bf71155cd71539963697b90ca94c71b4b85c4c4e9d49dd63",
+        "size_bytes": 436224
+      },
+      "cubin_sha256": "6c1ab8bf3f1ea749b24baba49637e5f371291b607e305882b85870d367740262",
+      "local_instructions": [
+        {
+          "count": 4,
+          "file": "cuda_hoohash_digest_stage.cu",
+          "line": 124,
+          "opcode": "STL"
+        },
+        {
+          "count": 96,
+          "file": "cuda_hoohash_digest_stage.cu",
+          "line": 139,
+          "opcode": "LDL"
+        },
+        {
+          "count": 20,
+          "file": "cuda_hoohash_digest_stage.cu",
+          "line": 141,
+          "opcode": "STL"
+        },
+        {
+          "count": 4,
+          "file": "cuda_hoohash_digest_stage.cu",
+          "line": 296,
+          "opcode": "STL"
+        },
+        {
+          "count": 1,
+          "file": "cuda_hoohash_digest_stage.cu",
+          "line": 308,
+          "opcode": "LDL"
+        },
+        {
+          "count": 1,
+          "file": "cuda_hoohash_digest_stage.cu",
+          "line": 336,
+          "opcode": "STL"
+        },
+        {
+          "count": 2,
+          "file": "cuda_hoohash_digest_stage.cu",
+          "line": 343,
+          "opcode": "LDL"
+        },
+        {
+          "count": 1,
+          "file": "cuda_hoohash_fp64_diagnostic.cuh",
+          "line": 28,
+          "opcode": "STL"
+        },
+        {
+          "count": 1,
+          "file": "cuda_hoohash_fp64_diagnostic.cuh",
+          "line": 32,
+          "opcode": "STL"
+        },
+        {
+          "count": 1,
+          "file": "cuda_hoohash_fp64_diagnostic.cuh",
+          "line": 34,
+          "opcode": "STL"
+        },
+        {
+          "count": 1,
+          "file": "cuda_hoohash_fp64_diagnostic.cuh",
+          "line": 72,
+          "opcode": "LDL"
+        },
+        {
+          "count": 1,
+          "file": "cuda_hoohash_fp64_diagnostic.cuh",
+          "line": 73,
+          "opcode": "LDL"
+        },
+        {
+          "count": 1,
+          "file": "cuda_hoohash_fp64_diagnostic.cuh",
+          "line": 77,
+          "opcode": "LDL"
+        },
+        {
+          "count": 14,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 94,
+          "opcode": "STL"
+        },
+        {
+          "count": 470,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 98,
+          "opcode": "LDL"
+        },
+        {
+          "count": 14,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 100,
+          "opcode": "STL"
+        },
+        {
+          "count": 2,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 105,
+          "opcode": "LDL"
+        },
+        {
+          "count": 8,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 108,
+          "opcode": "STL"
+        },
+        {
+          "count": 14,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 109,
+          "opcode": "LDL"
+        },
+        {
+          "count": 2,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 118,
+          "opcode": "LDL"
+        },
+        {
+          "count": 2,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 120,
+          "opcode": "STL"
+        },
+        {
+          "count": 2,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 123,
+          "opcode": "LDL"
+        },
+        {
+          "count": 14,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 132,
+          "opcode": "LDL"
+        },
+        {
+          "count": 14,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 136,
+          "opcode": "STL"
+        },
+        {
+          "count": 14,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 139,
+          "opcode": "STL"
+        },
+        {
+          "count": 2,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 143,
+          "opcode": "LDL"
+        },
+        {
+          "count": 2,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 143,
+          "opcode": "STL"
+        },
+        {
+          "count": 2,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 144,
+          "opcode": "LDL"
+        },
+        {
+          "count": 2,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 144,
+          "opcode": "STL"
+        },
+        {
+          "count": 62,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 154,
+          "opcode": "LDL"
+        },
+        {
+          "count": 2,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 157,
+          "opcode": "LDL"
+        },
+        {
+          "count": 2,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 159,
+          "opcode": "STL"
+        },
+        {
+          "count": 94,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 161,
+          "opcode": "LDL"
+        },
+        {
+          "count": 2,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 163,
+          "opcode": "STL"
+        },
+        {
+          "count": 2,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 174,
+          "opcode": "LDL"
+        },
+        {
+          "count": 2,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 182,
+          "opcode": "STL"
+        },
+        {
+          "count": 2,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 185,
+          "opcode": "STL"
+        },
+        {
+          "count": 2,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 187,
+          "opcode": "STL"
+        },
+        {
+          "count": 12,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 193,
+          "opcode": "LDL"
+        },
+        {
+          "count": 14,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 193,
+          "opcode": "STL"
+        },
+        {
+          "count": 46,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 198,
+          "opcode": "LDL"
+        },
+        {
+          "count": 14,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 200,
+          "opcode": "STL"
+        },
+        {
+          "count": 14,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 204,
+          "opcode": "LDL"
+        },
+        {
+          "count": 2,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 206,
+          "opcode": "LDL"
+        },
+        {
+          "count": 62,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 207,
+          "opcode": "LDL"
+        },
+        {
+          "count": 2,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 332,
+          "opcode": "STL"
+        },
+        {
+          "count": 2,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 335,
+          "opcode": "STL"
+        },
+        {
+          "count": 2,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 337,
+          "opcode": "LDL"
+        }
+      ],
+      "matching_instruction_encodings": 6344
+    },
+    "strict": {
+      "annotated_disassembly_sha256": "fe1606e80eb7fb96ae2a77ef218888c13e23ce37c6e6c7768f9c32b26021e5d1",
+      "binary": {
+        "name": "pepepow-cuda-hoohash-search.exe",
+        "sha256": "68ab2422a65e42b3e4b358a54ba8f1760054d79f2264c361a538d25aed087b5e",
+        "size_bytes": 431616
+      },
+      "cubin_sha256": "006aa12bd9453ca02ebf1bb39aa2eeae0415698dd6e8623da0650a9fcc2f6853",
+      "local_instructions": [
+        {
+          "count": 4,
+          "file": "cuda_hoohash_digest_stage.cu",
+          "line": 124,
+          "opcode": "STL"
+        },
+        {
+          "count": 96,
+          "file": "cuda_hoohash_digest_stage.cu",
+          "line": 139,
+          "opcode": "LDL"
+        },
+        {
+          "count": 20,
+          "file": "cuda_hoohash_digest_stage.cu",
+          "line": 141,
+          "opcode": "STL"
+        },
+        {
+          "count": 4,
+          "file": "cuda_hoohash_digest_stage.cu",
+          "line": 296,
+          "opcode": "STL"
+        },
+        {
+          "count": 1,
+          "file": "cuda_hoohash_digest_stage.cu",
+          "line": 308,
+          "opcode": "LDL"
+        },
+        {
+          "count": 1,
+          "file": "cuda_hoohash_digest_stage.cu",
+          "line": 336,
+          "opcode": "STL"
+        },
+        {
+          "count": 2,
+          "file": "cuda_hoohash_digest_stage.cu",
+          "line": 343,
+          "opcode": "LDL"
+        },
+        {
+          "count": 1,
+          "file": "cuda_hoohash_fp64_diagnostic.cuh",
+          "line": 28,
+          "opcode": "STL"
+        },
+        {
+          "count": 1,
+          "file": "cuda_hoohash_fp64_diagnostic.cuh",
+          "line": 32,
+          "opcode": "STL"
+        },
+        {
+          "count": 1,
+          "file": "cuda_hoohash_fp64_diagnostic.cuh",
+          "line": 34,
+          "opcode": "STL"
+        },
+        {
+          "count": 1,
+          "file": "cuda_hoohash_fp64_diagnostic.cuh",
+          "line": 72,
+          "opcode": "LDL"
+        },
+        {
+          "count": 1,
+          "file": "cuda_hoohash_fp64_diagnostic.cuh",
+          "line": 73,
+          "opcode": "LDL"
+        },
+        {
+          "count": 1,
+          "file": "cuda_hoohash_fp64_diagnostic.cuh",
+          "line": 77,
+          "opcode": "LDL"
+        },
+        {
+          "count": 14,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 94,
+          "opcode": "STL"
+        },
+        {
+          "count": 470,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 98,
+          "opcode": "LDL"
+        },
+        {
+          "count": 14,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 100,
+          "opcode": "STL"
+        },
+        {
+          "count": 2,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 105,
+          "opcode": "LDL"
+        },
+        {
+          "count": 8,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 108,
+          "opcode": "STL"
+        },
+        {
+          "count": 14,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 109,
+          "opcode": "LDL"
+        },
+        {
+          "count": 2,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 118,
+          "opcode": "LDL"
+        },
+        {
+          "count": 2,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 120,
+          "opcode": "STL"
+        },
+        {
+          "count": 2,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 123,
+          "opcode": "LDL"
+        },
+        {
+          "count": 14,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 132,
+          "opcode": "LDL"
+        },
+        {
+          "count": 14,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 136,
+          "opcode": "STL"
+        },
+        {
+          "count": 14,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 139,
+          "opcode": "STL"
+        },
+        {
+          "count": 2,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 143,
+          "opcode": "LDL"
+        },
+        {
+          "count": 2,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 143,
+          "opcode": "STL"
+        },
+        {
+          "count": 2,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 144,
+          "opcode": "LDL"
+        },
+        {
+          "count": 2,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 144,
+          "opcode": "STL"
+        },
+        {
+          "count": 62,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 154,
+          "opcode": "LDL"
+        },
+        {
+          "count": 2,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 157,
+          "opcode": "LDL"
+        },
+        {
+          "count": 2,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 159,
+          "opcode": "STL"
+        },
+        {
+          "count": 94,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 161,
+          "opcode": "LDL"
+        },
+        {
+          "count": 2,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 163,
+          "opcode": "STL"
+        },
+        {
+          "count": 2,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 174,
+          "opcode": "LDL"
+        },
+        {
+          "count": 2,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 182,
+          "opcode": "STL"
+        },
+        {
+          "count": 2,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 185,
+          "opcode": "STL"
+        },
+        {
+          "count": 2,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 187,
+          "opcode": "STL"
+        },
+        {
+          "count": 12,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 193,
+          "opcode": "LDL"
+        },
+        {
+          "count": 14,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 193,
+          "opcode": "STL"
+        },
+        {
+          "count": 46,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 198,
+          "opcode": "LDL"
+        },
+        {
+          "count": 14,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 200,
+          "opcode": "STL"
+        },
+        {
+          "count": 14,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 204,
+          "opcode": "LDL"
+        },
+        {
+          "count": 2,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 206,
+          "opcode": "LDL"
+        },
+        {
+          "count": 62,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 207,
+          "opcode": "LDL"
+        },
+        {
+          "count": 2,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 332,
+          "opcode": "STL"
+        },
+        {
+          "count": 2,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 335,
+          "opcode": "STL"
+        },
+        {
+          "count": 2,
+          "file": "cuda_openlibm_trig_diagnostic.cuh",
+          "line": 337,
+          "opcode": "LDL"
+        }
+      ],
+      "matching_instruction_encodings": 6336
+    }
+  }
+}

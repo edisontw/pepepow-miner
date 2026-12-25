@@ -1,0 +1,62 @@
+{
+  "status": "passed",
+  "scope": "Windows helper selection with CPU-only stubs",
+  "source_sha256": "aef4196df7ca93560812dcd71b3bbdb323c4ba0695db054e1a4c50f5438f0766",
+  "miner_sha256": "e2306ac3a5939d4091d07dd39170e0f3a1d92c92aa26ecca22a0ba2d776f2ac0",
+  "oracle_sha256": "acb48471bed587234ce9383d60e4706393d7711045ae982abdccc89e0c52f3b4",
+  "fixture_sha256": "9efd5114ad711e83e62b2d30f4662de511f7afa055125f8fd5b934277d3762c5",
+  "strict_helper_sha256": "68ab2422a65e42b3e4b358a54ba8f1760054d79f2264c361a538d25aed087b5e",
+  "candidate_helper_sha256": "6b6c4837d9762a24bf71155cd71539963697b90ca94c71b4b85c4c4e9d49dd63",
+  "stub_source_sha256": "1552985d1edb232d7de929505ed9e3b16c67a379e35fa571f740ebf4241b3175",
+  "stub_binary_sha256": "4f3ab476317966ab02a3d2cc90a6cb24f00887f156fd71d7590bb293de7f3b25",
+  "results": [
+    {
+      "mode": "one-shot",
+      "selection": "strict",
+      "stub": "D:\\Dev\\pepepow-miner\\build\\gpu-throughput-20261223\\stage7-selection-dry-run\\strict-selection-stub.exe",
+      "invocations": 1,
+      "miner_exit_code": 130,
+      "forced_stop": false
+    },
+    {
+      "mode": "one-shot",
+      "selection": "candidate",
+      "stub": "D:\\Dev\\pepepow-miner\\build\\gpu-throughput-20261223\\stage7-selection-dry-run\\candidate-selection-stub.exe",
+      "invocations": 1,
+      "miner_exit_code": 130,
+      "forced_stop": false
+    },
+    {
+      "mode": "one-shot",
+      "selection": "strict",
+      "stub": "D:\\Dev\\pepepow-miner\\build\\gpu-throughput-20261223\\stage7-selection-dry-run\\strict-selection-stub.exe",
+      "invocations": 1,
+      "miner_exit_code": 1,
+      "forced_stop": false
+    },
+    {
+      "mode": "persistent",
+      "selection": "strict",
+      "stub": "D:\\Dev\\pepepow-miner\\build\\gpu-throughput-20261223\\stage7-selection-dry-run\\strict-selection-stub.exe",
+      "invocations": 1,
+      "miner_exit_code": 130,
+      "forced_stop": false
+    },
+    {
+      "mode": "persistent",
+      "selection": "candidate",
+      "stub": "D:\\Dev\\pepepow-miner\\build\\gpu-throughput-20261223\\stage7-selection-dry-run\\candidate-selection-stub.exe",
+      "invocations": 1,
+      "miner_exit_code": 1,
+      "forced_stop": false
+    },
+    {
+      "mode": "persistent",
+      "selection": "strict",
+      "stub": "D:\\Dev\\pepepow-miner\\build\\gpu-throughput-20261223\\stage7-selection-dry-run\\strict-selection-stub.exe",
+      "invocations": 1,
+      "miner_exit_code": 130,
+      "forced_stop": false
+    }
+  ]
+}

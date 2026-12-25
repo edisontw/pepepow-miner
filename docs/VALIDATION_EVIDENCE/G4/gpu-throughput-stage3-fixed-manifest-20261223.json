@@ -1,0 +1,149 @@
+{
+  "artifacts": {
+    "candidate": {
+      "path": "D:\\Dev\\pepepow-miner\\build\\gpu-throughput-20261223\\cuda-contract-msvc\\pepepow-cuda-hoohash-search-exact-lut.exe",
+      "sha256": "6b6c4837d9762a24bf71155cd71539963697b90ca94c71b4b85c4c4e9d49dd63",
+      "size_bytes": 436224
+    },
+    "cuda_cache": {
+      "path": "D:\\Dev\\pepepow-miner\\build\\gpu-throughput-20261223\\cuda-contract-msvc\\CMakeCache.txt",
+      "sha256": "1d1f82dd4ccbe2739998e5b6be2c460345060ccb33246bec473edbc1470b3f82",
+      "size_bytes": 39068
+    },
+    "miner": {
+      "path": "D:\\Dev\\pepepow-miner\\build\\gpu-throughput-20261223\\miner-build\\pepepow-live-miner.exe",
+      "sha256": "e2306ac3a5939d4091d07dd39170e0f3a1d92c92aa26ecca22a0ba2d776f2ac0",
+      "size_bytes": 823187
+    },
+    "miner_cache": {
+      "path": "D:\\Dev\\pepepow-miner\\build\\gpu-throughput-20261223\\miner-build\\CMakeCache.txt",
+      "sha256": "dd3afc0717f071f61eade908bb2a367d9e306dc09d55dc394b32e211825bac2e",
+      "size_bytes": 20438
+    },
+    "openlibm_archive": {
+      "path": "D:\\Dev\\pepepow-deps\\openlibm-purec-build\\libopenlibm.a",
+      "sha256": "5cc52c48a9c9bf13d89e48c77999b8a01d1926b5fcf5854f165de1f8ee0dee24",
+      "size_bytes": 3244782
+    },
+    "oracle": {
+      "path": "D:\\Dev\\pepepow-miner\\build\\gpu-throughput-20261223\\cuda-search-build\\pepepow-hoohash-digest-core-oracle.exe",
+      "sha256": "acb48471bed587234ce9383d60e4706393d7711045ae982abdccc89e0c52f3b4",
+      "size_bytes": 80887
+    },
+    "python": {
+      "path": "<redacted-python-executable>",
+      "sha256": "7c2fc2b303a4ee3cc14cc17b47bc6e8bca98c78792edd123b846a560da44b203",
+      "size_bytes": 105696
+    },
+    "slow_proxy": {
+      "path": "D:\\Dev\\pepepow-miner\\build\\gpu-throughput-20261223\\cuda-search-build\\pepepow-cuda-slow-oracle-proxy.exe",
+      "sha256": "90582126988a345c978ff63a0271b8f7cdcac71f65fc74e15a87bb711d629bb4",
+      "size_bytes": 31232
+    },
+    "strict": {
+      "path": "D:\\Dev\\pepepow-miner\\build\\gpu-throughput-20261223\\cuda-search-build\\pepepow-cuda-hoohash-search.exe",
+      "sha256": "27e44959e7eeab96c74874835770a6029d3569363805b79406aabe5912e6c26a",
+      "size_bytes": 431616
+    }
+  },
+  "context": {
+    "scope": "corrected Windows oracle handle contract retry; max 80 seconds, offline only"
+  },
+  "dependencies": {
+    "core": {
+      "clean": true,
+      "head": "bc08108ceccd957c79040dc7fedc1d56d8d47f97",
+      "path": "D:\\Dev\\pepepow-deps\\PePe-core"
+    },
+    "openlibm": {
+      "clean": true,
+      "head": "9fbeafcd4f1b6ef6aa3946c1c8faead50f38a94d",
+      "path": "D:\\Dev\\pepepow-deps\\openlibm"
+    }
+  },
+  "schema_version": 1,
+  "source": {
+    "files_sha256": {
+      "CMakeLists.txt": "16ee675bbf870a5232e9458f47df1a083a384d11cdc81a083dcce70a4f297c1d",
+      "include/pepepow/bounded_cpu_search.hpp": "ffe92a2b5b00ff4ea421cb90b2a3e61ac6a9c195f087779f0647ca340bcd9ac4",
+      "include/pepepow/compact_target.h": "1a49f6d7e6a74d01ce1cb2290dd518fc8c83340fcd4526414496fabf440a0b0b",
+      "include/pepepow/cpu_benchmark.hpp": "7287a2f6e580ffd85c1b2ada60cc153207b9de962b66f3cdb3b9c38e5659c3af",
+      "include/pepepow/cpu_worker_pool.hpp": "22fa83b8a57b649d02d6bd234c6e4d62581fdccd176aee9f4f48714e9a0c7410",
+      "include/pepepow/cuda_engine_ipc_frame.hpp": "4bbdbc3325242900c1238462366dafa1fc38c078148040fd836d02d9a31127d8",
+      "include/pepepow/cuda_engine_ipc_process.hpp": "adfb37927a142ed6e5f63ff3edec98ec0fa9b46d9d0be675760b9997108aea3d",
+      "include/pepepow/cuda_engine_ipc_protocol.hpp": "2d19cc0141dfe3f58b2a85bbb9a18d4f7843feb822b42cd9fd8bd8e5929c8b8a",
+      "include/pepepow/cuda_engine_ipc_session.hpp": "8e1190fd24eeb5c5255fffa24b90d20edf1cc7fbb0b50c6f5ac4ab888fa78b6c",
+      "include/pepepow/cuda_engine_ipc_supervisor_support.hpp": "5bb3793eeba504a17ca9f3abbd5d974ceb09a977d024dd3a3b05427c7237ac4c",
+      "include/pepepow/cuda_engine_ipc_telemetry.hpp": "be603f453893702fc73acd1fdc2c23be0542679728335e4df7df7e62bcbbb57d",
+      "include/pepepow/cuda_matrix_cache_key.hpp": "fc3b5bed1cc469ed1556ebb632d990c91e3eab7046a7053449d0e5952f01793b",
+      "include/pepepow/cuda_persistent_search_engine.hpp": "0589315c052fd8537203aaf82872f2e95742ca0c0a0292146e457ce2cdc54363",
+      "include/pepepow/cuda_search_deadline.hpp": "03c9f8338d748881894d4196155588d8dc8aee891c7ecfaf29f244b897d059e2",
+      "include/pepepow/cuda_search_engine.hpp": "14c13e5920d0721a7492721eb49f05c16b03fb997fea3997faf7de02e3515948",
+      "include/pepepow/cuda_search_process.hpp": "213fb260b0a45badf82bffdb8bb9bc0cada8dfe42d0942c5d7841dfefdc0ceab",
+      "include/pepepow/cuda_search_result_decoder.hpp": "123189ccab5e8be0ef0f1b341ad928d475f174347b03872e7dca74eebefab655",
+      "include/pepepow/header_nonce.h": "14765a8b473f8713ef0d2899994657854618c64cd3c0c0b2edc58a8f8e878a57",
+      "include/pepepow/job_state.hpp": "53781b1bc1c5f1ebc7b6be18d1e8550fa0e40d2145d292e1524da391c1a9fb83",
+      "include/pepepow/json_number.hpp": "66620f7e1a34c10d76c9d77304985dd668ace93c174715ecf5dbe95f0c7c9415",
+      "include/pepepow/local_endpoint.hpp": "1745fca41bd849fd4ca6862598b70e203298006d134ea6e793471c20c44df806",
+      "include/pepepow/local_handshake.hpp": "e0ac42760f5a9d074bf6d26edeff8a9aeebbd19f4da980b4587e734843fd13fc",
+      "include/pepepow/offline_stratum_controller.hpp": "1e0dea4892541b9b445a65f9e6c35349a1e750e41eda4dba71ae6d45990edb51",
+      "include/pepepow/offline_stratum_search.hpp": "4d2c957aaf2db780efc63a4f8ffb6d737e9ead388b3b2b08eb6fa1598d15ce78",
+      "include/pepepow/offline_stratum_session.hpp": "f312e9264065e4ed853ba6be6a8af672b0f292c811136fbd885a9925b330a3e8",
+      "include/pepepow/stratum_difficulty_decoder.hpp": "4616ae9d1dcb208788ac74cc30ba83e1b46acbc404a401e5f09b164dde6405cb",
+      "include/pepepow/stratum_endpoint.hpp": "d27ab3efe53258e907e29f467f03d0105d91fba0648299020eb7b4a46dee8e6a",
+      "include/pepepow/stratum_line_framer.hpp": "ad06410957bb55650bf0bb1d448208f81699114d01b1001ca0213f0e69e1a32a",
+      "include/pepepow/stratum_loopback_transport.hpp": "1bafa0856767d4110b3771c9f9efbda8d7df652d05c87adbcd1dc4dd45aa5a9d",
+      "include/pepepow/stratum_nonce_cursor.hpp": "49cc8360bffb024d235f3a8aef7c5991d12ebcfa3c7a0e84f3650a99ae569dc2",
+      "include/pepepow/stratum_notify_decoder.hpp": "8dbe506d2b7e4a59036e353e43ca3c42ae2005d915ccb4d7f99e97e4445a6234",
+      "include/pepepow/stratum_request_encoder.hpp": "a88b83262cd3c088b9f0cc4ce351b974bc4cc6bf51b044afb3bffc76d833ed58",
+      "include/pepepow/stratum_share_target.hpp": "40d87cf27c4395497df4bc140af22b5fbcabb75d534358327e3eed164b77cb4a",
+      "include/pepepow/stratum_socket_io.hpp": "5681c280532f1a86fe169de9a069f16b200e3cc5fc5e64f8054e158abdc0a27b",
+      "include/pepepow/stratum_submit_decoder.hpp": "88fee1a3dd6dfa6b04bdcaf2ca596197c1caa8f237661328bcc2fa2dd630660f",
+      "include/pepepow/stratum_subscribe_decoder.hpp": "7718ffa94c9a375ac43e934dd42ab3c53fa551222c882d5681bbb9e1b857f263",
+      "include/pepepow/uint256_target.h": "3daeffe2e63396342ca901528f282496601a620473ed4529867c9a2bc54e6553",
+      "src/cuda_engine_ipc_process.cpp": "b6e397db28a40476c8745d898b78f815572d4905675525ac54e3f46d0bd0af69",
+      "src/cuda_engine_ipc_session.cpp": "f0c6ed7f33b4368785a2322eb4e8f8cdb91b9eedf52f2d7abf7c72e5eb29df65",
+      "tests/cuda_device_policy.py": "760e2b335b80a43ec0fcb5d05ad50e37b62400a150d72af8cd1249abe5723eb4",
+      "tests/cuda_slow_oracle_proxy.cpp": "53aa96846d8e9d25b8f2a854aefb34d12c222dd514d44ac29d7e5b650d8e09a1",
+      "tests/test_cuda_blake3_stage.py": "0773850b875ee3fc6e70b3f7c188f6cb8ec89be1dfeea181743af5a7d4cbd352",
+      "tests/test_cuda_bounded_search.py": "0b2779201db9fff11d96fdb29da9528d0ef3fa38555d3ed596ee118f4f4c36db",
+      "tests/test_cuda_hoohash_digest.py": "ede7b06706fd2ab18825e2ad496d0cd88ac1d1b74368a92d6a4297fb49adffca",
+      "tests/test_cuda_persistent_search.py": "11f2db9dcf48030cfa7c47670a17afb13dc6f0f4aab9c8bc50bcdb0bc68e3455",
+      "tests/vectors/stratum/pool-loopback-expected.json": "8a65f60df398d0be2d8c4e80b5de1dd7bef3c200e8e80ccb7d4a8d7ee070bc16",
+      "tests/vectors/stratum/pool-loopback.jsonl": "9efd5114ad711e83e62b2d30f4662de511f7afa055125f8fd5b934277d3762c5",
+      "tools/cpu_benchmark.cpp": "b5fe5e158ee8de9083491b6395209c7ff490baefe4f0fa6060c68cc097b05690",
+      "tools/cpu_benchmark_accounting.hpp": "5903d155928e8dbf71dc6a3053b64abe77ff53f71c86dbb4e56cd93c3e9600cc",
+      "tools/gpu/CMakeLists.txt": "8e23602e844a53715bb2fadb1a35f7d1c5e697643d5180506c286d778d8a1345",
+      "tools/gpu/README.md": "62f33112fdcc6ae7cddb174e05422ee95f9e5505da0a8d37239eea6b97c4b48a",
+      "tools/gpu/blake3_cpu_oracle.c": "05889af9e95bb4a87be78342b3246be946024b82a2a314dbd4dd018247a1be81",
+      "tools/gpu/cuda_batch_coverage.cu": "75d3c1ebbeffd6a63cb2107c8c1293de124d4334d38b4f978a3bd7890a572f69",
+      "tools/gpu/cuda_device_probe.cu": "1fc4425a14219bb7c44175732b944aebc687eb38168de91689392d91f6f407bd",
+      "tools/gpu/cuda_hoohash_blake3_stage.cu": "7f598e339082f37dfc2d74ebddfec4c59525ae2ee9f6a7b92841ec6a438e20d6",
+      "tools/gpu/cuda_hoohash_digest_stage.cu": "72a247c6f7b700c54cbf354e663563adf484495ab8a7fb3d582430fdc32cbe56",
+      "tools/gpu/cuda_hoohash_fp64_diagnostic.cuh": "5f0953ef58e49211e1dfe2ca7d36b99f23a6430168fb9b192ee6d46f903f0e59",
+      "tools/gpu/cuda_hoohash_matrix_stage.cu": "ada4dabefdadf74d2eafdefbedadc26263ed98ba9f02b34a6ab961856d669a1b",
+      "tools/gpu/cuda_hoohash_transform_stage.cu": "1062dacdaae98f07dbf4b00df6de0576b27348d36994dca6568f88db8ce8868c",
+      "tools/gpu/cuda_openlibm_trig_diagnostic.cuh": "610d419de6b369d6805116b25337618d11c127ed76750184f260ec5758ca8ba6",
+      "tools/gpu/hoohash_digest_core_oracle.c": "f0c15fa1c18db17153ad666ef3fea1010154dbcfde213daad3406894e91adf9a",
+      "tools/gpu/hoohash_matrix_core_oracle.c": "fe97cd36c59a049cd45bb0c063c1249bbfc1a096157c4de1a98143e1ee0c8c11",
+      "tools/gpu/hoohash_transform_core_oracle.c": "53919e9de4a5b60d5e8e504c6f2e29eeadeaddb454e9eab39c161decca3bfdad",
+      "tools/offline_stratum_miner.cpp": "035c01f8793f5b7bc70f2d09f942b58bacadc88f7c048a5bf19aa841d5efa3c2",
+      "tools/profile_loopback_mining.py": "51554b98560681bc86b6fe509847a26c7cb684b5d56990e628b3e426fbd75e4b",
+      "tools/research/gpu_throughput_loopback.py": "5566d08447759119edb49623584e909ac06e414c7c261fc3276c75b07275a65e",
+      "tools/research/gpu_throughput_manifest.py": "b6c6e4c291ec1fee0cc7cc376e1a71016668492c7b87c1c54b6e08e59f7807ee",
+      "tools/research/gpu_throughput_run.py": "fc97dba19f553d9dd4c0f646028fd4f6af6ec08de11621cf71066d0aa31fc66f"
+    },
+    "head": "c19b23a51f283a2e14838e1a5c6767344dce3c94",
+    "index_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "status_in_scope": [
+      " M tests/test_cuda_hoohash_digest.py",
+      " M tools/gpu/CMakeLists.txt",
+      " M tools/gpu/cuda_hoohash_digest_stage.cu",
+      "?? tools/research/gpu_throughput_loopback.py",
+      "?? tools/research/gpu_throughput_manifest.py",
+      "?? tools/research/gpu_throughput_run.py"
+    ],
+    "tree": "7d00f56495022d5782d0bc36773b626f8e74e1b1",
+    "worktree_diff_sha256": "bfaed3fc6ceed09547fa37fc11893c83e472bcbbf63d74a976dca8cc90b15475"
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "authorization": "Owner approved the revised plan once, up to 150 seconds",
+  "elevation_requested": false,
+  "gpu_workload_started": false,
+  "plan_sha256": "b729142d6bfc0df7deccee60a93c6e0e1332d738844cebf5390d734c4047bebd",
+  "preflight": {
+    "artifact_identities_match": true,
+    "client_count": 21,
+    "gpu_uuid_matches": true,
+    "idle_limit_percent": 15,
+    "new_clients": [],
+    "utilization_percent_samples": [
+      18,
+      0,
+      0,
+      4,
+      1
+    ]
+  },
+  "reason": "Idle utilization exceeded the approved limit in the first sample",
+  "recorded_utc": "2026-12-24T14:11:36.403640+00:00",
+  "status": "stopped_before_elevation",
+  "supervisor_copy": "build\\gpu-throughput-20261224\\stage4-preflight-stopped\\gpu_throughput_counters.py",
+  "supervisor_sha256": "c6636ce6e26a86d63aaa58f6d42ad9e3775b2cc5ea05feeb96b3a166a748f7a3"
+}

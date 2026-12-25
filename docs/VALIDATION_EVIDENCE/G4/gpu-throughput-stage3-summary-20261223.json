@@ -1,0 +1,225 @@
+{
+  "profiles": [
+    {
+      "mode": "one-shot",
+      "pair": 0,
+      "strict": {
+        "active_hps": 4888.48540495898,
+        "whole_hps": 1945.0850322540941,
+        "hashes": 12288,
+        "kernel_median_us": 104322.5,
+        "backend_median_us": 264980.5,
+        "startup_us": 1866,
+        "stop_us": 45822,
+        "cache": {
+          "hits": 0,
+          "misses": 0
+        },
+        "candidate_count": 0,
+        "profile_sha256": "41420a6bba280405206eaae4f97c02d4ebe3d718a88cc184c5e42104948e0ab5"
+      },
+      "candidate": {
+        "active_hps": 5124.545899258133,
+        "whole_hps": 1927.4095042181375,
+        "hashes": 12288,
+        "kernel_median_us": 99492.0,
+        "backend_median_us": 263876.0,
+        "startup_us": 1683,
+        "stop_us": 84381,
+        "cache": {
+          "hits": 0,
+          "misses": 0
+        },
+        "candidate_count": 0,
+        "profile_sha256": "749f78a6fc1b6ad54d9971a2d4629c5dc7b70f3eafd838a275839e7443ee9392"
+      },
+      "gain_pct": {
+        "active_hps": 4.828908644376617,
+        "whole_hps": -0.9087277801666627
+      }
+    },
+    {
+      "mode": "one-shot",
+      "pair": 1,
+      "strict": {
+        "active_hps": 4885.072779156387,
+        "whole_hps": 1944.0945919727849,
+        "hashes": 12288,
+        "kernel_median_us": 104588.0,
+        "backend_median_us": 264766.5,
+        "startup_us": 1831,
+        "stop_us": 48735,
+        "cache": {
+          "hits": 0,
+          "misses": 0
+        },
+        "candidate_count": 0,
+        "profile_sha256": "6250258046ad5d72cb4ca219e88d0b27625cc12d3eea766c8f6f5b1f937786b8"
+      },
+      "candidate": {
+        "active_hps": 5100.375006048157,
+        "whole_hps": 1968.807460173084,
+        "hashes": 12544,
+        "kernel_median_us": 99667.0,
+        "backend_median_us": 252165.0,
+        "startup_us": 1620,
+        "stop_us": 95500,
+        "cache": {
+          "hits": 0,
+          "misses": 0
+        },
+        "candidate_count": 0,
+        "profile_sha256": "05554ace59609bceba34db4dda51ccccc6980120ae886b2cace91ddaad1bfb63"
+      },
+      "gain_pct": {
+        "active_hps": 4.407349421904638,
+        "whole_hps": 1.2711762227177292
+      }
+    },
+    {
+      "mode": "persistent",
+      "pair": 0,
+      "strict": {
+        "active_hps": 4919.413427402474,
+        "whole_hps": 3968.8305061321976,
+        "hashes": 25088,
+        "kernel_median_us": 103951.0,
+        "backend_median_us": 130166.0,
+        "startup_us": 1697,
+        "stop_us": 48046,
+        "cache": {
+          "hits": 48,
+          "misses": 1
+        },
+        "candidate_count": 0,
+        "profile_sha256": "471bb5635784b136d51c33aa543d45dcbc7a792933f9c0e0958aa0b88d3e14e8"
+      },
+      "candidate": {
+        "active_hps": 5140.729617859044,
+        "whole_hps": 4143.528508695564,
+        "hashes": 26368,
+        "kernel_median_us": 99310.0,
+        "backend_median_us": 117643.0,
+        "startup_us": 1788,
+        "stop_us": 81594,
+        "cache": {
+          "hits": 51,
+          "misses": 1
+        },
+        "candidate_count": 0,
+        "profile_sha256": "6ad0d34cdda25f0044697cace1b6cce72ebbec99aeb110f6d5271fa1e1d885ad"
+      },
+      "gain_pct": {
+        "active_hps": 4.49883291417994,
+        "whole_hps": 4.401750145123162
+      }
+    },
+    {
+      "mode": "persistent",
+      "pair": 1,
+      "strict": {
+        "active_hps": 4916.611810098221,
+        "whole_hps": 3937.082570655669,
+        "hashes": 25088,
+        "kernel_median_us": 103813.0,
+        "backend_median_us": 129632.0,
+        "startup_us": 1633,
+        "stop_us": 101634,
+        "cache": {
+          "hits": 48,
+          "misses": 1
+        },
+        "candidate_count": 0,
+        "profile_sha256": "59054a66d5011a57146c3516f838cee47b8f781effbd4e084338eaed50456596"
+      },
+      "candidate": {
+        "active_hps": 5146.4542666564885,
+        "whole_hps": 4170.423631368046,
+        "hashes": 26496,
+        "kernel_median_us": 99367.0,
+        "backend_median_us": 117590.0,
+        "startup_us": 1737,
+        "stop_us": 69642,
+        "cache": {
+          "hits": 51,
+          "misses": 1
+        },
+        "candidate_count": 0,
+        "profile_sha256": "a68fa2bfe8174bd5cbeb1799be7d0bf034dda40d42218794a1d6f6b499c10b91"
+      },
+      "gain_pct": {
+        "active_hps": 4.6748139864569715,
+        "whole_hps": 5.926750494174082
+      }
+    }
+  ],
+  "supervision": {
+    "status": "stopped",
+    "baseline_utilization": [
+      6,
+      6,
+      6,
+      6,
+      6
+    ],
+    "baseline_client_count": 26,
+    "budget_seconds": 150,
+    "reason": "Worker exited 1; see worker.log",
+    "elapsed_seconds": 83.20283710000513
+  },
+  "contract_retry": {
+    "status": "stopped",
+    "baseline_utilization": [
+      10,
+      0,
+      4,
+      4,
+      13
+    ],
+    "baseline_client_count": 26,
+    "budget_seconds": 60,
+    "reason": "Worker exited 1; see worker.log",
+    "elapsed_seconds": 0.7044385000044713
+  },
+  "limitations": [
+    "Paired profiles used the pre-fix helper binaries; no candidates were returned in those profiles.",
+    "The fixed candidate passed bounded and persistent contracts. Fixed-binary paired session rates remain unmeasured.",
+    "The observed background client count changed from 26 to 27 between runs. Earlier client IDs were not recorded.",
+    "No physical device change, pool-side rate, or achieved occupancy was measured."
+  ],
+  "fixed_contract": {
+    "supervision": {
+      "status": "pass",
+      "baseline_utilization": [
+        8,
+        8,
+        8,
+        8,
+        8
+      ],
+      "baseline_client_count": 27,
+      "budget_seconds": 80,
+      "elapsed_seconds": 11.854346400003124
+    },
+    "persistent_evidence_sha256": "d78c422c2aed99047508432a7c5b4a7d7d36192ad0e8387b6adbd5ee4829795a",
+    "bounded_evidence_sha256": {
+      "cancel-file-cancellation.json": "35705f25ac3050d115ddee3f41d7ffe8e730f93697ca939842359b6f89a037c3",
+      "deadline-cancellation.json": "fde5f6bee61fd69ec6531fa5045c578ad6247f147eabdeb42a9ff18b382ed874",
+      "deadline-during-successful-recheck.json": "cd1249f5c3ad565e4b8e75175365c76ca2b8a843b861e26a851146cceb5ae4ed",
+      "matrix-reuse-two-batches.json": "0088a5dda651b7c68c5b2a9514fa42f47a3486707811f4213e4771becf642807",
+      "nonce-overflow.json": "27a1e37586b369fa93bcf7346310c9deb39942d3502bd1040c35dc01b24ad43d",
+      "oracle-6-1.bin": "166aaa5c691fc1d2ec9926aa62fedf1618cf84445d77d0a77ec514f888755e31",
+      "oracle-6-3.bin": "a75609d933bfc5cdae4fe05fb612f88db482b54f72431a21cc9ca381a6062622",
+      "target-equality.json": "7c1a6bfb337e9f1fb005ea1d90e76e41b99649a12fd9e6b5fc85749b87c5a286",
+      "target-minus-one.json": "1b671a47b9a7f7d0c4a7be8e3ccf62e9700a8433cd6fcdf641f87948e52bcab7",
+      "target-plus-one.json": "4f7d6bb192bf22f12ed2b9c002c6a96826e8c50f4f6696c87565c1c4bf2cb236",
+      "uint32-max.json": "c11b38205bbc1ef32fc63f787de826cc4ea6212be0c282b9096cacd182795b10"
+    },
+    "logs_sha256": {
+      "bounded-contract.log": "6a5701fe9f0effd64fe32a02db11899177b6b7f2cfabd133dac57e104307943f",
+      "persistent-contract.log": "a1ac53f3a9df6c996a530aa3fb60ed91bba987359c5ad00fcc2e091e6882014a",
+      "worker.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "fixed_strict_binary_sha256": "68ab2422a65e42b3e4b358a54ba8f1760054d79f2264c361a538d25aed087b5e"
+  }
+}

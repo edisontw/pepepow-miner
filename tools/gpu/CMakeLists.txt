@@ -32,6 +32,10 @@ option(PEPEPOW_CUDA_FULL_DIGEST_TESTS
   "Build the experimental CUDA full HooHash V110 digest parity stage" OFF)
 option(PEPEPOW_CUDA_FULL_DIGEST_10000_TESTS
   "Run the bounded 10,000-nonce CUDA full-digest parity test" OFF)
+option(PEPEPOW_CUDA_EXACT_LUT_TESTS
+  "Build and test the offline FP64 lookup and zero-skip experiment" OFF)
+option(PEPEPOW_CUDA_EXACT_LUT_SEARCH_TESTS
+  "Build the separately selected experimental FP64 lookup search helper" OFF)
 option(PEPEPOW_CUDA_BOUNDED_SEARCH_TESTS
   "Build the opt-in bounded CUDA nonce search engine and Core candidate-recheck contract" OFF)
 option(PEPEPOW_CUDA_RESOURCE_FAILURE_TESTS
@@ -58,10 +62,20 @@ if(PEPEPOW_CUDA_FULL_DIGEST_10000_TESTS AND NOT PEPEPOW_CUDA_FULL_DIGEST_TESTS)
   message(FATAL_ERROR
     "PEPEPOW_CUDA_FULL_DIGEST_10000_TESTS requires PEPEPOW_CUDA_FULL_DIGEST_TESTS")
 endif()
+if(PEPEPOW_CUDA_EXACT_LUT_TESTS AND
+   (NOT PEPEPOW_CUDA_FULL_DIGEST_TESTS OR NOT BUILD_TESTING))
+  message(FATAL_ERROR
+    "PEPEPOW_CUDA_EXACT_LUT_TESTS requires full-digest tests and BUILD_TESTING=ON")
+endif()
 if(PEPEPOW_CUDA_BOUNDED_SEARCH_TESTS AND
    (NOT PEPEPOW_CUDA_FULL_DIGEST_TESTS OR NOT BUILD_TESTING))
   message(FATAL_ERROR
     "PEPEPOW_CUDA_BOUNDED_SEARCH_TESTS requires PEPEPOW_CUDA_FULL_DIGEST_TESTS and BUILD_TESTING=ON")
+endif()
+if(PEPEPOW_CUDA_EXACT_LUT_SEARCH_TESTS AND
+   (NOT PEPEPOW_CUDA_EXACT_LUT_TESTS OR NOT PEPEPOW_CUDA_BOUNDED_SEARCH_TESTS))
+  message(FATAL_ERROR
+    "PEPEPOW_CUDA_EXACT_LUT_SEARCH_TESTS requires exact LUT and bounded search tests")
 endif()
 if(PEPEPOW_CUDA_RESOURCE_FAILURE_TESTS AND
    (NOT PEPEPOW_CUDA_BOUNDED_SEARCH_TESTS OR NOT BUILD_TESTING))
@@ -443,6 +457,50 @@ if(PEPEPOW_CUDA_TRANSFORM_DIAGNOSTICS)
       add_dependencies(pepepow-cuda-hoohash-search
         pepepow-hoohash-digest-core-oracle-build)
 
+      if(PEPEPOW_CUDA_EXACT_LUT_SEARCH_TESTS)
+        file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/cuda_hoohash_digest_stage.cu"
+          _pepepow_lut_source_hash)
+        string(SUBSTRING "${_pepepow_lut_source_hash}" 0 12 _pepepow_lut_source_id)
+        add_executable(pepepow-cuda-hoohash-search-exact-lut
+          cuda_hoohash_digest_stage.cu)
+        configure_cuda_probe_target(pepepow-cuda-hoohash-search-exact-lut)
+        target_include_directories(pepepow-cuda-hoohash-search-exact-lut PRIVATE
+          "${CMAKE_CURRENT_SOURCE_DIR}/../../include")
+        target_compile_definitions(pepepow-cuda-hoohash-search-exact-lut PRIVATE
+          PEPEPOW_CUDA_BOUNDED_SEARCH_ENGINE=1
+          PEPEPOW_CUDA_EXACT_LUT_EXPERIMENT=1
+          PEPEPOW_CUDA_EXACT_LUT_SEARCH_EXPERIMENT=1
+          "PEPEPOW_CUDA_BUILD_ID=\"${_pepepow_cuda_build_id}-lut-${_pepepow_lut_source_id}\"")
+        target_compile_options(pepepow-cuda-hoohash-search-exact-lut PRIVATE
+          "$<$<COMPILE_LANGUAGE:CUDA>:--fmad=false>"
+          "$<$<COMPILE_LANGUAGE:CUDA>:--ftz=false>"
+          "$<$<COMPILE_LANGUAGE:CUDA>:--prec-div=true>"
+          "$<$<COMPILE_LANGUAGE:CUDA>:--prec-sqrt=true>")
+        set_target_properties(pepepow-cuda-hoohash-search-exact-lut PROPERTIES
+          CUDA_ARCHITECTURES "${PEPEPOW_CUDA_TEST_ARCHITECTURE}")
+        add_dependencies(pepepow-cuda-hoohash-search-exact-lut
+          pepepow-hoohash-digest-core-oracle-build)
+        add_test(NAME cuda_hoohash_exact_lut_bounded_search_core_recheck
+          COMMAND "${Python3_EXECUTABLE}"
+                  "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/test_cuda_bounded_search.py"
+                  --engine "$<TARGET_FILE:pepepow-cuda-hoohash-search-exact-lut>"
+                  --oracle "${_pepepow_digest_oracle}"
+                  --cpu-oracle "${_pepepow_digest_oracle}"
+                  --slow-oracle-proxy "$<TARGET_FILE:pepepow-cuda-slow-oracle-proxy>"
+                  --evidence-dir "${CMAKE_CURRENT_BINARY_DIR}/cuda-exact-lut-search-evidence")
+        add_test(NAME cuda_hoohash_exact_lut_persistent_cache_contract
+          COMMAND "${Python3_EXECUTABLE}"
+                  "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/test_cuda_persistent_search.py"
+                  --engine "$<TARGET_FILE:pepepow-cuda-hoohash-search-exact-lut>"
+                  --oracle "${_pepepow_digest_oracle}"
+                  --evidence-dir "${CMAKE_CURRENT_BINARY_DIR}/cuda-exact-lut-persistent-evidence")
+        set_tests_properties(cuda_hoohash_exact_lut_bounded_search_core_recheck
+          cuda_hoohash_exact_lut_persistent_cache_contract PROPERTIES
+          TIMEOUT 180
+          ENVIRONMENT_MODIFICATION
+            "PATH=path_list_prepend:${_pepepow_transform_compiler_dir};PATH=path_list_prepend:${CUDAToolkit_BIN_DIR}")
+      endif()
+
       add_test(NAME cuda_hoohash_bounded_search_core_recheck
         COMMAND "${Python3_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/test_cuda_bounded_search.py"
@@ -495,6 +553,33 @@ if(PEPEPOW_CUDA_TRANSFORM_DIAGNOSTICS)
       "$<$<COMPILE_LANGUAGE:CUDA>:--prec-sqrt=true>")
     set_target_properties(pepepow-cuda-hoohash-digest-stage PROPERTIES
       CUDA_ARCHITECTURES "${PEPEPOW_CUDA_TEST_ARCHITECTURE}")
+
+    if(PEPEPOW_CUDA_EXACT_LUT_TESTS)
+      add_executable(pepepow-cuda-hoohash-digest-stage-exact-lut
+        cuda_hoohash_digest_stage.cu)
+      configure_cuda_probe_target(pepepow-cuda-hoohash-digest-stage-exact-lut)
+      target_compile_definitions(pepepow-cuda-hoohash-digest-stage-exact-lut PRIVATE
+        PEPEPOW_CUDA_EXACT_LUT_EXPERIMENT=1)
+      target_compile_options(pepepow-cuda-hoohash-digest-stage-exact-lut PRIVATE
+        "$<$<COMPILE_LANGUAGE:CUDA>:--fmad=false>"
+        "$<$<COMPILE_LANGUAGE:CUDA>:--ftz=false>"
+        "$<$<COMPILE_LANGUAGE:CUDA>:--prec-div=true>"
+        "$<$<COMPILE_LANGUAGE:CUDA>:--prec-sqrt=true>")
+      set_target_properties(pepepow-cuda-hoohash-digest-stage-exact-lut PROPERTIES
+        CUDA_ARCHITECTURES "${PEPEPOW_CUDA_TEST_ARCHITECTURE}")
+      add_test(NAME hoohash_cuda_exact_lut_pinned_core_parity
+        COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/test_cuda_hoohash_digest.py"
+                --oracle "${_pepepow_digest_oracle}"
+                --device-stage "$<TARGET_FILE:pepepow-cuda-hoohash-digest-stage-exact-lut>"
+                --fp64-lut
+                --batch-start 0 --batch-count 10000 --batch-template-count 4
+                --evidence-dir "${CMAKE_CURRENT_BINARY_DIR}/cuda-exact-lut-evidence")
+      set_tests_properties(hoohash_cuda_exact_lut_pinned_core_parity
+        PROPERTIES TIMEOUT 300
+          ENVIRONMENT_MODIFICATION
+            "PATH=path_list_prepend:${_pepepow_transform_compiler_dir};PATH=path_list_prepend:${CUDAToolkit_BIN_DIR}")
+    endif()
 
     add_test(NAME hoohash_cuda_full_digest_pinned_core_parity
       COMMAND "${Python3_EXECUTABLE}"

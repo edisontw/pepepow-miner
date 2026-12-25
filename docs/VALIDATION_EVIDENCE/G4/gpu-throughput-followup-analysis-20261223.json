@@ -1,0 +1,60 @@
+{
+  "schema_version": 1,
+  "status": "stopped",
+  "stop_reason": "New GPU client outside the owned job: 14236",
+  "authorized_seconds": 150,
+  "watchdog_elapsed_seconds": 55.286184700002195,
+  "supervisor_elapsed_seconds": 48.963778999997885,
+  "proposed_client_count": 25,
+  "runtime_baseline_client_count": 24,
+  "runtime_baseline_utilization": [
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "completed_profiles": 5,
+  "planned_profiles": 8,
+  "complete_pairs": [
+    {
+      "pair": 0,
+      "mode": "one-shot",
+      "strict_active_hps": 4977.165309935472,
+      "candidate_active_hps": 5167.918141180123,
+      "active_gain_percent": 3.832559687416204,
+      "strict_whole_hps": 2024.4834384206308,
+      "candidate_whole_hps": 2059.7865546182775,
+      "whole_gain_percent": 1.7438085947093729,
+      "strict_candidates": 0,
+      "candidate_candidates": 0
+    },
+    {
+      "pair": 0,
+      "mode": "persistent",
+      "strict_active_hps": 4982.818927323497,
+      "candidate_active_hps": 5206.006413298558,
+      "active_gain_percent": 4.479141008941823,
+      "strict_whole_hps": 3944.877382996522,
+      "candidate_whole_hps": 3945.2336527990265,
+      "whole_gain_percent": 0.009031200919951132,
+      "strict_candidates": 0,
+      "candidate_candidates": 0
+    }
+  ],
+  "unmatched_profiles": [
+    "pair-1-persistent-strict"
+  ],
+  "profile_sha256_post_run": {
+    "pair-0-one-shot-strict.json": "fcbab224c678b3b1b0bc62a80ecb15ca55dce390b6f510eccd8a2140163be33f",
+    "pair-0-one-shot-candidate.json": "6bcf0e6af3ae1f2460945dcad72a952678ddca80226a2301181a7d8deaf1973e",
+    "pair-0-persistent-candidate.json": "eb4289b91ea55f98c9b3e2bc1e6a228b26ac5e103ef1f3d725a1a2dbad282f91",
+    "pair-0-persistent-strict.json": "8f2ef7d71ec8de80c41fc8e87c95e8e0b8d52e449d353016a252ad8db53fbf17",
+    "pair-1-persistent-strict.json": "8eb15892ba7b1223d1b52bd9fcecabf7da8e243def6960b8589fb3ce5c655145"
+  },
+  "warning": "Incomplete short profiles cannot establish a repeatable session gain.",
+  "manifest_sha256": "f9c090bf122835f8ab0099cd7066dcc5707677e84f787c83e78ebe56f7a56380",
+  "watchdog_sha256": "7f26bc4ecd15f7ae65290a8ea90aab8c7c5603b2e5ed03ae022186894fe99942",
+  "supervision_sha256": "803626c85d2b1bdf7db397e7fdb5660fddb1825560e6131cfe4aad1b11d6d438",
+  "report_source_sha256": "66072590938a986b5fcdd653c6a5f6d2b14b6893bc75a1fe06605854437d5b98"
+}

@@ -1,0 +1,14 @@
+{
+  "candidate_pipeline_median_ms": 73.90361785888672,
+  "idle_utilization_max": 8,
+  "paired_median_gain_percent": 4.666408324600524,
+  "positive_pairs": 7,
+  "raw_files_sha256": {
+    "report.json": "3e687e7dcd5f563b80b9dd68b74bb26928af3775b2eda62f73b4dcd663f302a1",
+    "segments.jsonl": "48c5ce0cd0459edcd712e465753b84945d3c6eefebf0915fd967475896977e9c",
+    "stage2-run-manifest.json": "5cc3e69edcbd588bea2d3a8039c0f91d8fae19371278c202239cbd5db8ee7993",
+    "telemetry.jsonl": "fa5be8d3a9260b88a0a10451f95351d6862e686b0c57e933906aef40db8ee983"
+  },
+  "recorded_segments": 830,
+  "strict_pipeline_median_ms": 77.35039901733398
+}

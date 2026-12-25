@@ -1,0 +1,7 @@
+{
+  "exit_code": 0,
+  "watchdog_timeout": false,
+  "elapsed_seconds": 89.08821520000038,
+  "authorized_seconds": 150,
+  "supervisor_budget_seconds": 110
+}

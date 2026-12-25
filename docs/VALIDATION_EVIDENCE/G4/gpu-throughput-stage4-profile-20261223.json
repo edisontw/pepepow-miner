@@ -1,0 +1,82 @@
+{
+  "fixture_sha256": "9efd5114ad711e83e62b2d30f4662de511f7afa055125f8fd5b934277d3762c5",
+  "groups": {
+    "one-shot/candidate": {
+      "active_hps": 5112.460452653146,
+      "median_of_run_medians_us": {
+        "backend_wall_us": 258020.5,
+        "cuda_child_startup_us": 6582.5,
+        "cuda_child_wait_us": 240741.5,
+        "cuda_process_wall_us": 248931.0,
+        "device_to_host_us": 99652.5,
+        "gpu_kernel_us": 99579.5,
+        "host_to_device_us": 262.5,
+        "job_prepare_us": 17.0
+      },
+      "returned_candidates": 0,
+      "run_count": 2,
+      "stop_to_exit_us": 89940.5,
+      "whole_session_hps": 1948.1084821956108
+    },
+    "one-shot/strict": {
+      "active_hps": 4886.779092057684,
+      "median_of_run_medians_us": {
+        "backend_wall_us": 264873.5,
+        "cuda_child_startup_us": 6369.25,
+        "cuda_child_wait_us": 242961.25,
+        "cuda_process_wall_us": 250702.5,
+        "device_to_host_us": 104393.25,
+        "gpu_kernel_us": 104455.25,
+        "host_to_device_us": 280.5,
+        "job_prepare_us": 16.5
+      },
+      "returned_candidates": 0,
+      "run_count": 2,
+      "stop_to_exit_us": 47278.5,
+      "whole_session_hps": 1944.5898121134396
+    },
+    "persistent/candidate": {
+      "active_hps": 5143.591942257766,
+      "median_of_run_medians_us": {
+        "backend_wall_us": 117616.5,
+        "cuda_child_startup_us": 124593.0,
+        "cuda_child_wait_us": 100159.25,
+        "cuda_process_wall_us": 113060.25,
+        "device_to_host_us": 99415.0,
+        "gpu_kernel_us": 99338.5,
+        "host_to_device_us": 116.75,
+        "job_prepare_us": 16.5,
+        "persistent_cuda_request.matrix_prepare_cuda_event_us": 0.0,
+        "persistent_cuda_startup.context_init_wall_us": 70892.5,
+        "persistent_cuda_startup.device_discovery_wall_us": 28707.0
+      },
+      "returned_candidates": 0,
+      "run_count": 2,
+      "stop_to_exit_us": 75618.0,
+      "whole_session_hps": 4156.976070031805
+    },
+    "persistent/strict": {
+      "active_hps": 4918.012618750347,
+      "median_of_run_medians_us": {
+        "backend_wall_us": 129899.0,
+        "cuda_child_startup_us": 115933.5,
+        "cuda_child_wait_us": 104729.0,
+        "cuda_process_wall_us": 115407.0,
+        "device_to_host_us": 103953.0,
+        "gpu_kernel_us": 103882.0,
+        "host_to_device_us": 87.5,
+        "job_prepare_us": 16.5,
+        "persistent_cuda_request.matrix_prepare_cuda_event_us": 0.0,
+        "persistent_cuda_startup.context_init_wall_us": 68077.0,
+        "persistent_cuda_startup.device_discovery_wall_us": 25267.0
+      },
+      "returned_candidates": 0,
+      "run_count": 2,
+      "stop_to_exit_us": 74840.0,
+      "whole_session_hps": 3952.9565383939334
+    }
+  },
+  "schema_version": 1,
+  "scope": "original stage 3 binaries, two pairs per mode",
+  "warning": "Intervals overlap. Medians are not exclusive costs and cannot be added."
+}
