@@ -206,3 +206,8 @@ measured a +13.63% median whole-session change in two short reversed pairs
 using the same strict CUDA helper. The notification candidate remains a
 loopback-only research target. Longer comparisons and network response tests
 need separate validation before a default change can be considered.
+
+The [Windows socket-event research](VALIDATION_EVIDENCE/G4/socket-event-wait-cpu-20261225.md)
+preserves the short CPU session gain while reducing observed cancellation
+latency. A separate loopback-only target is available for an Owner-approved
+extended GPU comparison. GPU behavior remains unmeasured for this target.
