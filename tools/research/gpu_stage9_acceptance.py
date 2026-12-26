@@ -11,7 +11,9 @@ import subprocess
 import sys
 import time
 
-from gpu_stage41_profile import client_types, now, save
+from gpu_stage41_profile import now, save
+from gpu_client_attribution import (ClientHistory, ObservationError, high_too_long,
+                                    observe, sustained_high)
 from gpu_throughput_loopback import OwnedJob
 from gpu_throughput_manifest import sha256
 from gpu_throughput_run import ROOT, StopRun, nvidia_query
@@ -182,21 +184,35 @@ def run(output, paths, focused=False, runner_script=None, compare_fn=None):
               'started_utc': now(), 'artifacts': artifacts, 'samples': []}
     started = time.monotonic()
     job = process = None
+    history = ClientHistory()
+
+    def observed_clients():
+        try:
+            observation = observe()
+        except ObservationError as error:
+            report['stop_observation'] = error.evidence
+            raise StopRun(str(error)) from error
+        history.record(observation)
+        return observation
+
     signal = output / 'safety-stop'
     try:
         high = None
         while time.monotonic() - started < 30:
-            sample, clients = telemetry(), client_types()
+            sample = telemetry()
+            observation = observed_clients()
+            clients = observation['clients']
             if report['samples'] and sample['uuid'] != report['samples'][0]['uuid']:
                 raise StopRun('GPU identity changed')
             report['samples'].append({**sample, 'client_kinds': sorted({c['kind'] for c in clients.values()})})
             if any(c['kind'] == 'compute_or_unknown' for c in clients.values()):
                 report['stop_clients'] = clients
+                report['stop_observation'] = observation
                 raise StopRun('Other compute or unidentified GPU client detected')
             if sample['temperature_c'] >= 85:
                 raise StopRun('GPU temperature reached 85 C')
-            high = (high or time.monotonic()) if sample['utilization'] > 35 else None
-            if high and time.monotonic() - high >= 5:
+            high = sustained_high(high, sample['utilization'], time.monotonic())
+            if high_too_long(high, time.monotonic()):
                 raise StopRun('Idle utilization remained above 35%')
             time.sleep(.5)
         report['idle_average_percent'] = statistics.mean(s['utilization'] for s in report['samples'])
@@ -223,15 +239,17 @@ def run(output, paths, focused=False, runner_script=None, compare_fn=None):
                 if sample['uuid'] != uuid or sample['temperature_c'] >= 85:
                     raise StopRun('GPU identity or temperature safety limit')
                 owned = False
-                clients = client_types()
+                observation = observed_clients()
+                clients = observation['clients']
                 for pid, client in clients.items():
                     if job.contains(pid):
                         owned = True
                     elif client['kind'] == 'compute_or_unknown':
                         report['stop_clients'] = clients
+                        report['stop_observation'] = observation
                         raise StopRun('Other compute or unidentified GPU client detected')
-                high = (high or time.monotonic()) if not owned and sample['utilization'] > 35 else None
-                if high and time.monotonic() - high >= 5:
+                high = sustained_high(high, sample['utilization'] if not owned else 0, time.monotonic())
+                if high_too_long(high, time.monotonic()):
                     raise StopRun('Unowned GPU utilization remained above 35%')
                 report['samples'].append({**sample, 'owned_gpu': owned})
                 time.sleep(.5)
@@ -244,6 +262,7 @@ def run(output, paths, focused=False, runner_script=None, compare_fn=None):
     except (OSError, ValueError, KeyError, StopRun, subprocess.SubprocessError, KeyboardInterrupt) as error:
         report['reason'] = str(error) or type(error).__name__
     finally:
+        report['client_history'] = history.events
         if job:
             job.close()
         if process and process.poll() is None:

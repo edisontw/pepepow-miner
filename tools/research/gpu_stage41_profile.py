@@ -57,9 +57,14 @@ def process_names():
         entry = Entry()
         entry.size = ctypes.sizeof(entry)
         more = api.Process32FirstW(snapshot, ctypes.byref(entry))
+        if not more:
+            raise ctypes.WinError(ctypes.get_last_error())
         while more:
             result[entry.pid] = entry.name.lower()
             more = api.Process32NextW(snapshot, ctypes.byref(entry))
+        error = ctypes.get_last_error()
+        if error != 18:  # ERROR_NO_MORE_FILES
+            raise ctypes.WinError(error)
     finally:
         api.CloseHandle(snapshot)
     return result
