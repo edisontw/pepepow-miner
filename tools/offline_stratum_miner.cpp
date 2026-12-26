@@ -1,6 +1,7 @@
 #include "pepepow/local_handshake.hpp"
 #include "pepepow/cpu_benchmark.hpp"
 #include "pepepow/cpu_worker_pool.hpp"
+#include "pepepow/cuda_batch_policy.hpp"
 #include "pepepow/json_number.hpp"
 #ifdef PEPEPOW_ENABLE_CUDA_PROCESS_SEARCH
 #include "pepepow/cuda_search_engine.hpp"
@@ -126,7 +127,11 @@ struct Options {
   std::uint32_t count = 0;
   std::uint32_t timeout_ms = pepepow::default_search_timeout_ms;
   std::uint32_t response_goal = 1;
+#ifdef _WIN32
+  std::uint32_t cuda_batch_size = pepepow::default_persistent_cuda_batch;
+#else
   std::uint32_t cuda_batch_size = 128;
+#endif
   double wire_scale = pepepow::OfflineStratumSearch::default_wire_difficulty_scale;
   bool live_pool = false;
   bool continuous = false;
@@ -400,8 +405,7 @@ bool parse_live_options(int argc, char** argv, Options& options) {
       saw_cuda_oracle = true;
     } else if (name == "--cuda-batch-size") {
       if (saw_cuda_batch || !decimal(value, options.cuda_batch_size) ||
-          options.cuda_batch_size == 0 ||
-          options.cuda_batch_size > pepepow::persistent_cuda_batch_limit) return false;
+          !pepepow::valid_persistent_cuda_batch(options.cuda_batch_size)) return false;
       saw_cuda_batch = true;
     } else if (name == "--cuda-engine-mode") {
       if (saw_cuda_engine_mode || (value != "one-shot" && value != "persistent"))
@@ -1861,7 +1865,7 @@ int main(int argc, char** argv) {
                  "      [--retries N] [--fallback-endpoint stratum+tcp://HOST:PORT]\n"
                  "      [--stop-file PATH]\n"
                  "      [--device cpu|cuda --cuda-engine PATH --cpu-oracle PATH]\n"
-                 "      [--cuda-batch-size 1..256]\n"
+                 "      [--cuda-batch-size 1..256] (Windows persistent also accepts 512 or 1024)\n"
                  "      [--cuda-engine-mode one-shot|persistent] [--cuda-process-guard PATH]\n"
                  "Continuous mode runs until --stop-file, Ctrl+C, or an unrecoverable error; it has no share or time cap.\n"
                  "CUDA candidates are checked again by the pinned-Core CPU path.\n"

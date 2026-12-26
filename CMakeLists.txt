@@ -128,6 +128,12 @@ else()
     set_tests_properties(host_batch_plan_model PROPERTIES TIMEOUT 15)
     if(PEPEPOW_ENABLE_LIVE_POOL_MINER)
       if(WIN32)
+        add_test(NAME stage10_batch_cli_policy
+          COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_stage10_batch_cli.py"
+            "$<TARGET_FILE:pepepow-live-miner>")
+        set_tests_properties(stage10_batch_cli_policy PROPERTIES TIMEOUT 40)
+      endif()
+      if(WIN32)
         add_executable(pepepow-socket-wait-fault-test-miner
           tools/offline_stratum_miner.cpp tools/cpu_benchmark.cpp)
         target_compile_features(pepepow-socket-wait-fault-test-miner PRIVATE cxx_std_20)
@@ -303,6 +309,41 @@ if(PEPEPOW_NATIVE_STRATUM_SEARCH)
           "$<TARGET_FILE:pepepow-live-miner>")
       set_tests_properties(socket_event_research_cli_isolation PROPERTIES TIMEOUT 15)
     endif()
+    add_executable(test_stage10_batch_fake_helper tests/fake_cuda_persistent_engine.cpp)
+    target_compile_features(test_stage10_batch_fake_helper PRIVATE cxx_std_20)
+    target_include_directories(test_stage10_batch_fake_helper PRIVATE include)
+    add_executable(test_stage10_batch_adapter tests/test_cuda_batch_adapter_core.cpp
+      src/cuda_engine_ipc_process.cpp src/cuda_engine_ipc_session.cpp)
+    target_compile_features(test_stage10_batch_adapter PRIVATE cxx_std_20)
+    target_include_directories(test_stage10_batch_adapter PRIVATE include)
+    target_link_libraries(test_stage10_batch_adapter PRIVATE pepepow_core_reference Threads::Threads)
+    if(WIN32)
+      set(stage10_guard "unused-on-windows")
+    else()
+      set(stage10_guard "$<TARGET_FILE:pepepow-v014-ipc-child-guard>")
+    endif()
+    add_test(NAME stage10_batch_adapter_core_kat
+      COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_stage10_adapter_core.py"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/vectors/g1-offline-search-fixed.json"
+        "$<TARGET_FILE:test_stage10_batch_adapter>" "$<TARGET_FILE:test_stage10_batch_fake_helper>"
+        "${stage10_guard}")
+    set_tests_properties(stage10_batch_adapter_core_kat PROPERTIES TIMEOUT 120)
+    add_executable(test_stage10_ipc_boundaries tests/test_cuda_engine_ipc_protocol.cpp)
+    target_compile_features(test_stage10_ipc_boundaries PRIVATE cxx_std_20)
+    target_include_directories(test_stage10_ipc_boundaries PRIVATE include)
+    add_test(NAME stage10_ipc_boundaries COMMAND test_stage10_ipc_boundaries)
+    set_tests_properties(stage10_ipc_boundaries PROPERTIES TIMEOUT 10)
+    add_executable(test_stage10_adapter_lifecycle tests/test_cuda_persistent_search_engine.cpp
+      src/cuda_engine_ipc_process.cpp src/cuda_engine_ipc_session.cpp)
+    target_compile_features(test_stage10_adapter_lifecycle PRIVATE cxx_std_20)
+    target_include_directories(test_stage10_adapter_lifecycle PRIVATE include)
+    target_link_libraries(test_stage10_adapter_lifecycle PRIVATE Threads::Threads)
+    add_test(NAME stage10_adapter_lifecycle COMMAND test_stage10_adapter_lifecycle
+      "$<TARGET_FILE:test_stage10_batch_fake_helper>" "${stage10_guard}")
+    set_tests_properties(stage10_adapter_lifecycle PROPERTIES TIMEOUT 20)
+    add_test(NAME stage10_timing_audit_contract
+      COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_stage10_timing_audit.py")
+    set_tests_properties(stage10_timing_audit_contract PROPERTIES TIMEOUT 10)
     add_executable(test_native_stratum_search tests/test_native_stratum_search.cpp)
     target_compile_features(test_native_stratum_search PRIVATE cxx_std_20)
     target_include_directories(test_native_stratum_search PRIVATE include)

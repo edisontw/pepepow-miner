@@ -38,7 +38,7 @@ class PersistentCudaSearchEngine final : public ICudaSearchEngine {
     if (diagnostic) diagnostic->clear();
     if (timings) *timings = {};
     if (options_.engine.empty() || options_.cpu_oracle.empty() ||
-        options_.batch_size == 0U || options_.batch_size > persistent_cuda_batch_limit ||
+        !valid_persistent_cuda_batch(options_.batch_size) ||
         options_.cancellation_grace.count() < 0 || work.nonce_count == 0U ||
         static_cast<std::uint64_t>(work.nonce_count) >
             (std::uint64_t{1} << 32) - work.nonce_start) {
@@ -185,9 +185,16 @@ class PersistentCudaSearchEngine final : public ICudaSearchEngine {
       }
 
       const auto parent_recheck_started = SearchClock::now();
+      const auto generation_current = [&work] {
+        return (!work.current_connection_generation ||
+                work.current_connection_generation->load(std::memory_order_acquire) ==
+                    work.connection_generation) &&
+               (!work.current_job_generation ||
+                work.current_job_generation->load(std::memory_order_acquire) == work.job_generation);
+      };
       std::optional<SearchResult> verified_result;
       for (const auto& candidate : completion.candidates) {
-        if (cancel && cancel->load(std::memory_order_acquire))
+        if (!generation_current() || (cancel && cancel->load(std::memory_order_acquire)))
           return {SearchStatus::Cancelled, std::nullopt, processed};
         if (SearchClock::now() >= deadline)
           return {SearchStatus::Timeout, std::nullopt, processed};
@@ -207,7 +214,7 @@ class PersistentCudaSearchEngine final : public ICudaSearchEngine {
       }
       if (timings) timings->parent_cpu_candidate_recheck_us = elapsed_us(
           SearchClock::now() - parent_recheck_started);
-      if (cancel && cancel->load(std::memory_order_acquire))
+      if (!generation_current() || (cancel && cancel->load(std::memory_order_acquire)))
         return {SearchStatus::Cancelled, std::nullopt, processed};
       if (SearchClock::now() >= deadline)
         return {SearchStatus::Timeout, std::nullopt, processed};

@@ -14,6 +14,7 @@
 #endif
 
 #if defined(PEPEPOW_CUDA_BOUNDED_SEARCH_ENGINE)
+#include "pepepow/cuda_batch_policy.hpp"
 #define NOMINMAX
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -850,13 +851,20 @@ bool writeTranscript(const std::string &path, std::uint32_t count,
 }
 
 #if defined(PEPEPOW_CUDA_BOUNDED_SEARCH_ENGINE)
-#if defined(PEPEPOW_CUDA_STAGE9_BATCH_RESEARCH)
+#if defined(PEPEPOW_CUDA_STAGE9_BATCH_RESEARCH) || defined(_WIN32)
 constexpr std::uint32_t kMaximumSearchBatch = 1024U;
 #else
 constexpr std::uint32_t kMaximumSearchBatch = 256U;
 #endif
 constexpr std::uint64_t kNonceSpaceSize = std::uint64_t{1} << 32U;
 constexpr std::uint32_t kMaximumSearchTimeoutMs = 60000U;
+constexpr bool validPersistentSearchBatch(std::uint32_t size) noexcept {
+#if defined(PEPEPOW_CUDA_STAGE9_BATCH_RESEARCH)
+  return size >= 1U && size <= kMaximumSearchBatch;
+#else
+  return pepepow::valid_persistent_cuda_batch(size);
+#endif
+}
 volatile std::sig_atomic_t g_search_cancel_requested = 0;
 std::string g_search_cancel_file;
 std::atomic_bool *g_search_cancel_atomic = nullptr;
@@ -2068,7 +2076,7 @@ int runPersistentStdio(std::uint32_t batch_size, const char *cpu_oracle_path,
   }
 #endif
   if (cpu_oracle_path == nullptr || cpu_oracle_path[0] == '\0' ||
-      batch_size == 0U || batch_size > kMaximumSearchBatch) {
+      !validPersistentSearchBatch(batch_size)) {
     std::cerr << "invalid persistent CUDA engine configuration\n";
     return 2;
   }
@@ -2410,8 +2418,7 @@ int main(int argc, char **argv) {
     std::uint32_t persistent_batch_size = 0U;
     if (std::string_view(argv[2]) != "--batch-size" ||
         !parseUint32(argv[3], persistent_batch_size) ||
-        persistent_batch_size == 0U ||
-        persistent_batch_size > kMaximumSearchBatch ||
+        !validPersistentSearchBatch(persistent_batch_size) ||
         std::string_view(argv[4]) != "--cpu-oracle" || argv[5][0] == '\0') {
       std::cerr << "invalid persistent CUDA engine arguments\n";
       return 2;
@@ -2439,6 +2446,9 @@ int main(int argc, char **argv) {
       std::string_view(argv[9]) != "--batch-size" ||
       !parseUint32(argv[10], batch_size) || batch_size == 0U ||
       batch_size > kMaximumSearchBatch ||
+#if !defined(PEPEPOW_CUDA_STAGE9_BATCH_RESEARCH)
+      batch_size > 256U ||
+#endif
 #if defined(PEPEPOW_CUDA_STAGE9_BATCH_RESEARCH)
       nonce_count > batch_size ||
 #endif

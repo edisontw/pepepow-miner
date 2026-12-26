@@ -61,11 +61,15 @@ SearchResponse cancelled_response(const SearchRequest& request) {
 
 SearchResponse complete_response(const SearchRequest& request, bool mismatch_request,
                                  bool mismatch_engine, bool include_candidate,
-                                 bool mismatch_candidate_digest) {
+                                 bool mismatch_candidate_digest, bool candidate_last,
+                                 const std::optional<std::array<std::uint8_t, 32>>& digest) {
   const auto& work = request.work();
   std::vector<Candidate> candidates;
   if (include_candidate) {
-    Candidate candidate{work.nonce_start(), {}};
+    const auto nonce = candidate_last
+        ? static_cast<std::uint32_t>(work.nonce_start() + work.nonce_count() - 1U)
+        : work.nonce_start();
+    Candidate candidate{nonce, digest.value_or(std::array<std::uint8_t, 32>{})};
     if (mismatch_candidate_digest) candidate.digest.fill(0xffU);
     candidates.push_back(candidate);
   }
@@ -131,6 +135,15 @@ int run(int argc, char** argv) {
   const bool candidate_on_search = has_mode(argc, argv, "--candidate-on-search");
   const bool mismatch_candidate_digest =
       has_mode(argc, argv, "--mismatch-candidate-digest");
+  const bool candidate_last = has_mode(argc, argv, "--candidate-last");
+  std::optional<std::array<std::uint8_t, 32>> candidate_digest;
+  for (int i = 1; i + 1 < argc; ++i) {
+    if (std::strcmp(argv[i], "--candidate-digest-hex") == 0) {
+      candidate_digest = protocol_detail::decode_hex<32>(
+          protocol_detail::JsonParser(protocol_detail::quote_json(argv[i + 1])).parse());
+      break;
+    }
+  }
   const bool withhold_shutdown_ack = has_mode(argc, argv, "--withhold-shutdown-ack");
   std::filesystem::path shutdown_pid_file;
   for (int i = 1; i + 1 < argc; ++i) {
@@ -215,7 +228,8 @@ int run(int argc, char** argv) {
         std::this_thread::sleep_for(std::chrono::milliseconds(delayed_search_ms));
       send(encode_search_response(
           complete_response(request, mismatch_request, mismatch_engine,
-                            candidate_on_search, mismatch_candidate_digest)));
+                            candidate_on_search, mismatch_candidate_digest,
+                            candidate_last, candidate_digest)));
       if (late_ack_pending) {
         send(*late_ack_pending);
         late_ack_pending.reset();

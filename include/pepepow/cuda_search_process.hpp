@@ -1,5 +1,6 @@
 #pragma once
 
+#include "pepepow/cuda_batch_policy.hpp"
 #include "pepepow/cpu_worker_pool.hpp"
 #include "pepepow/cuda_engine_ipc_telemetry.hpp"
 #include "pepepow/cuda_search_result_decoder.hpp"
@@ -32,12 +33,6 @@
 #endif
 
 namespace pepepow {
-#ifdef PEPEPOW_STAGE9_BATCH_RESEARCH
-// Only the separate loopback research miner accepts larger physical batches.
-inline constexpr std::uint32_t persistent_cuda_batch_limit = 1024U;
-#else
-inline constexpr std::uint32_t persistent_cuda_batch_limit = 256U;
-#endif
 namespace detail {
 
 class CudaSearchTempDirectory {
@@ -444,7 +439,11 @@ struct CudaSearchProcessOptions {
   std::filesystem::path engine;
   std::filesystem::path cpu_oracle;
   std::filesystem::path process_guard_executable;
+#ifdef _WIN32
+  std::uint32_t batch_size = default_persistent_cuda_batch;
+#else
   std::uint32_t batch_size = 128;
+#endif
   std::uint32_t timeout_ms = max_search_timeout_ms;
   std::vector<std::string> engine_prefix_arguments;
   std::chrono::milliseconds cancellation_grace{5000};
