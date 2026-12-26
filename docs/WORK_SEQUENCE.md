@@ -372,3 +372,14 @@ the helper result. Its explicit research limit was corrected and covered by
 Windows and Linux CPU tests. The corrected binary has only been compiled.
 Any further GPU run needs fresh Owner approval. Poll remains the default and
 larger batches remain research-only. Stage 7 remains NO-GO.
+
+#### Persistent-only follow-up
+
+The [focused supervisor](../tools/research/gpu_stage9_acceptance.py) reuses the
+recorded one-shot parity evidence and checks the repaired persistent path with
+the [protocol probe](../tools/research/stage9_persistent_probe.py). It compares
+512 and 1024 independently against the same research helper at 256, with two
+reversed 10-second pairs each, followed by 60-second runs and dense updates.
+The total window is at most 450 seconds including the 30-second idle preflight.
+Stop on errors, stale submission, competing GPU compute, sustained unowned
+utilization above 35%, or the deadline. Fresh Owner approval is required.

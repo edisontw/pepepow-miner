@@ -19,21 +19,25 @@ from gpu_session_wait_long import distribution, positive
 
 VARIANTS = {'poll256': ('production', 'strict', 'poll', 256),
             'event256': ('production', 'strict', 'event', 256),
+            'research256': ('research', 'batch', 'event', 256),
             'event512': ('research', 'batch', 'event', 512),
             'event1024': ('research', 'batch', 'event', 1024)}
 PAIRS = (('poll256', 'event256'), ('event256', 'event512'), ('event256', 'event1024'))
+FOCUSED_PAIRS = (('research256', 'event512'), ('research256', 'event1024'))
 LIMIT = 600
+FOCUSED_LIMIT = 450
 
 
-def schedule():
-    yield 'parity', 'parity', None, None
-    for comparison, pair in enumerate(PAIRS):
+def schedule(focused=False):
+    yield ('probe', 'probe', None, None) if focused else ('parity', 'parity', None, None)
+    for comparison, pair in enumerate(FOCUSED_PAIRS if focused else PAIRS):
         for repeat in range(2):
             for variant in (pair if repeat == 0 else reversed(pair)):
                 yield 'profile', f'pair-{comparison}-{repeat}-{variant}', variant, 10
-    for variant in ('poll256', 'event256'):
+    for variant in (('event512', 'event1024') if focused else ('poll256', 'event256')):
         yield 'profile', f'stability-{variant}', variant, 60
-    for variant in VARIANTS:
+    for variant in (('research256', 'event512', 'event1024') if focused else
+                    ('poll256', 'event256', 'event512', 'event1024')):
         yield 'burst', f'burst-{variant}', variant, None
 
 
@@ -52,11 +56,12 @@ def worker(output):
     if sys.stdin.readline().strip() != 'GO':
         return 1
     config = json.loads((output / 'config.json').read_text(encoding='utf-8'))
-    for kind, name, variant, seconds in schedule():
-        if kind == 'parity':
-            command = [sys.executable, '-B', str(ROOT / 'tools/research/stage9_batch_parity.py'),
+    for kind, name, variant, seconds in schedule(config.get('_focused', False)):
+        if kind in ('parity', 'probe'):
+            script = 'stage9_persistent_probe.py' if kind == 'probe' else 'stage9_batch_parity.py'
+            command = [sys.executable, '-B', str(ROOT / 'tools/research' / script),
                        '--engine', config['batch'], '--oracle', config['oracle'], '--output',
-                       str(output / 'parity'), '--owner-approved']
+                       str(output / kind), '--owner-approved']
         else:
             miner, engine, wait, batch = VARIANTS[variant]
             if kind == 'profile':
@@ -82,14 +87,21 @@ def worker(output):
     return 0
 
 
-def compare(output, artifacts):
-    parity = json.loads((output / 'parity/summary.json').read_text(encoding='utf-8'))
-    if parity['status'] != 'pass' or parity['full_digests_per_batch'] != 10000:
-        raise StopRun('Full digest parity did not pass')
+def compare(output, artifacts, focused=False):
+    if focused:
+        parity = json.loads((output / 'probe/summary.json').read_text(encoding='utf-8'))
+        if (parity['status'] != 'pass' or parity['engine_sha256'] != artifacts['batch'] or
+                parity['oracle_sha256'] != artifacts['oracle'] or
+                [c['batch'] for c in parity['cases']] != [512, 1024]):
+            raise StopRun('Persistent probe identity or result mismatch')
+    else:
+        parity = json.loads((output / 'parity/summary.json').read_text(encoding='utf-8'))
+        if parity['status'] != 'pass' or parity['full_digests_per_batch'] != 10000:
+            raise StopRun('Full digest parity did not pass')
     profiles, bursts = {}, {}
     fixture = head = None
-    for kind, name, variant, seconds in schedule():
-        if kind == 'parity':
+    for kind, name, variant, seconds in schedule(focused):
+        if kind in ('parity', 'probe'):
             continue
         data = json.loads((output / (name + '.json')).read_text(encoding='utf-8'))
         miner, engine, wait, batch = VARIANTS[variant]
@@ -112,7 +124,11 @@ def compare(output, artifacts):
             if not active or not whole or not math.isclose(whole, positive(summary['hashes']) /
                                                             positive(summary['elapsed_seconds']), rel_tol=1e-6):
                 raise StopRun('Invalid throughput')
-            profiles[name] = {'active_hps': active, 'whole_hps': whole, 'sha256': sha256(output / (name + '.json'))}
+            profiles[name] = {'active_hps': active, 'whole_hps': whole,
+                              'timings': {k: data['timing_distributions'].get(k) for k in
+                                          ('worker_execution_us', 'worker_socket_poll_wait_us',
+                                           'persistent_cuda_request.gpu_kernel_cuda_event_us')},
+                              'sha256': sha256(output / (name + '.json'))}
         else:
             if (data['status'] != 'pass' or data['device'] != 'cuda' or data['cuda_batch_size'] != batch or
                     data['miner_sha256'] != artifacts[miner] or data['engine_sha256'] != artifacts[engine] or
@@ -123,17 +139,18 @@ def compare(output, artifacts):
                                ('cancel_observed_ms', 'replacement_started_ms', 'last_notify_to_restart_ms')}
             bursts[variant]['stop_to_exit_ms'] = positive(data['stop_to_exit_ms'])
     gains = {}
-    for index, pair in enumerate(PAIRS):
+    for index, pair in enumerate(FOCUSED_PAIRS if focused else PAIRS):
         gains['/'.join(pair)] = {}
         for metric in ('active_hps', 'whole_hps'):
             values = [100 * (profiles[f'pair-{index}-{r}-{pair[1]}'][metric] /
                              profiles[f'pair-{index}-{r}-{pair[0]}'][metric] - 1) for r in range(2)]
-            gains['/'.join(pair)][metric] = {'paired_percent': values, 'median_percent': statistics.median(values)}
+            gains['/'.join(pair)][metric] = {'paired_percent': values, 'median_percent': statistics.median(values),
+                                           'paired_stddev_percent': statistics.pstdev(values)}
     return {'parity': parity, 'profiles': profiles, 'gains': gains, 'bursts': bursts,
             'fixture_sha256': fixture, 'source_head': head}
 
 
-def run(output, paths):
+def run(output, paths, focused=False):
     output = output.resolve()
     build = (ROOT / 'build').resolve()
     if not output.is_relative_to(build) or output.exists() or any(
@@ -142,9 +159,19 @@ def run(output, paths):
     paths.update(profiler=ROOT / 'tools/profile_loopback_mining.py',
                  parity=ROOT / 'tools/research/stage9_batch_parity.py',
                  latency=ROOT / 'tools/research/session_job_latency.py', runner=Path(__file__).resolve())
+    if focused:
+        prior = ROOT / 'docs/VALIDATION_EVIDENCE/G4/stage9-batch-acceptance-20261226.json'
+        previous = json.loads(prior.read_text(encoding='utf-8'))
+        if (previous['status'] != 'stopped_after_partial_results' or
+                previous['parity']['status'] != 'pass' or
+                previous['parity']['full_digests_per_batch'] != 10000):
+            raise StopRun('Prior one-shot parity evidence is missing')
+        paths.update(probe=ROOT / 'tools/research/stage9_persistent_probe.py', prior_evidence=prior)
     artifacts = {key: sha256(path) for key, path in paths.items()}
     output.mkdir(parents=True)
-    report = {'status': 'stopped', 'approved_seconds': LIMIT, 'started_utc': now(), 'artifacts': artifacts, 'samples': []}
+    limit = FOCUSED_LIMIT if focused else LIMIT
+    report = {'status': 'stopped', 'approved_seconds': limit, 'focused': focused,
+              'started_utc': now(), 'artifacts': artifacts, 'samples': []}
     started = time.monotonic()
     job = process = None
     signal = output / 'safety-stop'
@@ -167,7 +194,7 @@ def run(output, paths):
         if report['idle_average_percent'] > 20:
             raise StopRun('30-second idle average exceeds 20%')
         uuid = report['samples'][0]['uuid']
-        save(output / 'config.json', {key: str(path) for key, path in paths.items()})
+        save(output / 'config.json', {**{key: str(path) for key, path in paths.items()}, '_focused': focused})
         job = OwnedJob()
         env = os.environ.copy()
         env['PEPEPOW_STAGE9_STOP_SIGNAL'] = str(signal)
@@ -179,8 +206,8 @@ def run(output, paths):
             process.stdin.close()
             high = None
             while process.poll() is None:
-                if time.monotonic() - started >= 580:
-                    raise StopRun('600-second budget approaching; stopping owned work')
+                if time.monotonic() - started >= limit - 20:
+                    raise StopRun('Approved time budget approaching; stopping owned work')
                 if signal.exists():
                     raise StopRun('Safety event: ' + signal.read_text(encoding='utf-8'))
                 sample = telemetry()
@@ -201,7 +228,7 @@ def run(output, paths):
                 raise StopRun('Worker failed; see worker.log and phase logs')
         if artifacts != {key: sha256(path) for key, path in paths.items()}:
             raise StopRun('Artifact changed during measurement')
-        report['comparison'] = compare(output, artifacts)
+        report['comparison'] = compare(output, artifacts, focused)
         report['status'] = 'pass'
     except (OSError, ValueError, KeyError, StopRun, subprocess.SubprocessError, KeyboardInterrupt) as error:
         report['reason'] = str(error) or type(error).__name__
@@ -224,13 +251,15 @@ def main():
     for key in ('production', 'research', 'strict', 'batch', 'oracle'):
         parser.add_argument('--' + key, type=Path)
     parser.add_argument('--owner-approved', action='store_true')
+    parser.add_argument('--focused', action='store_true',
+                        help='Use the 450-second persistent-only follow-up schedule')
     args = parser.parse_args()
     if args.worker:
         return worker(args.worker.resolve())
     keys = ('production', 'research', 'strict', 'batch', 'oracle')
     if not args.owner_approved or not args.output or not all(getattr(args, k) for k in keys):
         parser.error('Explicit Owner approval and all artifact paths are required')
-    return run(args.output, {key: getattr(args, key).resolve() for key in keys})
+    return run(args.output, {key: getattr(args, key).resolve() for key in keys}, args.focused)
 
 
 if __name__ == '__main__':
