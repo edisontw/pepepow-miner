@@ -446,6 +446,24 @@ would reduce review size, but the shared CUDA source and CMake changes require
 careful dependency selection. Keep the existing draft and history intact until
 the Owner chooses a split. Preserve PRs #87/#88 and their original evidence.
 
+#### Production-adapter acceptance attempt, 2026-12-26
+
+The 600-second Owner-approved window stopped at the first preflight sample
+because the GPU client classifier reported `compute_or_unknown` alongside the
+desktop. No worker or CUDA search was started. The single sample showed 8%
+utilization and 30 °C. The 30-second average was not obtained. The original
+sample did not retain the client identity, so the competing workload could not
+be attributed. A later read showed only stale GPU contexts, which does not
+establish what was present at the stop. The stop was preserved.
+
+The local record is in `build/stage10-20261226/gpu-acceptance-600/summary.json`.
+The supervisor snapshot matching its recorded SHA-256 is in the same directory.
+The supervisor now records client identities when it stops. Its safety thresholds
+and ownership checks remain unchanged. The production-profile entry point and
+strict diagnostic helper compiled, and CPU contract tests passed. No new digest
+parity, throughput, stability or cancellation GPU results are available.
+Request a fresh Owner-approved window after competing work is resolved.
+
 #### Persistent-only follow-up
 
 The [focused supervisor](../tools/research/gpu_stage9_acceptance.py) reuses the
