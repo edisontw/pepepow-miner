@@ -542,3 +542,78 @@ Keep 1024 as the leading research candidate. Before any production opt-in,
 validate bounded cancellation and full-digest behavior through the production
 adapter and obtain approval for any further GPU window. Production remains
 capped at 256, poll remains the default, and Stage 7 remains NO-GO.
+
+#### Stage 10.2 conditional client classification, audit only
+
+The [read-only audit](../tools/research/gpu_client_audit.py) is separate from
+the production acceptance supervisor. It requires Windows, Python, NVIDIA
+SMI and PowerShell 7. It writes a new JSON file under `build` and never
+starts a miner. The local capture at `build/stage10-2-20261226/readonly-audit-luid.json`
+contains private machine paths and is not committed. The final capture had
+16/16 valid samples spanning 30.69 seconds, with 5.94% mean NVIDIA utilization
+and a 5–7% range. This was diagnostic sampling, not a GPU acceptance run.
+
+The audit compares NVIDIA's CSV and detailed process lists, Windows process
+identity and creation time, file signature and SHA-256, and sampled GPU Engine
+counters. DXGI adapter enumeration maps the single NVIDIA device to its LUID;
+the audit requires a counter for that LUID and treats activity on any adapter
+as active. Missing counters, mismatched identities, changed processes, query
+failures, incomplete coverage or excessive utilization hold the window.
+The audit recognizes only the three specified installation paths and expected
+signed publishers. No PID is permanently trusted.
+
+| Client | Existing classification | Audit observation | Proposed action |
+| --- | --- | --- | --- |
+| LockApp | `compute_or_unknown` | Signed Microsoft path, no sampled engine activity, NVIDIA `C+G` | Hold unresolved compute context |
+| TabTip | `compute_or_unknown` | Signed Microsoft path, no sampled engine activity, NVIDIA `C+G` | Hold unresolved compute context |
+| LineCall | `compute_or_unknown` | Signed LY Corporation path, no sampled engine activity, NVIDIA `C+G` | Hold unresolved compute context |
+| Other 17 clients | `desktop` | Outside the three-client signature policy, `C+G`; Chrome had sampled activity | Hold unverified client |
+
+These are observations from one window. The three `known_idle_graphics`
+labels mean the identified files had no sampled engine activity. They do not
+prove continuous idleness or the absence of compute. The proposed policy
+holds `C+G` even for these clients. A verified `G`-only LockApp or TabTip with
+complete zero-activity coverage can be a candidate for Owner review. LineCall
+also requires separate evidence about call and acceleration state and remains
+held. No audit result
+authorizes GPU execution. Active LineCall, including video or acceleration,
+requires a new assessment and remains held.
+
+The separate adversarial safety review identified limits that prevent promotion.
+Signatures describe files on disk and do not attest running memory or loaded
+modules. Sampled counters can miss short activity and cannot disambiguate
+every compute context. Windows trust-store and path integrity matter. Existing
+desktop classification relies on names and can accept active desktop clients;
+the audit deliberately does not extend that policy to other clients. Review
+must address all clients and unresolved `C+G` contexts before any policy
+change. This is an engineering self-review with adversarial CPU tests, with
+no independent third-party security review or certification.
+
+Reference behavior is documented in Microsoft’s
+[Authenticode cmdlet](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.security/get-authenticodesignature),
+[DXGI adapter description](https://learn.microsoft.com/en-us/windows/win32/api/dxgi/ns-dxgi-dxgi_adapter_desc1)
+and [GPU scheduling overview](https://devblogs.microsoft.com/directx/gpus-in-the-task-manager/).
+
+Production adapter review found the Windows persistent default remains 256,
+with explicit 512/1024 selection and no Linux larger-batch support. The
+existing CPU contracts cover full 32-byte rechecks, request and generation
+fencing, cancellation, replacement and child shutdown. Socket-event remains
+loopback-only with poll fallback. A failed CUDA session is reset; this does not
+establish automatic CPU fallback. The Stage 10 profiler targets the production
+miner and strict helper, while full-digest parity uses a separate diagnostic
+helper and pinned oracle. Physical production parity remains unverified.
+The previously recorded binary and source hashes still match the local files
+in the Stage 10.1 artifact manifest. Rehash before a new window.
+
+Future GPU acceptance remains **NO-GO** until the Owner reviews a safe policy
+for every context and separately approves the GPU window. The proposed maximum
+is 600 seconds including 30 seconds of idle sampling, 120 seconds for parity
+and startup, 120 seconds for reversed pairs, 180 seconds for stability,
+90 seconds for dense updates and 60 seconds for cleanup and reserve. Stop
+owned work by 580 seconds. Compare 256/512/1024 on the same production binary,
+use 10,000 full diagnostic digests per larger batch against the pinned oracle,
+and record whole/active H/s, cancellation and replacement latency, stale
+results, temperature, power and VRAM. Stop for unknown or ambiguous contexts,
+other GPU compute/AI work, stale submissions, safety errors, sustained usage
+above 35%, an idle average above 20%, or deadline. No administrator, public
+pool, system changes or Edison service interruption. Stage 7 remains NO-GO.
