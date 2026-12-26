@@ -2308,8 +2308,24 @@ int runPersistentStdio(std::uint32_t batch_size, const char *cpu_oracle_path,
       response.status = TerminalStatus::Complete;
       response.processed_nonce_count = decoded->hashes;
       if (decoded->status == pepepow::SearchStatus::Found && decoded->candidate) {
+#if defined(PEPEPOW_CUDA_PARITY_DIAGNOSTICS)
+        // The diagnostic target exposes all already verified candidates for
+        // differential testing. The production helper returns only the first.
+        using namespace pepepow::cuda_engine_ipc::protocol_detail;
+        const auto root = JsonParser(captured_output.str()).parse();
+        const auto& candidates = field(root, "candidates");
+        if (candidates.kind != JsonKind::Array ||
+            candidates.array.size() != helper_verified_candidate_count ||
+            candidates.array.size() > batch_size)
+          throw ProtocolError("invalid diagnostic candidate list");
+        for (const auto& candidate : candidates.array) {
+          response.candidates.push_back(Candidate{
+              u32_field(candidate, "nonce"), decode_hex<32>(field(candidate, "digest_hex"))});
+        }
+#else
         response.candidates.push_back(Candidate{
             decoded->candidate->nonce, decoded->candidate->digest});
+#endif
       }
     } else {
       response.status = TerminalStatus::Error;

@@ -174,6 +174,7 @@ def main():
     parser.add_argument('--device', choices=('cpu', 'cuda'), required=True)
     parser.add_argument('--batch', type=int, choices=(64, 128, 256, 512, 1024), default=128)
     parser.add_argument('--stage9-batch-research', action='store_true')
+    parser.add_argument('--production-batch-optin', action='store_true')
     parser.add_argument('--socket-wait', choices=('poll', 'event'), default='poll')
     parser.add_argument('--updates', type=int, default=6)
     parser.add_argument('--burst-size', type=int, default=1)
@@ -184,7 +185,11 @@ def main():
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--owner-approved', action='store_true')
     args = parser.parse_args()
-    if args.batch > 256 and not (args.stage9_batch_research and args.device == 'cuda'):
+    if args.production_batch_optin and (sys.platform != 'win32' or args.stage9_batch_research or
+            args.device != 'cuda' or args.batch not in (512, 1024)):
+        parser.error('Production batch opt-in requires Windows CUDA at 512 or 1024')
+    if args.batch > 256 and not (args.production_batch_optin or
+                                  (args.stage9_batch_research and args.device == 'cuda')):
         parser.error('Larger batches require explicit Stage 9 CUDA research')
     if not 1 <= args.updates <= 200 or not 1 <= args.burst_size <= 8:
         parser.error('--updates must be in 1..200 and --burst-size in 1..8')

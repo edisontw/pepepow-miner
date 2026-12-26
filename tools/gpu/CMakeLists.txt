@@ -44,6 +44,8 @@ option(PEPEPOW_CUDA_BOUNDED_SEARCH_TESTS
   "Build the opt-in bounded CUDA nonce search engine and Core candidate-recheck contract" OFF)
 option(PEPEPOW_CUDA_STAGE9_BATCH_RESEARCH
   "Build a separate strict persistent helper for fixed-batch research" OFF)
+option(PEPEPOW_CUDA_PARITY_DIAGNOSTICS
+  "Build a strict persistent helper that returns all verified candidates for parity tests" OFF)
 option(PEPEPOW_CUDA_RESOURCE_FAILURE_TESTS
   "Inject bounded CUDA allocation/event failures in the test-only search helper" OFF)
 set(PEPEPOW_CPU_ORACLE "" CACHE FILEPATH
@@ -469,6 +471,25 @@ if(PEPEPOW_CUDA_TRANSFORM_DIAGNOSTICS)
         CUDA_ARCHITECTURES "${PEPEPOW_CUDA_TEST_ARCHITECTURE}")
       add_dependencies(pepepow-cuda-hoohash-search
         pepepow-hoohash-digest-core-oracle-build)
+
+      if(PEPEPOW_CUDA_PARITY_DIAGNOSTICS)
+        add_executable(pepepow-cuda-hoohash-search-parity cuda_hoohash_digest_stage.cu)
+        configure_cuda_probe_target(pepepow-cuda-hoohash-search-parity)
+        target_include_directories(pepepow-cuda-hoohash-search-parity PRIVATE
+          "${CMAKE_CURRENT_SOURCE_DIR}/../../include")
+        target_compile_definitions(pepepow-cuda-hoohash-search-parity PRIVATE
+          PEPEPOW_CUDA_BOUNDED_SEARCH_ENGINE=1 PEPEPOW_CUDA_PARITY_DIAGNOSTICS=1
+          "PEPEPOW_CUDA_BUILD_ID=\"${_pepepow_cuda_build_id}-parity\"")
+        target_compile_options(pepepow-cuda-hoohash-search-parity PRIVATE
+          "$<$<COMPILE_LANGUAGE:CUDA>:--fmad=false>"
+          "$<$<COMPILE_LANGUAGE:CUDA>:--ftz=false>"
+          "$<$<COMPILE_LANGUAGE:CUDA>:--prec-div=true>"
+          "$<$<COMPILE_LANGUAGE:CUDA>:--prec-sqrt=true>")
+        set_target_properties(pepepow-cuda-hoohash-search-parity PROPERTIES
+          CUDA_ARCHITECTURES "${PEPEPOW_CUDA_TEST_ARCHITECTURE}")
+        add_dependencies(pepepow-cuda-hoohash-search-parity
+          pepepow-hoohash-digest-core-oracle-build)
+      endif()
 
       if(PEPEPOW_CUDA_STAGE9_BATCH_RESEARCH)
         add_executable(pepepow-cuda-hoohash-search-stage9-batch cuda_hoohash_digest_stage.cu)

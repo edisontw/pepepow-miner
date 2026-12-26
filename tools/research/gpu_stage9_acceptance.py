@@ -150,15 +150,23 @@ def compare(output, artifacts, focused=False):
             'fixture_sha256': fixture, 'source_head': head}
 
 
-def run(output, paths, focused=False):
+def run(output, paths, focused=False, runner_script=None, compare_fn=None):
     output = output.resolve()
     build = (ROOT / 'build').resolve()
     if not output.is_relative_to(build) or output.exists() or any(
             not p.is_relative_to(build) or not p.is_file() for p in paths.values()):
         raise StopRun('Use new output and existing binaries under build')
+    runner_script = runner_script or Path(__file__).resolve()
     paths.update(profiler=ROOT / 'tools/profile_loopback_mining.py',
                  parity=ROOT / 'tools/research/stage9_batch_parity.py',
-                 latency=ROOT / 'tools/research/session_job_latency.py', runner=Path(__file__).resolve())
+                 latency=ROOT / 'tools/research/session_job_latency.py', runner=runner_script)
+    if compare_fn:
+        paths.update(persistent_parity=ROOT / 'tools/research/stage10_persistent_parity.py',
+                     supervisor=Path(__file__).resolve(),
+                     cuda_source=ROOT / 'tools/gpu/cuda_hoohash_digest_stage.cu',
+                     cuda_build=ROOT / 'tools/gpu/CMakeLists.txt',
+                     adapter_source=ROOT / 'include/pepepow/cuda_persistent_search_engine.hpp',
+                     batch_policy=ROOT / 'include/pepepow/cuda_batch_policy.hpp')
     if focused:
         prior = ROOT / 'docs/VALIDATION_EVIDENCE/G4/stage9-batch-acceptance-20261226.json'
         previous = json.loads(prior.read_text(encoding='utf-8'))
@@ -183,6 +191,7 @@ def run(output, paths, focused=False):
                 raise StopRun('GPU identity changed')
             report['samples'].append({**sample, 'client_kinds': sorted({c['kind'] for c in clients.values()})})
             if any(c['kind'] == 'compute_or_unknown' for c in clients.values()):
+                report['stop_clients'] = clients
                 raise StopRun('Other compute or unidentified GPU client detected')
             if sample['temperature_c'] >= 85:
                 raise StopRun('GPU temperature reached 85 C')
@@ -199,7 +208,7 @@ def run(output, paths, focused=False):
         env = os.environ.copy()
         env['PEPEPOW_STAGE9_STOP_SIGNAL'] = str(signal)
         with (output / 'worker.log').open('x', encoding='utf-8') as log:
-            process = subprocess.Popen([sys.executable, '-B', str(Path(__file__).resolve()), '--worker', str(output)],
+            process = subprocess.Popen([sys.executable, '-B', str(runner_script), '--worker', str(output)],
                                        stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT, text=True, env=env)
             job.assign(process)
             process.stdin.write('GO\n')
@@ -214,10 +223,12 @@ def run(output, paths, focused=False):
                 if sample['uuid'] != uuid or sample['temperature_c'] >= 85:
                     raise StopRun('GPU identity or temperature safety limit')
                 owned = False
-                for pid, client in client_types().items():
+                clients = client_types()
+                for pid, client in clients.items():
                     if job.contains(pid):
                         owned = True
                     elif client['kind'] == 'compute_or_unknown':
+                        report['stop_clients'] = clients
                         raise StopRun('Other compute or unidentified GPU client detected')
                 high = (high or time.monotonic()) if not owned and sample['utilization'] > 35 else None
                 if high and time.monotonic() - high >= 5:
@@ -228,7 +239,7 @@ def run(output, paths, focused=False):
                 raise StopRun('Worker failed; see worker.log and phase logs')
         if artifacts != {key: sha256(path) for key, path in paths.items()}:
             raise StopRun('Artifact changed during measurement')
-        report['comparison'] = compare(output, artifacts, focused)
+        report['comparison'] = (compare_fn or compare)(output, artifacts, focused)
         report['status'] = 'pass'
     except (OSError, ValueError, KeyError, StopRun, subprocess.SubprocessError, KeyboardInterrupt) as error:
         report['reason'] = str(error) or type(error).__name__

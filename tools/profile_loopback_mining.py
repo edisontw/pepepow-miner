@@ -943,6 +943,8 @@ def main() -> int:
     parser.add_argument("--cuda-batch-size", type=int, default=128)
     parser.add_argument("--stage9-batch-research", action="store_true",
                         help="Allow the separate loopback research miner's larger physical batches")
+    parser.add_argument("--production-batch-optin", action="store_true",
+                        help="Allow explicit Windows persistent production batches 512 or 1024")
     parser.add_argument("--socket-wait", choices=("poll", "event"), default="poll")
     parser.add_argument("--reject-submissions", action="store_true",
                         help="Stop this local profile on a candidate or submission")
@@ -969,7 +971,12 @@ def main() -> int:
         parser.error("--nonce-count must be in 1..10000")
     if not 1 <= args.threads <= 256:
         parser.error("--threads must be in 1..256")
-    if not 1 <= args.cuda_batch_size <= (1024 if args.stage9_batch_research else 256):
+    if args.production_batch_optin and (sys.platform != "win32" or args.stage9_batch_research or
+            args.device != "cuda" or args.cuda_engine_mode != "persistent" or
+            args.cuda_batch_size not in (512, 1024)):
+        parser.error("Production batch opt-in requires Windows persistent CUDA at 512 or 1024")
+    if not 1 <= args.cuda_batch_size <= (1024 if args.stage9_batch_research or
+                                          args.production_batch_optin else 256):
         parser.error("--cuda-batch-size exceeds the selected limit")
     if args.stage9_batch_research and (args.device != "cuda" or args.cuda_engine_mode != "persistent"):
         parser.error("Stage 9 batch research requires persistent CUDA")
