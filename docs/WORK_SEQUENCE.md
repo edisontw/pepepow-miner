@@ -464,6 +464,50 @@ strict diagnostic helper compiled, and CPU contract tests passed. No new digest
 parity, throughput, stability or cancellation GPU results are available.
 Request a fresh Owner-approved window after competing work is resolved.
 
+#### Stage 10.1 attribution and readiness, 2026-12-26
+
+The stopped sample at 0.097 seconds retained only client kinds. The original
+PID and workload cannot be reconstructed. A separate read-only Windows
+snapshot captured ten samples over approximately 16 seconds. NVIDIA reported
+20 C+G contexts, with per-process memory unavailable through NVML under WDDM.
+Windows process and GPU counters identified 17 clients in the existing desktop
+classification and three outside it: LockApp, LineCall and TabTip. Those three
+were present across the snapshot, with no active engine utilization observed
+for them in the sampled counters. Across Windows GPU adapters, the active
+sampled engines belonged to Chrome (3D and video decode). NVIDIA device
+utilization ranged from 6% to 9%.
+These observations do not establish the original stopped PID or exclude
+unsampled compute work. No Edison, Glimmer, ASR or TTS identity was established
+from the observed client paths and process markers.
+
+The local raw evidence is in
+`build/stage10-1-20261226/host-snapshot.json` and
+`build/stage10-1-20261226/native-attribution.json`. The matching binary and
+source hashes are recorded in `build/stage10-1-20261226/artifact-identity.json`.
+These files contain
+machine-specific paths and are intentionally excluded from the repository.
+The supervisor now retains raw NVIDIA query results, process identity and
+creation time where accessible, query errors, observation timestamps and
+client transitions. Failed queries and conflicting identities stop the run.
+No allowlist entries or utilization thresholds were relaxed.
+
+Windows native CPU CTest passed 24/24 and WSL/Linux passed 22/22, including
+simulated appearance, disappearance, PID reuse, query failure, transient and
+sustained utilization, unknown-client stop and owned-job deadline cleanup.
+The native read-only attribution entry point also ran successfully. No CUDA
+search, administrator operation, service interruption or public pool was used.
+
+The previously recorded production, strict and diagnostic binary SHA-256
+values still match the local files from the stopped attempt. The pinned oracle
+also matches its recorded SHA-256. Reconfirm all artifact and source identities
+before a new window. The current classifier would still stop on the three
+unclassified clients. **NO-GO** remains in effect until they disappear or
+their attribution and policy treatment are independently reviewed. The
+16-second observation is not a 30-second idle preflight. A fresh Owner
+approval is required for any future window of at most 600 seconds, with the
+existing idle, competing-work, stale-submission and deadline stops. Stage 7
+remains NO-GO and Stage 4 counters remain unmeasured.
+
 #### Persistent-only follow-up
 
 The [focused supervisor](../tools/research/gpu_stage9_acceptance.py) reuses the
