@@ -124,3 +124,11 @@ exceptions and unresolved identities. No historical research was rerun.
 | Double buffering and streams | Deferred until correlated host and device timing identifies a bottleneck. Require bounded in-flight work, independent buffer ownership, cancellation and generation checks, and teardown tests. |
 | Stage 8 outline | [The recorded comparison](VALIDATION_EVIDENCE/G4/gpu-stage8-20261225.md) shows 63 versus 80 registers and −1.18% whole-session throughput. LUT won both isolated digest pairs. No promotion. |
 | FP64 and Q28 | Research-only interval argument remains conditional on its stated arithmetic assumptions. Q22/Q24 remain paused. Stage 7 remains NO-GO. |
+
+### Stage 10 disposition
+
+| Candidate | Evidence and disposition |
+| --- | --- |
+| Windows persistent 512/1024 | CPU-only adapter and protocol checks cover explicit opt-in, full-digest recheck, nonce limits, cancellation and generation fences. Default remains 256. Production GPU parity and throughput require a separately approved window. |
+| Batch attribution | The retained Stage 9 events include preparation and collection. Larger physical grids reduce repeated launches per logical window. Pure FP64 and host contributions remain unmeasured. See the Stage 10 audit in [WORK_SEQUENCE.md](WORK_SEQUENCE.md). |
+| Further host changes | Evaluate persistent-worker handoff, double buffering, streams and adaptive sizing independently after measuring production idle gaps. Preserve bounded cancellation and generation ownership. |

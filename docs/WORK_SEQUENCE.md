@@ -373,6 +373,79 @@ Windows and Linux CPU tests. The corrected binary has only been compiled.
 At that point, any further GPU run needed fresh Owner approval. Poll remains the default and
 larger batches remain research-only. Stage 7 remains NO-GO.
 
+### Stage 10 — batch audit and production adapter
+
+The [CPU-only audit](../tools/research/stage10_timing_audit.py) checks the ten
+retained profile identities against the focused evidence and reconciles nonce
+counts and both rate denominators. Run it with the local raw profile directory
+and `docs/VALIDATION_EVIDENCE/G4/stage9-focused-acceptance-20261226.json`.
+The raw files remain in `build/stage9-next-20261226/gpu-focused-acceptance` on
+the measurement host. Missing or sampled-out metrics cause the audit to fail.
+
+| Physical batch | Median whole H/s | Median active H/s | Event µs/nonce | Approx. event ms/physical batch | Digest grid/block |
+| --- | ---: | ---: | ---: | ---: | --- |
+| 256 | 9,081 | 9,751 | 102.55 | 26.20 | 2 × 128 |
+| 512 | 15,934 | 19,327 | 51.74 | 26.47 | 4 × 128 |
+| 1024 | 32,031 | 38,316 | 26.10 | 26.69 | 8 × 128 |
+
+These are medians of the short profile summaries. Each logical search covers
+1024 nonces, split into four, two or one physical launches when completed.
+The final cancelled search can contribute completed batches. The helper reuses
+its allocated buffers and the job matrix across physical batches. Matrix setup
+is separately timed on a cache miss. The CUDA event encloses input preparation,
+digest execution, candidate-count reset and collection. Host copies and waits
+can overlap that interval. Active H/s divides completed hashes by the sum of
+those event intervals. Whole-session H/s divides by elapsed session wall time.
+
+Across the short profiles, 256/512/1024 completed 376,576/329,728/661,504
+nonces in 1,471/644/646 physical batches respectively. These counts include
+the final completed batches of cancelled searches. Each nonce produces one
+32-byte digest. The profiles have different durations and counts, so compare
+rates and paired percentages rather than aggregate hashes.
+
+The larger grid processes more nonces per roughly equal event interval.
+Batching and launch/synchronization amortization are supported by the recorded
+boundaries. The evidence does not isolate pure FP64 kernel time, host cost or
+GPU idle time, so their individual contributions remain unknown. The paired
+whole-session gains were +75.44% and +252.85% for 512 and 1024. The logical
+windows, strict helper and timing definitions match across pairs. These results
+do not establish production or pool throughput.
+
+Windows persistent searches accept explicit `--cuda-batch-size 512` or `1024`.
+The Windows CLI default is 256, including when the option is omitted. The
+previous CLI default was 128 with a 256 maximum. Linux retains its prior
+default and limit. One-shot searches remain capped at 256.
+Socket-event waiting remains loopback-only and opt-in, with poll as default and
+its existing fallback. The parent rechecks full digests and rechecks generations
+after CPU verification. No strict kernel arithmetic changes are included.
+
+Native CPU-only CTest passed 23/23 on Windows and 21/21 on WSL/Linux.
+The adapter used a synthetic framed helper with eight frozen full-digest KATs.
+The pinned Core/OpenLibm oracle independently matched all eight. Tests covered
+large frames at the uint32 boundary, corrupted final digest bytes, failed
+startup, cancellation, shutdown and generation changes during recheck. The
+strict CUDA helper compiled with CUDA 13.3 for SM 86 without device execution.
+These checks do not verify production GPU output or throughput.
+
+Before promotion, request a separate local GPU window of at most 600 seconds.
+Budget 30 seconds for idle sampling, 120 for parity and startup, 120 for reversed
+paired profiles, 180 for three 60-second stability runs, 90 for dense updates
+and 60 for teardown. Require 10,000 full digests per larger batch against the
+pinned oracle before throughput runs. Compare the same production strict helper
+at 256, 512 and 1024, with identical templates and settings. Record whole and
+active rates, pair variation, cancellation and replacement p95/max, stale
+results, temperature, power and VRAM. Capture device idle gaps only if available
+without additional profiling privileges. Stop for sustained unowned utilization
+above 35%, competing GPU/AI work, stale submission, safety errors or deadline.
+Require idle average at most 20%. No administrator, public pool, system changes
+or service interruption. Stage 4 counters remain independent and unmeasured.
+
+PR #91 currently combines Stage 8 kernel research and host-side work. Review
+the kernel experiments separately from the socket and batch commits. A split
+would reduce review size, but the shared CUDA source and CMake changes require
+careful dependency selection. Keep the existing draft and history intact until
+the Owner chooses a split. Preserve PRs #87/#88 and their original evidence.
+
 #### Persistent-only follow-up
 
 The [focused supervisor](../tools/research/gpu_stage9_acceptance.py) reuses the
