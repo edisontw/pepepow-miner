@@ -347,6 +347,9 @@ if(PEPEPOW_NATIVE_STRATUM_SEARCH)
     add_test(NAME gpu_client_attribution_contract
       COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_gpu_client_attribution.py")
     set_tests_properties(gpu_client_attribution_contract PROPERTIES TIMEOUT 20)
+    add_test(NAME gpu_client_policy_audit_contract
+      COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_gpu_client_policy_audit.py")
+    set_tests_properties(gpu_client_policy_audit_contract PROPERTIES TIMEOUT 20)
     add_executable(test_native_stratum_search tests/test_native_stratum_search.cpp)
     target_compile_features(test_native_stratum_search PRIVATE cxx_std_20)
     target_include_directories(test_native_stratum_search PRIVATE include)
