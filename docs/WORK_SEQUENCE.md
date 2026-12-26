@@ -370,7 +370,7 @@ The first persistent 512 profile failed, so stability, cancellation and larger
 batch throughput were not measured. The decoder still enforced 256 and rejected
 the helper result. Its explicit research limit was corrected and covered by
 Windows and Linux CPU tests. The corrected binary has only been compiled.
-Any further GPU run needs fresh Owner approval. Poll remains the default and
+At that point, any further GPU run needed fresh Owner approval. Poll remains the default and
 larger batches remain research-only. Stage 7 remains NO-GO.
 
 #### Persistent-only follow-up
@@ -385,3 +385,25 @@ reversed 10-second pairs each, followed by 60-second runs and dense updates.
 The total window is at most 450 seconds including the 30-second idle preflight.
 Stop on errors, stale submission, competing GPU compute, sustained unowned
 utilization above 35%, or the deadline. Fresh Owner approval is required.
+
+#### Focused acceptance result, 2026-12-26
+
+The [focused local evidence](VALIDATION_EVIDENCE/G4/stage9-focused-acceptance-20261226.json)
+passed in 273.6 seconds of the approved 450-second window. The 30-second idle
+average was 9.80%. The repaired persistent helper exhausted 2,048 nonces and
+checked two full-digest hits per batch, including the uint32 boundary. The
+earlier one-shot 10,000-digest evidence remains applicable to the unchanged
+strict kernel.
+
+Two reversed 10-second pairs per candidate measured median whole-session gains
+of +75.44% for 512 and +252.85% for 1024 against the same research helper at
+256. Active gains were +98.20% and +293.89%. One 60-second run per candidate
+and 30 dense update rounds per variant completed without an observed submission.
+Cancellation-observed p95 was 0.770 ms for 512 and 0.845 ms for 1024.
+Replacement-start p95 was 51.60 ms and 53.16 ms respectively. These are local
+loopback measurements. No direct device idle-gap measurement was available.
+
+Keep 1024 as the leading research candidate. Before any production opt-in,
+validate bounded cancellation and full-digest behavior through the production
+adapter and obtain approval for any further GPU window. Production remains
+capped at 256, poll remains the default, and Stage 7 remains NO-GO.
