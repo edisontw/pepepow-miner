@@ -2284,7 +2284,8 @@ int runPersistentStdio(std::uint32_t batch_size, const char *cpu_oracle_path,
     std::size_t helper_verified_candidate_count = 0U;
     const auto decoded = pepepow::decode_cuda_search_result(
         captured_output.str(), decoder_header, work.nonce_start(),
-        work.nonce_count(), &decoded_timings, &helper_verified_candidate_count);
+        work.nonce_count(), &decoded_timings, &helper_verified_candidate_count,
+        kMaximumSearchBatch);
     std::cerr << "persistent_cuda_request request_id=" << request->request_id()
               << " matrix_cache=" << (persistent_matrix_cache_hit ? "hit" : "miss")
               << '\n';

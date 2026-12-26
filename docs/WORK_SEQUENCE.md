@@ -358,5 +358,17 @@ unknown without suitable profiling.
 Require a 30-second idle average at or below 20%. Stop for sustained utilization
 above 35%, competing GPU compute or AI inference, safety errors, stale submission,
 or the time limit. Preserve system settings and other services. No administrator
-session, public pool or release is in scope. The window needs fresh approval
-and the larger logical candidates must pass CPU tests before any GPU run.
+session, public pool or release is in scope.
+
+#### Acceptance result, 2026-12-26
+
+The [local evidence](VALIDATION_EVIDENCE/G4/stage9-batch-acceptance-20261226.json)
+records a stopped run. One-shot strict parity passed 10,000 complete digests
+for each of 512 and 1024. Two reversed 10-second production poll/event pairs
+at 256 showed a median +14.28% whole-session and +0.23% active throughput.
+The first persistent 512 profile failed, so stability, cancellation and larger
+batch throughput were not measured. The decoder still enforced 256 and rejected
+the helper result. Its explicit research limit was corrected and covered by
+Windows and Linux CPU tests. The corrected binary has only been compiled.
+Any further GPU run needs fresh Owner approval. Poll remains the default and
+larger batches remain research-only. Stage 7 remains NO-GO.

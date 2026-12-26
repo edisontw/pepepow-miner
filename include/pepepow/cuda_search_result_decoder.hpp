@@ -320,9 +320,12 @@ inline std::optional<SearchResult> decode_cuda_search_result(
     std::string_view json, const Header& header, std::uint32_t expected_start,
     std::uint64_t expected_count,
     detail::CudaSearchEngineTimings* decoded_timings = nullptr,
-    std::size_t* decoded_candidate_count = nullptr) {
+    std::size_t* decoded_candidate_count = nullptr,
+    std::uint32_t allowed_batch_size = 256U) {
   constexpr std::size_t max_json_bytes = 1U << 20;
-  constexpr std::size_t max_candidates = 256U;
+  // Larger bounds must be selected explicitly by the isolated research helper.
+  if (allowed_batch_size == 0U || allowed_batch_size > 1024U) return std::nullopt;
+  const std::size_t max_candidates = allowed_batch_size;
   constexpr std::uint64_t nonce_space = std::uint64_t{1} << 32;
   if (json.empty() || json.size() > max_json_bytes || expected_count == 0 ||
       expected_count > std::numeric_limits<std::uint32_t>::max() ||
@@ -435,7 +438,7 @@ inline std::optional<SearchResult> decode_cuda_search_result(
       nonce_start != expected_start || nonce_count != expected_count ||
       processed > expected_count ||
       next_nonce != static_cast<std::uint64_t>(expected_start) + processed ||
-      batch_size == 0 || batch_size > 256 || batch_count > processed)
+      batch_size == 0 || batch_size > allowed_batch_size || batch_count > processed)
     return std::nullopt;
 
   if (decoded_timings) *decoded_timings = timings;
