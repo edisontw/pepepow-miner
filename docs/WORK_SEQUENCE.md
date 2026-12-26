@@ -617,3 +617,55 @@ results, temperature, power and VRAM. Stop for unknown or ambiguous contexts,
 other GPU compute/AI work, stale submissions, safety errors, sustained usage
 above 35%, an idle average above 20%, or deadline. No administrator, public
 pool, system changes or Edison service interruption. Stage 7 remains NO-GO.
+
+#### Stage 10.3 policy decision and acceptance readiness
+
+**GPU acceptance remains NO-GO.** The existing Stage 10.2 capture contained
+20 NVIDIA `C+G` clients, no `G`-only or `C`-only clients, and no query failures.
+One client had sampled graphics/video activity and one had incomplete OS
+identity. These observations overlap. No separate compute activity was proven
+or ruled out. The proposed policy below is for Owner review only.
+
+| Context | Observable evidence and residual risk | Proposed disposition |
+| --- | --- | --- |
+| NVIDIA `G` only | Stable path, creation time, verified signer and matching adapter counters can support a graphics identity. Sampling can miss activity. None observed in the capture. | Consider verified, continuously sampled idle LockApp or TabTip for separate Owner review only. Hold other clients. |
+| NVIDIA `C+G` | All 20 observed. A signed file and zero sampled activity cannot exclude compute in the process. | Hold until compute attribution is resolved. Hold LineCall without independent call and acceleration state evidence. |
+| Active compute | Compute context or attributable compute engine activity indicates competition. No separate active compute was established in the capture. | Stop immediately for non-owned compute. |
+| Active graphics | One Chrome client showed sampled graphics/video activity. Activity can change between samples. | Hold non-owned active clients, including calls and accelerated video. |
+| Unknown or conflicting identity | One OS identity was incomplete. A name or PID can be reused or spoofed. | Stop on incomplete, changed or conflicting identity. Retain history after disappearance. |
+| Query failure | No failure in the capture. Missing NVIDIA or GPU Engine data prevents attribution. | Fail closed. Never substitute low utilization for missing evidence. |
+
+Static review found a remaining supervisor gap. `gpu_client_attribution.py`
+can classify a desktop basename despite incomplete identity, and
+`gpu_stage9_acceptance.py` accepts classifications other than
+`compute_or_unknown`, including `stale`. During owned GPU work, its global
+utilization check is reset, so it cannot detect concurrent unrecognized work
+through that check. The audit classifier is not the supervisor's admission
+policy. Before a new window, require a separately approved and validated
+deny-by-default policy in both preflight and runtime, including non-owned
+clients while owned work is active. This finding is from source inspection.
+No policy was enabled or GPU work started in Stage 10.3.
+
+The production adapter review found no new consensus changes. Windows
+persistent batch 256 remains the default, with explicit 512/1024 opt-in. Existing
+CPU evidence covers full digest recheck, generation fencing, cancellation,
+replacement and loopback lifecycle. Poll remains the default and fallback.
+Linux retains its existing batch and wait behavior. The diagnostic parity
+helper and production profile are distinct, so physical production parity
+and throughput still require acceptance. Previously recorded Windows 25/25
+and WSL 23/23 results were not rerun for this review.
+
+For review, the reversible Host unit is the Windows loopback socket-event
+wait with poll fallback and its CLI, build and lifecycle tests. Extract the
+dependent wait headers and production hunks together if splitting the PR;
+batch opt-ins are a separate unit. Stage 8 kernel outline changes are research
+and should remain separately reviewable. The local Stage 9 socket-event
+session gain was 24.77% with active throughput down 0.26%; Stage 8's lower
+register count did not yield a gain. Research batch results do not establish
+production gain. Preserve the existing history and PRs #87/#88.
+
+The Stage 10.2 time budget remains the proposed acceptance plan. Fix and
+validate the policy gap, pin the production binary and source hashes, and
+obtain a fresh Owner approval before any GPU run. Stop owned work by 580 of
+600 seconds. Record cancellation p95 and maximum, replacement latency,
+stale submissions, temperature, power and VRAM. Stage 7 remains NO-GO.
