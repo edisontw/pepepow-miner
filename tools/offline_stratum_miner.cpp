@@ -13,6 +13,9 @@
 #include "pepepow/search_completion.hpp"
 #endif
 #ifdef PEPEPOW_SESSION_SOCKET_EVENT_RESEARCH
+#if !defined(_WIN32) || !defined(PEPEPOW_SESSION_WAIT_RESEARCH)
+#error Socket event research requires Windows and the loopback-only session guard
+#endif
 #include "pepepow/socket_search_wait.hpp"
 #endif
 
@@ -1793,6 +1796,12 @@ int main(int argc, char** argv) {
                  "Connects only to IPv4 127.0.0.1; requires a local mock server.\n"
                  "Search uses pinned Core HooHash; no public pool endpoint is accepted.\n";
 #ifdef PEPEPOW_ENABLE_LIVE_POOL_MINER
+#ifdef PEPEPOW_SESSION_WAIT_RESEARCH
+    std::cout << "\nResearch mode accepts only stratum+tcp://127.0.0.1:PORT, "
+                 "including fallback endpoints. Use a local mock server.\n"
+                 "Run --mine with explicit login, mode, threads and limits. "
+                 "No public endpoint is accepted.\n";
+#else
 #ifdef PEPEPOW_ENABLE_CUDA_PROCESS_SEARCH
     std::cout << "\nExplicit live mode (public TCP only; no TLS):\n"
                  "  pepepow-live-miner --mine --endpoint stratum+tcp://HOST:PORT "
@@ -1823,6 +1832,7 @@ int main(int argc, char** argv) {
                  "--login-env reads the login from the named environment variable and never logs its value.\n"
                  "Creating the --stop-file path requests a graceful session stop; the miner does not delete it.\n"
                  "The public endpoint is contacted only with the explicit --mine command.\n";
+#endif
 #endif
 #endif
     return 0;

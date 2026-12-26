@@ -234,6 +234,14 @@ if(PEPEPOW_NATIVE_STRATUM_SEARCH)
 
   if(BUILD_TESTING)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    if(PEPEPOW_SESSION_SOCKET_EVENT_RESEARCH)
+      add_test(NAME socket_event_research_cli_isolation
+        COMMAND "${Python3_EXECUTABLE}" -B
+          "${CMAKE_CURRENT_SOURCE_DIR}/tools/research/session_wait/test_socket_event_cli.py"
+          "$<TARGET_FILE:pepepow-socket-event-research-miner>"
+          "$<TARGET_FILE:pepepow-live-miner>")
+      set_tests_properties(socket_event_research_cli_isolation PROPERTIES TIMEOUT 15)
+    endif()
     add_executable(test_native_stratum_search tests/test_native_stratum_search.cpp)
     target_compile_features(test_native_stratum_search PRIVATE cxx_std_20)
     target_include_directories(test_native_stratum_search PRIVATE include)
