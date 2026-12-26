@@ -1,0 +1,155 @@
+{
+  "schema": 1,
+  "status": "stopped_after_partial_results",
+  "source_commit": "8305983c6f749d628e4f3d35e21303b445533be4",
+  "device": "NVIDIA RTX 3060",
+  "scope": "Local offline loopback; no public pool",
+  "approved_seconds": 600,
+  "elapsed_seconds": 103.58312320000186,
+  "idle_average_percent": 12.509803921568627,
+  "stop_reason": "First persistent 512 profile failed with persistent CUDA child returned an engine error. The decoder rejected batch_size above 256. GPU work stopped; no retry was performed.",
+  "parity": {
+    "status": "pass",
+    "cases": [
+      {
+        "template": 0,
+        "batch": 512,
+        "count": 5000,
+        "digest_sha256": "cd1f8975d37e85833dc13f94705891401a36f474bd932a26988de4152e0c034a"
+      },
+      {
+        "template": 0,
+        "batch": 1024,
+        "count": 5000,
+        "digest_sha256": "cd1f8975d37e85833dc13f94705891401a36f474bd932a26988de4152e0c034a"
+      },
+      {
+        "template": 1,
+        "batch": 512,
+        "count": 5000,
+        "digest_sha256": "32e6a6041abc11f48d03460a79f44e7d3a97b6a211db406c452d20fa16123d3d"
+      },
+      {
+        "template": 1,
+        "batch": 1024,
+        "count": 5000,
+        "digest_sha256": "32e6a6041abc11f48d03460a79f44e7d3a97b6a211db406c452d20fa16123d3d"
+      }
+    ],
+    "full_digests_per_batch": 10000
+  },
+  "parity_scope": "One-shot strict helper, two templates and uint32 boundary; persistent path was not validated.",
+  "profiles": [
+    {
+      "file": "pair-0-0-poll256.json",
+      "active_hps": 9672.346456412912,
+      "whole_hps": 7992.587679135341,
+      "hashes": 82688,
+      "elapsed_seconds": 10.3455856,
+      "stale_candidates": 0,
+      "invalid": 0
+    },
+    {
+      "file": "pair-0-0-event256.json",
+      "active_hps": 9673.57588841654,
+      "whole_hps": 9144.930950504438,
+      "hashes": 94976,
+      "elapsed_seconds": 10.3856443,
+      "stale_candidates": 0,
+      "invalid": 0
+    },
+    {
+      "file": "pair-0-1-poll256.json",
+      "active_hps": 9635.472814732757,
+      "whole_hps": 8021.723722237255,
+      "hashes": 82944,
+      "elapsed_seconds": 10.3399223,
+      "stale_candidates": 0,
+      "invalid": 0
+    },
+    {
+      "file": "pair-0-1-event256.json",
+      "active_hps": 9677.928906866078,
+      "whole_hps": 9155.726417769842,
+      "hashes": 94720,
+      "elapsed_seconds": 10.345438,
+      "stale_candidates": 0,
+      "invalid": 0
+    }
+  ],
+  "paired_gain_percent": [
+    {
+      "pair": 0,
+      "active_hps": 0.012710793695913658,
+      "whole_hps": 14.417649422568001
+    },
+    {
+      "pair": 1,
+      "active_hps": 0.4406228210037222,
+      "whole_hps": 14.136646122441054
+    }
+  ],
+  "median_gain_percent": {
+    "active_hps": 0.22666680734981792,
+    "whole_hps": 14.277147772504527
+  },
+  "additional_unpaired_profile": "pair-1-0-event256.json",
+  "telemetry": {
+    "temperature_c_min_max": [
+      31,
+      40
+    ],
+    "power_w_min_max": [
+      12.58,
+      45.44
+    ],
+    "memory_mib_min_max": [
+      963,
+      1073
+    ]
+  },
+  "compiler_resources": {
+    "calculateDigests_registers": 80,
+    "stack_frame_bytes": 688,
+    "spill_store_bytes": 0,
+    "spill_load_bytes": 0,
+    "source": "CUDA 13.3 ptxas sm_86 build log"
+  },
+  "artifacts": {
+    "production": "beaea8a3abfe43fd5e1b48ceccb90af8f81a9d1df67475b49f38a946a17d8591",
+    "research": "cb4540e119d4bfff7cae02a2b849c20f3bb4ddd08ebf8be7851d6ac97b292bf5",
+    "strict": "1b425333f0be8d5672c05bc7ce72e861582a4823b86c21e61fcd931b3a150fd3",
+    "batch": "f358f892694381016d189ec771d81c3e9363e00ab306f6a8de53fe7a75a3f0ee",
+    "oracle": "89c81613251dfb15314487503894f4c182bd77abefde967247c86a6437ff0f9e",
+    "profiler": "7656bf99706fa77cd89ef756276ded8a063d63fedbe7c331dd77f61c9270101e",
+    "parity": "c644f4f5db5b1d3c458e0b08292728348fa0dcd1a8b33ecae993efebd8e62f6e",
+    "latency": "49b94ad945c4214e7f2a45f5128266180595172de71b141b66fb692fa799cf13",
+    "runner": "1a048d64d65e31e10c565f9fdb4fc2fdce3d7f76f5a6d1e5cc0158a6ef8f6d7c"
+  },
+  "raw_evidence_directory": "build/stage9-next-20261226/gpu-acceptance",
+  "raw_sha256": {
+    "pair-0-0-event256.json": "ef28113fb12b6115f8d3347d94507c6102242abb982d54b5ea342613f1f4f8b5",
+    "pair-0-0-event256.log": "ab8bb4f0a270b7288125ad2261e162082aa13a96c6bcd9f0b8dca4672c72332a",
+    "pair-0-0-poll256.json": "22590189c56dcde98f716bd1bb331a049472fad37230ce026f25d3e6f1211a0b",
+    "pair-0-0-poll256.log": "f99234b4de8f252504ba214c4a4f719e1a72d714258aca407c4dc8a859673519",
+    "pair-0-1-event256.json": "5fee7515ffff6a11a077e37f907655cbfe886b6463ceb21f31303aaa61d39e2a",
+    "pair-0-1-event256.log": "e9a98ed727b1a288a2fcfd523b4344a2c6fbc7d532b7671835748a65090c8eb2",
+    "pair-0-1-poll256.json": "b1be6c2abeb73a6faf9200cb9b8d9ad63078a21c9531ad4f698bbd4a513fa7bb",
+    "pair-0-1-poll256.log": "1428881e6a0c00c230f65bdbf39cda39b49ba7f4fc53dfa2ede9a8018478a914",
+    "pair-1-0-event256.json": "306540b9486ea183961816c6417e51168bbd0b689b3f55b1640a5ca6a261873f",
+    "pair-1-0-event256.log": "1ccbee94e4d4181f5cb41cb0b9edc0ba1db91437e214cc6d0c6ff826cc8a1cf2",
+    "pair-1-0-event512.log": "a7977f04b214174fbc67e384a05e7a4f716a762bea2ba3a35300da7560b4f18e",
+    "parity/summary.json": "4b45f7feb035994c6b408f9aa86e8ea68c3b119ac6a9c731769626589a250fca",
+    "parity/template-0/oracle-0-5000.bin": "7251527f6405e1b05e40f59973d46ef7ebdfb28fbf966d6bc9250f6a64fa0f71",
+    "parity/template-1/oracle-4294962296-5000.bin": "0629ec07b083552f46a11ee74fa3ec446588a51fcff484d476dae1609378a806",
+    "parity.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "summary.json": "c3aab8137169a28d3ab5fc2587bf9a7b881ab8060dd6de8a7092d2de61c23a47",
+    "worker.log": "ac243b8be600154d51d7ab1ab912bb589730c623b84088aa93f0e1878ceed475"
+  },
+  "not_completed": [
+    "512/1024 throughput comparisons",
+    "60-second stability runs",
+    "dense update and cancellation measurements",
+    "post-fix GPU verification"
+  ]
+}

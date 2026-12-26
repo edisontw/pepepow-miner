@@ -1,0 +1,181 @@
+{
+  "approved_seconds": 450,
+  "artifacts": {
+    "baseline": "6928b4dc758402b8c2d51f7d28fb36068f4490b3e2b19d58f3f19a6106ec2a05",
+    "candidate": "546039b13460621e5fa1f6dd72b77eec0b67359daf20a7f7e4e0a16f295c7921",
+    "engine": "f9aee30883cbb53a1e78feb12014526ca526891b1f53f9630d1e8c198c11d338",
+    "latency_tool": "9a625aef92b680f7842472dd3374ed3a6f29ded178c35ce9767912f879fcf731",
+    "oracle": "608fb0db682588b4b0969de9e8986767b0e1ecbbe58a8aedaf09517e8268661f",
+    "profiler": "91a85f348172fd8676a84383d6c9bbfd7a5c04f89845af82ef88ded5c4f1d5de",
+    "runner": "bf6aed4f4beef445f6098b7daa694492096805a971b2d0378478060a1376ad4b"
+  },
+  "burst_configuration": {
+    "burst_gap_ms": 1,
+    "interval_ms": 10,
+    "notifications_per_round": 3,
+    "rounds": 100
+  },
+  "bursts": {
+    "baseline": {
+      "elapsed_s": 6.034108500025468,
+      "latency": {
+        "cancel_observed_ms": {
+          "count": 100,
+          "max": 0.979,
+          "median": 0.66335,
+          "p95": 0.899
+        },
+        "last_notify_to_restart_ms": {
+          "count": 100,
+          "max": 111.9891,
+          "median": 44.2449,
+          "p95": 44.9798
+        },
+        "replacement_started_ms": {
+          "count": 100,
+          "max": 115.4596,
+          "median": 47.386250000000004,
+          "p95": 48.0909
+        },
+        "stale_observed_ms": {
+          "count": 100,
+          "max": 86.1637,
+          "median": 18.6847,
+          "p95": 19.2763
+        }
+      },
+      "notifications_sent": 301,
+      "sha256": "0653905393df09c9fe2e5d3664691fea4714aa351bb404c9b29f7dcb04d55ad5",
+      "stop_to_exit_ms": 96.3073
+    },
+    "candidate": {
+      "elapsed_s": 6.020612100022845,
+      "latency": {
+        "cancel_observed_ms": {
+          "count": 100,
+          "max": 0.9897,
+          "median": 0.66155,
+          "p95": 0.9012
+        },
+        "last_notify_to_restart_ms": {
+          "count": 100,
+          "max": 113.8879,
+          "median": 44.127750000000006,
+          "p95": 44.9601
+        },
+        "replacement_started_ms": {
+          "count": 100,
+          "max": 116.9903,
+          "median": 47.204899999999995,
+          "p95": 48.0125
+        },
+        "stale_observed_ms": {
+          "count": 100,
+          "max": 87.9627,
+          "median": 18.587699999999998,
+          "p95": 19.185
+        }
+      },
+      "notifications_sent": 301,
+      "sha256": "12500c8a50439c55cd1a9d529740a26fc86421088f6d76bba1700787db8e778d",
+      "stop_to_exit_ms": 90.8982
+    }
+  },
+  "elapsed_seconds": 286.60619880000013,
+  "gains": {
+    "active_hps": {
+      "median_percent": -0.2557149267526704,
+      "paired_percent": [
+        -0.6168898464209427,
+        0.10545999291560193
+      ]
+    },
+    "whole_hps": {
+      "median_percent": 24.77444904612539,
+      "paired_percent": [
+        24.919927857242197,
+        24.628970235008584
+      ]
+    }
+  },
+  "idle_average_percent": 15.686274509803921,
+  "limitations": [
+    "Two reversed 60-second pairs. Long soak and production traffic remain unverified.",
+    "Burst times are external event receipt times and include reader scheduling. Intermediate jobs may be superseded.",
+    "Stop-to-exit includes process teardown. GPU utilization is device-wide.",
+    "The same previously validated strict CUDA helper and pinned oracle were used.",
+    "No new digest kernel, public pool, system setting changes or unrelated service stops."
+  ],
+  "nonce_count": 512,
+  "owned_gpu_samples": 423,
+  "profile_window_seconds": 60,
+  "profiles": [
+    {
+      "active_hps": 9650.851709592645,
+      "backend_minus_worker_s": 12.207588000000001,
+      "elapsed_s": 60.3293896,
+      "gpu_event_s": 40.585019,
+      "hashes": 391680,
+      "profile": "profile-0-baseline.json",
+      "searches": 765,
+      "sha256": "d79fbba66ab3e043ed84cba9c7c54a84c1007af3ef90404521a9099d91575b2f",
+      "stop_file_to_exit_us": 57950,
+      "whole_hps": 6492.358079485691,
+      "worker_minus_gpu_event_s": 7.437944999999999
+    },
+    {
+      "active_hps": 9591.316585303026,
+      "backend_minus_worker_s": 0.3034049999999979,
+      "elapsed_s": 60.3522775,
+      "gpu_event_s": 51.032827,
+      "hashes": 489472,
+      "profile": "profile-0-candidate.json",
+      "searches": 956,
+      "sha256": "f1a73d2c79f5ce8a0749a73cc869193b5f4db63e9a0c096aa55c8d0a9f7b699a",
+      "stop_file_to_exit_us": 75386,
+      "whole_hps": 8110.24902912736,
+      "worker_minus_gpu_event_s": 8.897581000000002
+    },
+    {
+      "active_hps": 9553.090681625417,
+      "backend_minus_worker_s": 12.131346,
+      "elapsed_s": 60.3238158,
+      "gpu_event_s": 41.107534,
+      "hashes": 392704,
+      "profile": "profile-1-baseline.json",
+      "searches": 767,
+      "sha256": "bef0bf0750362d76a6203a326589f5676e48986b96bca29fa77ab696edb5873c",
+      "stop_file_to_exit_us": 56644,
+      "whole_hps": 6509.933013886035,
+      "worker_minus_gpu_event_s": 6.988470999999997
+    },
+    {
+      "active_hps": 9563.16537038148,
+      "backend_minus_worker_s": 0.3113299999999981,
+      "elapsed_s": 60.3298613,
+      "gpu_event_s": 51.183053,
+      "hashes": 489472,
+      "profile": "profile-1-candidate.json",
+      "searches": 956,
+      "sha256": "61a29d3ea9274ff39fd0f95b4911a434ff3b1d439fadeeb0d06e77154ab0d87b",
+      "stop_file_to_exit_us": 57593,
+      "whole_hps": 8113.2624781950235,
+      "worker_minus_gpu_event_s": 8.726714999999999
+    }
+  ],
+  "receipt_sha256": "bb2c02aa6d08de1e363de7e42a52b92713094610d5ac1e0267960bb717558f72",
+  "sample_count": 479,
+  "schema_version": 1,
+  "scope": "RTX 3060, batch 256, strict CUDA, localhost only",
+  "source_sha256": {
+    "include/pepepow/socket_search_wait.hpp": "0de03007c285a14399781ee6829f21361ac4c85fa257a7b0e5199648ece0dc71",
+    "tests/test_gpu_socket_event_stability.py": "852463e2d04575c8c110495556d8524e42d36448b20a4a9c8feea3e71ef3de74",
+    "tools/research/gpu_socket_event_stability.py": "bf6aed4f4beef445f6098b7daa694492096805a971b2d0378478060a1376ad4b",
+    "tools/research/session_job_latency.py": "9a625aef92b680f7842472dd3374ed3a6f29ded178c35ce9767912f879fcf731"
+  },
+  "status": "pass",
+  "temperature_range_c": [
+    32,
+    51
+  ]
+}

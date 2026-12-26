@@ -7,6 +7,15 @@ on:
       - 'tools/research/**'
       - 'tools/gpu_throughput_followup*.py'
       - 'tests/test_gpu_throughput*.py'
+      - 'tests/test_gpu_stage8_research.py'
+      - 'tests/test_gpu_session_timing_analyze.py'
+      - 'tests/test_gpu_session_wait_compare.py'
+      - 'tests/test_gpu_session_wait_long.py'
+      - 'tests/test_gpu_socket_event_stability.py'
+      - 'include/pepepow/search_completion.hpp'
+      - 'include/pepepow/socket_search_wait.hpp'
+      - 'tools/offline_stratum_miner.cpp'
+      - 'CMakeLists.txt'
       - 'tests/test_q28*.py'
       - 'tests/test_cuda_hoohash_digest.py'
   push:
@@ -16,6 +25,15 @@ on:
       - 'tools/research/**'
       - 'tools/gpu_throughput_followup*.py'
       - 'tests/test_gpu_throughput*.py'
+      - 'tests/test_gpu_stage8_research.py'
+      - 'tests/test_gpu_session_timing_analyze.py'
+      - 'tests/test_gpu_session_wait_compare.py'
+      - 'tests/test_gpu_session_wait_long.py'
+      - 'tests/test_gpu_socket_event_stability.py'
+      - 'include/pepepow/search_completion.hpp'
+      - 'include/pepepow/socket_search_wait.hpp'
+      - 'tools/offline_stratum_miner.cpp'
+      - 'CMakeLists.txt'
       - 'tests/test_q28*.py'
       - 'tests/test_cuda_hoohash_digest.py'
 
@@ -46,5 +64,20 @@ jobs:
         run: python -B -m unittest discover -s tests -p "test_gpu_throughput*.py"
       - name: Run offline Q28 tests
         run: python -B -m unittest discover -s tests -p "test_q28*.py"
+      - name: Run offline Stage 8 tests
+        run: python -B -m unittest discover -s tests -p "test_gpu_stage8_research.py"
+      - name: Run session timing analysis tests
+        run: python -B -m unittest discover -s tests -p "test_gpu_session_timing_analyze.py"
+      - name: Run session wait comparison tests
+        run: python -B -m unittest discover -s tests -p "test_gpu_session_wait_compare.py"
+      - name: Run extended session wait contracts
+        run: python -B -m unittest discover -s tests -p "test_gpu_session_wait_long.py"
+      - name: Run socket event stability contracts
+        run: python -B -m unittest discover -s tests -p "test_gpu_socket_event_stability.py"
+      - name: Build and test completion notification
+        run: |
+          cmake -S tools/research/session_wait -B build/session-wait-contract -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/session-wait-contract --config Release
+          ctest --test-dir build/session-wait-contract -C Release --output-on-failure
       - name: Run mock CUDA contracts
         run: python -B -c "import sys;sys.path.insert(0,'tests');import test_cuda_hoohash_digest as t;t.validate_success_contract_fixture();t.validate_batch_template_contract()"

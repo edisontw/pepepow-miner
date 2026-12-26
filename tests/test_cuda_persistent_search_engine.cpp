@@ -13,8 +13,11 @@
 #include <string>
 #include <thread>
 
+std::atomic<std::uint64_t>* generation_during_recheck = nullptr;
+
 extern "C" void hoohashv110(const void*, std::size_t, std::uint8_t output[32]) {
   std::fill_n(output, 32U, std::uint8_t{0});
+  if (generation_during_recheck) generation_during_recheck->store(10U);
 }
 
 namespace {
@@ -213,6 +216,26 @@ void changed_job_generation_discards_late_result(
   std::filesystem::remove(counter, ignored);
 }
 
+void generation_change_during_parent_recheck_is_discarded(
+    const std::filesystem::path& fake_engine, int argc, char** argv) {
+  pepepow::CpuWorkerPool cpu(1U);
+  const auto counter = counter_path();
+  pepepow::PersistentCudaSearchEngine engine(
+      cpu, options_for(fake_engine, counter, argc, argv, false, false));
+  const auto work = work_for(21U);
+  std::atomic<std::uint64_t> generation{9U};
+  const pepepow::CudaSearchWorkSnapshot fenced{
+      work.header, work.target_le, work.nonce_start, work.nonce_count,
+      work.connection_generation, work.job_generation, work.job_id, nullptr, &generation};
+  generation_during_recheck = &generation;
+  const auto result = engine.search(fenced, pepepow::SearchClock::now() + 2s);
+  generation_during_recheck = nullptr;
+  require(result.status == pepepow::SearchStatus::Cancelled && !result.candidate,
+          "generation changed during parent recheck but candidate was published");
+  std::error_code ignored;
+  std::filesystem::remove(counter, ignored);
+}
+
 void native_cuda_child_adapter_roundtrip(
     const std::filesystem::path& engine_path,
     const std::filesystem::path& oracle_path) {
@@ -256,6 +279,7 @@ int main(int argc, char** argv) {
         fake_engine, counter_path(), argc, argv);
     changed_job_generation_discards_late_result(
         fake_engine, counter_path(), argc, argv);
+    generation_change_during_parent_recheck_is_discarded(fake_engine, argc, argv);
     if (argc >= 4) {
       native_cuda_child_adapter_roundtrip(argv[2], argv[3]);
       std::cout << "native CUDA child adapter roundtrip passed\n";

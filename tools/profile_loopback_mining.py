@@ -941,6 +941,11 @@ def main() -> int:
                         help="required child process guard for POSIX persistent CUDA")
     parser.add_argument("--cpu-oracle", type=Path)
     parser.add_argument("--cuda-batch-size", type=int, default=128)
+    parser.add_argument("--stage9-batch-research", action="store_true",
+                        help="Allow the separate loopback research miner's larger physical batches")
+    parser.add_argument("--socket-wait", choices=("poll", "event"), default="poll")
+    parser.add_argument("--reject-submissions", action="store_true",
+                        help="Stop this local profile on a candidate or submission")
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--events-jsonl", type=Path,
                         help="append each miner event as it arrives")
@@ -964,8 +969,10 @@ def main() -> int:
         parser.error("--nonce-count must be in 1..10000")
     if not 1 <= args.threads <= 256:
         parser.error("--threads must be in 1..256")
-    if not 1 <= args.cuda_batch_size <= 256:
-        parser.error("--cuda-batch-size must be in 1..256")
+    if not 1 <= args.cuda_batch_size <= (1024 if args.stage9_batch_research else 256):
+        parser.error("--cuda-batch-size exceeds the selected limit")
+    if args.stage9_batch_research and (args.device != "cuda" or args.cuda_engine_mode != "persistent"):
+        parser.error("Stage 9 batch research requires persistent CUDA")
     if args.device == "cuda":
         if engine is None or oracle is None or not engine.is_file() or not oracle.is_file():
             parser.error("CUDA profiling requires existing --cuda-engine and --cpu-oracle files")
@@ -1011,7 +1018,7 @@ def main() -> int:
     notify["params"][0] = "loopback-profile-job"
     difficulty = {"id": None, "method": "mining.set_difficulty", "params": [1e15]}
     collector = BoundedProfileCollector()
-    gpu_metadata = query_gpu_metadata()
+    gpu_metadata = query_gpu_metadata() if args.device == "cuda" else None
     gpu_sampler = None
     gpu_samples = None
     resource_samples: list[dict] = []
@@ -1025,6 +1032,8 @@ def main() -> int:
         "--mode", "POOL", "--threads", str(args.threads), "--continuous",
         "--batch-size", str(args.nonce_count),
     ]
+    if args.socket_wait != "poll":
+        run_args.extend(("--socket-wait", args.socket_wait))
     if args.device == "cuda" and engine is not None and oracle is not None:
         try:
             run_args.extend(cuda_engine_arguments(
@@ -1062,6 +1071,12 @@ def main() -> int:
                         item = json.loads(line)
                         if not isinstance(item, dict):
                             raise RuntimeError("miner JSONL event is not an object")
+                        if args.reject_submissions and item.get("event") in (
+                                "candidate", "submit_sent", "stale_candidate", "invalid"):
+                            signal = os.environ.get("PEPEPOW_STAGE9_STOP_SIGNAL")
+                            if signal:
+                                Path(signal).write_text(str(item.get("event")), encoding="utf-8")
+                            raise RuntimeError("Unexpected candidate or submission in local profile")
                         if ACTIVE_EVIDENCE is not None:
                             ACTIVE_EVIDENCE.record_event(item)
                         collector.record(item)
@@ -1125,7 +1140,7 @@ def main() -> int:
                     if not collector.search_started.is_set():
                         raise RuntimeError("miner did not start a search within five seconds")
 
-                    gpu_sampler = NvidiaSmiSampler.start()
+                    gpu_sampler = NvidiaSmiSampler.start() if args.device == "cuda" else None
                     profile_started = time.monotonic()
                     profile_deadline = profile_started + args.seconds
                     next_rss_sample = profile_started + RSS_SAMPLE_INTERVAL_SECONDS
@@ -1249,6 +1264,7 @@ def main() -> int:
         "threads": args.threads,
         "nonce_count_per_search": args.nonce_count,
         "cuda_batch_size": args.cuda_batch_size if args.device == "cuda" else None,
+        "socket_wait": args.socket_wait,
         "requested_profile_seconds": args.seconds,
         "miner_sha256": digest(miner),
         "profiler_sha256": profiler_sha256,

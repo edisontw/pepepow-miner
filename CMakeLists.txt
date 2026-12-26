@@ -10,6 +10,9 @@ option(PEPEPOW_ENABLE_LIVE_POOL_MINER "Build the explicitly opt-in public Stratu
 option(PEPEPOW_ENABLE_DESKTOP_ALPHA "Build the opt-in Qt Desktop Alpha" OFF)
 option(PEPEPOW_ENABLE_PROCESS_TEST_HOOKS
   "Enable Windows process-containment fault injection for native tests" OFF)
+option(PEPEPOW_SESSION_WAIT_RESEARCH "Build the loopback-only completion-wait research miner" OFF)
+option(PEPEPOW_SESSION_SOCKET_EVENT_RESEARCH "Build the Windows loopback socket-event research miner" OFF)
+option(PEPEPOW_STAGE9_BATCH_RESEARCH "Build the Windows loopback fixed-batch research miner" OFF)
 set(PEPEPOW_REFERENCE_LIBRARY "" CACHE FILEPATH "Reviewed library exporting hoohashv110")
 set(PEPEPOW_CORE_SOURCE_DIR "" CACHE PATH "Pinned external PePe-core checkout root (not vendored)")
 set(PEPEPOW_CORE_EXPECTED_SHA "" CACHE STRING "Full 40-hex reviewed Core commit SHA (required with source checkout)")
@@ -27,6 +30,15 @@ if(PEPEPOW_ENABLE_DESKTOP_ALPHA)
 endif()
 if(PEPEPOW_ENABLE_LIVE_POOL_MINER AND NOT PEPEPOW_NATIVE_STRATUM_SEARCH)
   message(FATAL_ERROR "The live Pool CPU miner requires the pinned Core native Stratum build")
+endif()
+if(PEPEPOW_SESSION_WAIT_RESEARCH AND NOT PEPEPOW_ENABLE_LIVE_POOL_MINER)
+  message(FATAL_ERROR "Session wait research requires the native live miner build")
+endif()
+if(PEPEPOW_SESSION_SOCKET_EVENT_RESEARCH AND (NOT WIN32 OR NOT PEPEPOW_ENABLE_LIVE_POOL_MINER))
+  message(FATAL_ERROR "Socket event research requires Windows and the native live miner build")
+endif()
+if(PEPEPOW_STAGE9_BATCH_RESEARCH AND (NOT WIN32 OR NOT PEPEPOW_ENABLE_LIVE_POOL_MINER))
+  message(FATAL_ERROR "Stage 9 batch research requires Windows and the native live miner build")
 endif()
 
 if(HARNESS_CONTRACT_TESTS_ONLY)
@@ -100,6 +112,51 @@ else()
 
   if(BUILD_TESTING)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_test(NAME stage9_acceptance_contract
+      COMMAND "${Python3_EXECUTABLE}" -B
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_stage9_acceptance_contract.py")
+    set_tests_properties(stage9_acceptance_contract PROPERTIES TIMEOUT 15)
+    if(PEPEPOW_STAGE9_BATCH_RESEARCH)
+      add_test(NAME stage9_batch_cli_isolation
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_stage9_batch_cli.py"
+          "$<TARGET_FILE:pepepow-live-miner>" "$<TARGET_FILE:pepepow-stage9-batch-research-miner>")
+      set_tests_properties(stage9_batch_cli_isolation PROPERTIES TIMEOUT 30)
+    endif()
+    add_test(NAME host_batch_plan_model
+      COMMAND "${Python3_EXECUTABLE}" -B -m unittest discover
+        -s "${CMAKE_CURRENT_SOURCE_DIR}/tests" -p test_host_batch_plan.py)
+    set_tests_properties(host_batch_plan_model PROPERTIES TIMEOUT 15)
+    if(PEPEPOW_ENABLE_LIVE_POOL_MINER)
+      if(WIN32)
+        add_test(NAME stage10_batch_cli_policy
+          COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_stage10_batch_cli.py"
+            "$<TARGET_FILE:pepepow-live-miner>")
+        set_tests_properties(stage10_batch_cli_policy PROPERTIES TIMEOUT 40)
+      endif()
+      if(WIN32)
+        add_executable(pepepow-socket-wait-fault-test-miner
+          tools/offline_stratum_miner.cpp tools/cpu_benchmark.cpp)
+        target_compile_features(pepepow-socket-wait-fault-test-miner PRIVATE cxx_std_20)
+        target_compile_definitions(pepepow-socket-wait-fault-test-miner PRIVATE
+          PEPEPOW_ENABLE_LIVE_POOL_MINER=1 PEPEPOW_SOCKET_WAIT_TEST_HOOKS=1)
+        target_include_directories(pepepow-socket-wait-fault-test-miner PRIVATE include)
+        target_link_libraries(pepepow-socket-wait-fault-test-miner PRIVATE
+          pepepow_core_reference OpenSSL::Crypto Threads::Threads ws2_32 psapi)
+        if(MSVC)
+          target_compile_options(pepepow-socket-wait-fault-test-miner PRIVATE /W4 /WX)
+        else()
+          target_compile_options(pepepow-socket-wait-fault-test-miner PRIVATE -Wall -Wextra -Werror -pedantic)
+        endif()
+        set(socket_wait_fault_binary "$<TARGET_FILE:pepepow-socket-wait-fault-test-miner>")
+      else()
+        set(socket_wait_fault_binary "none")
+      endif()
+      add_test(NAME socket_wait_optin_loopback
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_socket_wait_optin.py"
+          "$<TARGET_FILE:pepepow-live-cpu-miner>" "${socket_wait_fault_binary}"
+          "${CMAKE_CURRENT_BINARY_DIR}")
+      set_tests_properties(socket_wait_optin_loopback PROPERTIES TIMEOUT 90)
+    endif()
     add_executable(test_cpu_worker_pool tests/test_cpu_worker_pool.cpp)
     target_compile_features(test_cpu_worker_pool PRIVATE cxx_std_20)
     target_include_directories(test_cpu_worker_pool PRIVATE include)
@@ -176,6 +233,63 @@ if(PEPEPOW_NATIVE_STRATUM_SEARCH)
       target_compile_options(pepepow-live-miner PRIVATE -Wall -Wextra -Werror -pedantic)
     endif()
 
+    if(PEPEPOW_SESSION_WAIT_RESEARCH)
+      add_executable(pepepow-session-wait-research-miner
+        tools/offline_stratum_miner.cpp tools/cpu_benchmark.cpp
+        src/cuda_engine_ipc_process.cpp src/cuda_engine_ipc_session.cpp)
+      target_compile_features(pepepow-session-wait-research-miner PRIVATE cxx_std_20)
+      target_compile_definitions(pepepow-session-wait-research-miner PRIVATE
+        PEPEPOW_ENABLE_LIVE_POOL_MINER=1 PEPEPOW_ENABLE_CUDA_PROCESS_SEARCH=1
+        PEPEPOW_SESSION_WAIT_RESEARCH=1)
+      target_include_directories(pepepow-session-wait-research-miner PRIVATE include)
+      target_link_libraries(pepepow-session-wait-research-miner PRIVATE
+        pepepow_core_reference OpenSSL::Crypto Threads::Threads)
+      if(WIN32)
+        target_link_libraries(pepepow-session-wait-research-miner PRIVATE ws2_32 psapi)
+      endif()
+      if(MSVC)
+        target_compile_options(pepepow-session-wait-research-miner PRIVATE /W4 /WX)
+      else()
+        target_compile_options(pepepow-session-wait-research-miner PRIVATE -Wall -Wextra -Werror -pedantic)
+      endif()
+    endif()
+
+    if(PEPEPOW_STAGE9_BATCH_RESEARCH)
+      add_executable(pepepow-stage9-batch-research-miner
+        tools/offline_stratum_miner.cpp tools/cpu_benchmark.cpp
+        src/cuda_engine_ipc_process.cpp src/cuda_engine_ipc_session.cpp)
+      target_compile_features(pepepow-stage9-batch-research-miner PRIVATE cxx_std_20)
+      target_compile_definitions(pepepow-stage9-batch-research-miner PRIVATE
+        PEPEPOW_ENABLE_LIVE_POOL_MINER=1 PEPEPOW_ENABLE_CUDA_PROCESS_SEARCH=1
+        PEPEPOW_STAGE9_BATCH_RESEARCH=1)
+      target_include_directories(pepepow-stage9-batch-research-miner PRIVATE include)
+      target_link_libraries(pepepow-stage9-batch-research-miner PRIVATE
+        pepepow_core_reference OpenSSL::Crypto Threads::Threads ws2_32 psapi)
+      if(MSVC)
+        target_compile_options(pepepow-stage9-batch-research-miner PRIVATE /W4 /WX)
+      else()
+        target_compile_options(pepepow-stage9-batch-research-miner PRIVATE -Wall -Wextra -Werror -pedantic)
+      endif()
+    endif()
+
+    if(PEPEPOW_SESSION_SOCKET_EVENT_RESEARCH)
+      add_executable(pepepow-socket-event-research-miner
+        tools/offline_stratum_miner.cpp tools/cpu_benchmark.cpp
+        src/cuda_engine_ipc_process.cpp src/cuda_engine_ipc_session.cpp)
+      target_compile_features(pepepow-socket-event-research-miner PRIVATE cxx_std_20)
+      target_compile_definitions(pepepow-socket-event-research-miner PRIVATE
+        PEPEPOW_ENABLE_LIVE_POOL_MINER=1 PEPEPOW_ENABLE_CUDA_PROCESS_SEARCH=1
+        PEPEPOW_SESSION_WAIT_RESEARCH=1 PEPEPOW_SESSION_SOCKET_EVENT_RESEARCH=1)
+      target_include_directories(pepepow-socket-event-research-miner PRIVATE include)
+      target_link_libraries(pepepow-socket-event-research-miner PRIVATE
+        pepepow_core_reference OpenSSL::Crypto Threads::Threads ws2_32 psapi)
+      if(MSVC)
+        target_compile_options(pepepow-socket-event-research-miner PRIVATE /W4 /WX)
+      else()
+        target_compile_options(pepepow-socket-event-research-miner PRIVATE -Wall -Wextra -Werror -pedantic)
+      endif()
+    endif()
+
     if(NOT WIN32)
       add_executable(pepepow-v014-ipc-child-guard tools/v014_ipc_child_guard.cpp)
       target_compile_features(pepepow-v014-ipc-child-guard PRIVATE cxx_std_20)
@@ -187,6 +301,49 @@ if(PEPEPOW_NATIVE_STRATUM_SEARCH)
 
   if(BUILD_TESTING)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    if(PEPEPOW_SESSION_SOCKET_EVENT_RESEARCH)
+      add_test(NAME socket_event_research_cli_isolation
+        COMMAND "${Python3_EXECUTABLE}" -B
+          "${CMAKE_CURRENT_SOURCE_DIR}/tools/research/session_wait/test_socket_event_cli.py"
+          "$<TARGET_FILE:pepepow-socket-event-research-miner>"
+          "$<TARGET_FILE:pepepow-live-miner>")
+      set_tests_properties(socket_event_research_cli_isolation PROPERTIES TIMEOUT 15)
+    endif()
+    add_executable(test_stage10_batch_fake_helper tests/fake_cuda_persistent_engine.cpp)
+    target_compile_features(test_stage10_batch_fake_helper PRIVATE cxx_std_20)
+    target_include_directories(test_stage10_batch_fake_helper PRIVATE include)
+    add_executable(test_stage10_batch_adapter tests/test_cuda_batch_adapter_core.cpp
+      src/cuda_engine_ipc_process.cpp src/cuda_engine_ipc_session.cpp)
+    target_compile_features(test_stage10_batch_adapter PRIVATE cxx_std_20)
+    target_include_directories(test_stage10_batch_adapter PRIVATE include)
+    target_link_libraries(test_stage10_batch_adapter PRIVATE pepepow_core_reference Threads::Threads)
+    if(WIN32)
+      set(stage10_guard "unused-on-windows")
+    else()
+      set(stage10_guard "$<TARGET_FILE:pepepow-v014-ipc-child-guard>")
+    endif()
+    add_test(NAME stage10_batch_adapter_core_kat
+      COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_stage10_adapter_core.py"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/vectors/g1-offline-search-fixed.json"
+        "$<TARGET_FILE:test_stage10_batch_adapter>" "$<TARGET_FILE:test_stage10_batch_fake_helper>"
+        "${stage10_guard}")
+    set_tests_properties(stage10_batch_adapter_core_kat PROPERTIES TIMEOUT 120)
+    add_executable(test_stage10_ipc_boundaries tests/test_cuda_engine_ipc_protocol.cpp)
+    target_compile_features(test_stage10_ipc_boundaries PRIVATE cxx_std_20)
+    target_include_directories(test_stage10_ipc_boundaries PRIVATE include)
+    add_test(NAME stage10_ipc_boundaries COMMAND test_stage10_ipc_boundaries)
+    set_tests_properties(stage10_ipc_boundaries PROPERTIES TIMEOUT 10)
+    add_executable(test_stage10_adapter_lifecycle tests/test_cuda_persistent_search_engine.cpp
+      src/cuda_engine_ipc_process.cpp src/cuda_engine_ipc_session.cpp)
+    target_compile_features(test_stage10_adapter_lifecycle PRIVATE cxx_std_20)
+    target_include_directories(test_stage10_adapter_lifecycle PRIVATE include)
+    target_link_libraries(test_stage10_adapter_lifecycle PRIVATE Threads::Threads)
+    add_test(NAME stage10_adapter_lifecycle COMMAND test_stage10_adapter_lifecycle
+      "$<TARGET_FILE:test_stage10_batch_fake_helper>" "${stage10_guard}")
+    set_tests_properties(stage10_adapter_lifecycle PROPERTIES TIMEOUT 20)
+    add_test(NAME stage10_timing_audit_contract
+      COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_stage10_timing_audit.py")
+    set_tests_properties(stage10_timing_audit_contract PROPERTIES TIMEOUT 10)
     add_executable(test_native_stratum_search tests/test_native_stratum_search.cpp)
     target_compile_features(test_native_stratum_search PRIVATE cxx_std_20)
     target_include_directories(test_native_stratum_search PRIVATE include)

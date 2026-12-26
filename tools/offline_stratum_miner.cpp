@@ -1,6 +1,7 @@
 #include "pepepow/local_handshake.hpp"
 #include "pepepow/cpu_benchmark.hpp"
 #include "pepepow/cpu_worker_pool.hpp"
+#include "pepepow/cuda_batch_policy.hpp"
 #include "pepepow/json_number.hpp"
 #ifdef PEPEPOW_ENABLE_CUDA_PROCESS_SEARCH
 #include "pepepow/cuda_search_engine.hpp"
@@ -9,6 +10,18 @@
 #include "pepepow/offline_stratum_search.hpp"
 #include "pepepow/stratum_nonce_cursor.hpp"
 #include "pepepow/stratum_endpoint.hpp"
+#ifdef PEPEPOW_SESSION_WAIT_RESEARCH
+#include "pepepow/search_completion.hpp"
+#endif
+#ifdef PEPEPOW_SESSION_SOCKET_EVENT_RESEARCH
+#if !defined(_WIN32) || !defined(PEPEPOW_SESSION_WAIT_RESEARCH)
+#error Socket event research requires Windows and the loopback-only session guard
+#endif
+#include "pepepow/socket_search_wait.hpp"
+#endif
+#if defined(PEPEPOW_ENABLE_LIVE_POOL_MINER) && !defined(PEPEPOW_SESSION_WAIT_RESEARCH)
+#include "pepepow/session_socket_wait.hpp"
+#endif
 
 #include <atomic>
 #include <algorithm>
@@ -114,11 +127,16 @@ struct Options {
   std::uint32_t count = 0;
   std::uint32_t timeout_ms = pepepow::default_search_timeout_ms;
   std::uint32_t response_goal = 1;
+#ifdef _WIN32
+  std::uint32_t cuda_batch_size = pepepow::default_persistent_cuda_batch;
+#else
   std::uint32_t cuda_batch_size = 128;
+#endif
   double wire_scale = pepepow::OfflineStratumSearch::default_wire_difficulty_scale;
   bool live_pool = false;
   bool continuous = false;
   bool cuda_device = false;
+  bool socket_event_wait = false;
   std::string_view cuda_engine_mode = "one-shot";
   std::uint32_t max_runtime_seconds = 0;
   std::uint32_t submit_interval_ms = 250;
@@ -289,6 +307,9 @@ bool parse_live_options(int argc, char** argv, Options& options) {
   bool saw_batch = false;
   bool saw_submit_interval = false;
   bool saw_stop_file = false;
+#ifndef PEPEPOW_SESSION_WAIT_RESEARCH
+  bool saw_socket_wait = false;
+#endif
 #ifdef PEPEPOW_ENABLE_CUDA_PROCESS_SEARCH
   bool saw_device = false;
   bool saw_cuda_engine = false;
@@ -358,6 +379,12 @@ bool parse_live_options(int argc, char** argv, Options& options) {
       if (saw_mode || (value != "POOL" && value != "SOLO")) return false;
       options.mode = value;
       saw_mode = true;
+#ifndef PEPEPOW_SESSION_WAIT_RESEARCH
+    } else if (name == "--socket-wait") {
+      if (saw_socket_wait || (value != "poll" && value != "event")) return false;
+      options.socket_event_wait = value == "event";
+      saw_socket_wait = true;
+#endif
     } else if (name == "--stop-file") {
       if (saw_stop_file || value.empty()) return false;
       options.stop_file = path_from_cli(value);
@@ -378,7 +405,7 @@ bool parse_live_options(int argc, char** argv, Options& options) {
       saw_cuda_oracle = true;
     } else if (name == "--cuda-batch-size") {
       if (saw_cuda_batch || !decimal(value, options.cuda_batch_size) ||
-          options.cuda_batch_size == 0 || options.cuda_batch_size > 256) return false;
+          !pepepow::valid_persistent_cuda_batch(options.cuda_batch_size)) return false;
       saw_cuda_batch = true;
     } else if (name == "--cuda-engine-mode") {
       if (saw_cuda_engine_mode || (value != "one-shot" && value != "persistent"))
@@ -433,6 +460,7 @@ bool parse_live_options(int argc, char** argv, Options& options) {
   if (options.cuda_device != (saw_cuda_engine && saw_cuda_oracle) ||
       saw_cuda_engine != saw_cuda_oracle) return false;
   if (options.cuda_device) {
+    if (options.cuda_batch_size > 256U && options.cuda_engine_mode != "persistent") return false;
     std::error_code engine_error;
     std::error_code oracle_error;
     if (!std::filesystem::is_regular_file(options.cuda_engine, engine_error) ||
@@ -453,6 +481,18 @@ bool parse_live_options(int argc, char** argv, Options& options) {
   if (options.fallback_endpoint && options.endpoint &&
       options.fallback_endpoint->host == options.endpoint->host &&
       options.fallback_endpoint->port == options.endpoint->port) return false;
+  // Event mode remains confined to local validation until separately approved.
+  if (options.socket_event_wait && (!options.endpoint || options.endpoint->host != "127.0.0.1" ||
+      (options.fallback_endpoint && options.fallback_endpoint->host != "127.0.0.1"))) return false;
+#ifdef PEPEPOW_SESSION_WAIT_RESEARCH
+  // This binary is for isolated loopback research only.
+  if (!options.endpoint || options.endpoint->host != "127.0.0.1" ||
+      (options.fallback_endpoint && options.fallback_endpoint->host != "127.0.0.1")) return false;
+#endif
+#ifdef PEPEPOW_STAGE9_BATCH_RESEARCH
+  if (!options.endpoint || options.endpoint->host != "127.0.0.1" ||
+      (options.fallback_endpoint && options.fallback_endpoint->host != "127.0.0.1")) return false;
+#endif
   return true;
 }
 #endif
@@ -763,6 +803,23 @@ int mine_session(Socket socket, OfflineStratumController& controller,
                                   std::string(failed_stage) + "\"");
     return 1;
   }
+#ifdef PEPEPOW_SESSION_SOCKET_EVENT_RESEARCH
+  pepepow::SocketSearchWait socket_wait(socket);
+  if (!socket_wait.valid()) {
+    std::cerr << "Could not register the research socket wait\n";
+    return 1;
+  }
+#elif defined(PEPEPOW_ENABLE_LIVE_POOL_MINER) && !defined(PEPEPOW_SESSION_WAIT_RESEARCH)
+  pepepow::SessionSocketWait socket_wait(socket, options.socket_event_wait);
+  const auto report_wait_failure = [&] {
+    if (const auto failure = socket_wait.take_failure()) {
+      event("socket_wait_fallback", "\"requested\":\"event\",\"selected\":\"poll\",\"stage\":\"" +
+            std::string(failure->stage) + "\",\"error_code\":" + std::to_string(failure->code));
+    }
+  };
+  report_wait_failure();
+  bool wait_selection_reported = false;
+#endif
   int exit_code = 1;
   std::optional<std::uint64_t> attempted_job_generation;
   std::optional<std::uint64_t> cursor_job_generation;
@@ -877,7 +934,29 @@ int mine_session(Socket socket, OfflineStratumController& controller,
     }
 
     std::atomic_bool cancel{false};
+#if defined(PEPEPOW_SESSION_SOCKET_EVENT_RESEARCH)
+    if (!socket_wait.begin()) {
+      std::cerr << "Could not reset the research completion event\n";
+      exit_code = 1;
+      failed = true;
+      break;
+    }
+#elif defined(PEPEPOW_SESSION_WAIT_RESEARCH)
+    pepepow::SearchCompletion completion;
+#elif defined(PEPEPOW_ENABLE_LIVE_POOL_MINER)
+    if (!socket_wait.begin()) {
+      std::cerr << "Could not unregister the socket event safely\n";
+      failed = true;
+      break;
+    }
+    report_wait_failure();
+    if (!wait_selection_reported && socket_wait.using_event()) {
+      event("socket_wait_selected", "\"selected\":\"event\"");
+      wait_selection_reported = true;
+    }
+#else
     std::atomic_bool finished{false};
+#endif
     SearchStatus search_status = SearchStatus::Invalid;
     std::string cuda_diagnostic;
     std::uint64_t cpu_active_search_us = 0;
@@ -925,7 +1004,15 @@ int mine_session(Socket socket, OfflineStratumController& controller,
         worker_search_intervals.emplace_back(cpu_started, cpu_ended);
         return result;
       });
+#if defined(PEPEPOW_SESSION_SOCKET_EVENT_RESEARCH)
+      socket_wait.finish();
+#elif defined(PEPEPOW_SESSION_WAIT_RESEARCH)
+      completion.finish();
+#elif defined(PEPEPOW_ENABLE_LIVE_POOL_MINER)
+      socket_wait.finish();
+#else
       finished.store(true, std::memory_order_release);
+#endif
     });
     event("search_started", "\"job_id\":" + json_quote(job->id) + ",\"generation\":" +
                                 std::to_string(job->generation) +
@@ -935,10 +1022,26 @@ int mine_session(Socket socket, OfflineStratumController& controller,
     std::uint64_t worker_socket_poll_wait_us = 0;
     std::uint64_t socket_poll_interval_samples = 0;
     bool timing_interval_cap_reached = false;
+#if defined(PEPEPOW_SESSION_SOCKET_EVENT_RESEARCH)
+    while (!socket_wait.finished() &&
+#elif defined(PEPEPOW_SESSION_WAIT_RESEARCH)
+    while (!completion.finished() &&
+#elif defined(PEPEPOW_ENABLE_LIVE_POOL_MINER)
+    while (!socket_wait.finished() &&
+#else
     while (!finished.load(std::memory_order_acquire) &&
+#endif
            !stop_requested && Clock::now() < search_deadline) {
       const auto socket_wait_started = Clock::now();
+#if defined(PEPEPOW_SESSION_SOCKET_EVENT_RESEARCH)
+      const auto ready = socket_wait.wait();
+#elif defined(PEPEPOW_SESSION_WAIT_RESEARCH)
+      const auto ready = socket_ready(socket, 0);
+#elif defined(PEPEPOW_ENABLE_LIVE_POOL_MINER)
+      const auto ready = socket_wait.wait();
+#else
       const auto ready = socket_ready(socket, 1);
+#endif
       const auto socket_wait_ended = Clock::now();
       ++socket_poll_interval_samples;
       if (socket_poll_intervals.size() < maximum_socket_poll_timing_intervals)
@@ -946,7 +1049,12 @@ int mine_session(Socket socket, OfflineStratumController& controller,
       else
         timing_interval_cap_reached = true;
       worker_socket_poll_wait_us += elapsed_microseconds(socket_wait_ended - socket_wait_started);
-      if (ready == Readiness::Timeout) continue;
+      if (ready == Readiness::Timeout) {
+#if defined(PEPEPOW_SESSION_WAIT_RESEARCH) && !defined(PEPEPOW_SESSION_SOCKET_EVENT_RESEARCH)
+        completion.wait_for(std::chrono::milliseconds(1));
+#endif
+        continue;
+      }
       if (ready == Readiness::Error) {
         controller.disconnected();
         failed = true;
@@ -1741,6 +1849,12 @@ int main(int argc, char** argv) {
                  "Connects only to IPv4 127.0.0.1; requires a local mock server.\n"
                  "Search uses pinned Core HooHash; no public pool endpoint is accepted.\n";
 #ifdef PEPEPOW_ENABLE_LIVE_POOL_MINER
+#ifdef PEPEPOW_SESSION_WAIT_RESEARCH
+    std::cout << "\nResearch mode accepts only stratum+tcp://127.0.0.1:PORT, "
+                 "including fallback endpoints. Use a local mock server.\n"
+                 "Run --mine with explicit login, mode, threads and limits. "
+                 "No public endpoint is accepted.\n";
+#else
 #ifdef PEPEPOW_ENABLE_CUDA_PROCESS_SEARCH
     std::cout << "\nExplicit live mode (public TCP only; no TLS):\n"
                  "  pepepow-live-miner --mine --endpoint stratum+tcp://HOST:PORT "
@@ -1751,7 +1865,7 @@ int main(int argc, char** argv) {
                  "      [--retries N] [--fallback-endpoint stratum+tcp://HOST:PORT]\n"
                  "      [--stop-file PATH]\n"
                  "      [--device cpu|cuda --cuda-engine PATH --cpu-oracle PATH]\n"
-                 "      [--cuda-batch-size 1..256]\n"
+                 "      [--cuda-batch-size 1..256] (Windows persistent also accepts 512 or 1024)\n"
                  "      [--cuda-engine-mode one-shot|persistent] [--cuda-process-guard PATH]\n"
                  "Continuous mode runs until --stop-file, Ctrl+C, or an unrecoverable error; it has no share or time cap.\n"
                  "CUDA candidates are checked again by the pinned-Core CPU path.\n"
@@ -1771,6 +1885,11 @@ int main(int argc, char** argv) {
                  "--login-env reads the login from the named environment variable and never logs its value.\n"
                  "Creating the --stop-file path requests a graceful session stop; the miner does not delete it.\n"
                  "The public endpoint is contacted only with the explicit --mine command.\n";
+#endif
+#endif
+#ifndef PEPEPOW_SESSION_WAIT_RESEARCH
+    std::cout << "      [--socket-wait poll|event] (default poll; event requires 127.0.0.1)\n"
+                 "Event mode uses Windows socket events and falls back to poll if unavailable.\n";
 #endif
 #endif
     return 0;

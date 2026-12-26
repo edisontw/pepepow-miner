@@ -36,8 +36,14 @@ option(PEPEPOW_CUDA_EXACT_LUT_TESTS
   "Build and test the offline FP64 lookup and zero-skip experiment" OFF)
 option(PEPEPOW_CUDA_EXACT_LUT_SEARCH_TESTS
   "Build the separately selected experimental FP64 lookup search helper" OFF)
+option(PEPEPOW_CUDA_STAGE8_RESEARCH
+  "Build isolated Stage 8 exact reduction-outline research targets" OFF)
+set(PEPEPOW_CUDA_STAGE8_DIGEST_THREADS "128" CACHE STRING
+  "Stage 8 digest kernel block size (64, 128, or 256)")
 option(PEPEPOW_CUDA_BOUNDED_SEARCH_TESTS
   "Build the opt-in bounded CUDA nonce search engine and Core candidate-recheck contract" OFF)
+option(PEPEPOW_CUDA_STAGE9_BATCH_RESEARCH
+  "Build a separate strict persistent helper for fixed-batch research" OFF)
 option(PEPEPOW_CUDA_RESOURCE_FAILURE_TESTS
   "Inject bounded CUDA allocation/event failures in the test-only search helper" OFF)
 set(PEPEPOW_CPU_ORACLE "" CACHE FILEPATH
@@ -76,6 +82,13 @@ if(PEPEPOW_CUDA_EXACT_LUT_SEARCH_TESTS AND
    (NOT PEPEPOW_CUDA_EXACT_LUT_TESTS OR NOT PEPEPOW_CUDA_BOUNDED_SEARCH_TESTS))
   message(FATAL_ERROR
     "PEPEPOW_CUDA_EXACT_LUT_SEARCH_TESTS requires exact LUT and bounded search tests")
+endif()
+if(PEPEPOW_CUDA_STAGE8_RESEARCH AND
+   (NOT PEPEPOW_CUDA_EXACT_LUT_TESTS OR NOT PEPEPOW_CUDA_EXACT_LUT_SEARCH_TESTS))
+  message(FATAL_ERROR "Stage 8 research requires the exact LUT digest and search targets")
+endif()
+if(NOT PEPEPOW_CUDA_STAGE8_DIGEST_THREADS MATCHES "^(64|128|256)$")
+  message(FATAL_ERROR "Stage 8 digest threads must be 64, 128, or 256")
 endif()
 if(PEPEPOW_CUDA_RESOURCE_FAILURE_TESTS AND
    (NOT PEPEPOW_CUDA_BOUNDED_SEARCH_TESTS OR NOT BUILD_TESTING))
@@ -457,6 +470,25 @@ if(PEPEPOW_CUDA_TRANSFORM_DIAGNOSTICS)
       add_dependencies(pepepow-cuda-hoohash-search
         pepepow-hoohash-digest-core-oracle-build)
 
+      if(PEPEPOW_CUDA_STAGE9_BATCH_RESEARCH)
+        add_executable(pepepow-cuda-hoohash-search-stage9-batch cuda_hoohash_digest_stage.cu)
+        configure_cuda_probe_target(pepepow-cuda-hoohash-search-stage9-batch)
+        target_include_directories(pepepow-cuda-hoohash-search-stage9-batch PRIVATE
+          "${CMAKE_CURRENT_SOURCE_DIR}/../../include")
+        target_compile_definitions(pepepow-cuda-hoohash-search-stage9-batch PRIVATE
+          PEPEPOW_CUDA_BOUNDED_SEARCH_ENGINE=1 PEPEPOW_CUDA_STAGE9_BATCH_RESEARCH=1
+          "PEPEPOW_CUDA_BUILD_ID=\"${_pepepow_cuda_build_id}-stage9-batch\"")
+        target_compile_options(pepepow-cuda-hoohash-search-stage9-batch PRIVATE
+          "$<$<COMPILE_LANGUAGE:CUDA>:--fmad=false>"
+          "$<$<COMPILE_LANGUAGE:CUDA>:--ftz=false>"
+          "$<$<COMPILE_LANGUAGE:CUDA>:--prec-div=true>"
+          "$<$<COMPILE_LANGUAGE:CUDA>:--prec-sqrt=true>")
+        set_target_properties(pepepow-cuda-hoohash-search-stage9-batch PROPERTIES
+          CUDA_ARCHITECTURES "${PEPEPOW_CUDA_TEST_ARCHITECTURE}")
+        add_dependencies(pepepow-cuda-hoohash-search-stage9-batch
+          pepepow-hoohash-digest-core-oracle-build)
+      endif()
+
       if(PEPEPOW_CUDA_EXACT_LUT_SEARCH_TESTS)
         file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/cuda_hoohash_digest_stage.cu"
           _pepepow_lut_source_hash)
@@ -579,6 +611,54 @@ if(PEPEPOW_CUDA_TRANSFORM_DIAGNOSTICS)
         PROPERTIES TIMEOUT 300
           ENVIRONMENT_MODIFICATION
             "PATH=path_list_prepend:${_pepepow_transform_compiler_dir};PATH=path_list_prepend:${CUDAToolkit_BIN_DIR}")
+    endif()
+
+    if(PEPEPOW_CUDA_STAGE8_RESEARCH)
+      file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/cuda_openlibm_trig_diagnostic.cuh"
+        _pepepow_stage8_header_hash)
+      file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/cuda_hoohash_digest_stage.cu"
+        _pepepow_stage8_source_hash)
+      string(SUBSTRING "${_pepepow_stage8_header_hash}" 0 12 _pepepow_stage8_header_id)
+      string(SUBSTRING "${_pepepow_stage8_source_hash}" 0 12 _pepepow_stage8_source_id)
+      set(_pepepow_stage8_build_id
+        "${_pepepow_cuda_build_id}-s8-${_pepepow_stage8_header_id}-${_pepepow_stage8_source_id}-${PEPEPOW_CUDA_STAGE8_DIGEST_THREADS}")
+      string(LENGTH "${_pepepow_stage8_build_id}" _pepepow_stage8_id_length)
+      if(_pepepow_stage8_id_length GREATER 96)
+        message(FATAL_ERROR "Stage 8 build identity exceeds the CUDA cache key limit")
+      endif()
+      foreach(target IN ITEMS pepepow-cuda-hoohash-digest-stage8-outline
+                              pepepow-cuda-hoohash-search-stage8-outline)
+        add_executable(${target} cuda_hoohash_digest_stage.cu)
+        configure_cuda_probe_target(${target})
+        target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../include")
+        target_compile_definitions(${target} PRIVATE
+          PEPEPOW_CUDA_EXACT_LUT_EXPERIMENT=1
+          PEPEPOW_CUDA_STAGE8_OUTLINE_REDUCTION=1
+          "PEPEPOW_CUDA_STAGE8_DIGEST_THREADS=${PEPEPOW_CUDA_STAGE8_DIGEST_THREADS}")
+        target_compile_options(${target} PRIVATE
+          "$<$<COMPILE_LANGUAGE:CUDA>:--fmad=false>"
+          "$<$<COMPILE_LANGUAGE:CUDA>:--ftz=false>"
+          "$<$<COMPILE_LANGUAGE:CUDA>:--prec-div=true>"
+          "$<$<COMPILE_LANGUAGE:CUDA>:--prec-sqrt=true>")
+        set_target_properties(${target} PROPERTIES
+          CUDA_ARCHITECTURES "${PEPEPOW_CUDA_TEST_ARCHITECTURE}")
+      endforeach()
+      target_compile_definitions(pepepow-cuda-hoohash-search-stage8-outline PRIVATE
+        PEPEPOW_CUDA_BOUNDED_SEARCH_ENGINE=1
+        PEPEPOW_CUDA_EXACT_LUT_SEARCH_EXPERIMENT=1
+        "PEPEPOW_CUDA_BUILD_ID=\"${_pepepow_stage8_build_id}\"")
+      add_dependencies(pepepow-cuda-hoohash-search-stage8-outline
+        pepepow-hoohash-digest-core-oracle-build)
+      add_test(NAME hoohash_cuda_stage8_outline_pinned_core_parity
+        COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/test_cuda_hoohash_digest.py"
+                --oracle "${_pepepow_digest_oracle}"
+                --device-stage "$<TARGET_FILE:pepepow-cuda-hoohash-digest-stage8-outline>"
+                --fp64-lut --batch-start 0 --batch-count 10000 --batch-template-count 4
+                --evidence-dir "${CMAKE_CURRENT_BINARY_DIR}/cuda-stage8-outline-evidence")
+      set_tests_properties(hoohash_cuda_stage8_outline_pinned_core_parity PROPERTIES
+        TIMEOUT 300 ENVIRONMENT_MODIFICATION
+          "PATH=path_list_prepend:${_pepepow_transform_compiler_dir};PATH=path_list_prepend:${CUDAToolkit_BIN_DIR}")
     endif()
 
     add_test(NAME hoohash_cuda_full_digest_pinned_core_parity

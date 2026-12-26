@@ -1,0 +1,145 @@
+{
+  "approved_seconds": 150,
+  "artifacts": {
+    "baseline": "01d6fce4546ea0407879231a0b301fe9736023ed4011aa8fee428df1694a8641",
+    "candidate": "2c969e6161932c1ee07e5091698e94b9b3771b2b7ef0f2094a845a2d09a0a94a",
+    "engine": "f9aee30883cbb53a1e78feb12014526ca526891b1f53f9630d1e8c198c11d338",
+    "oracle": "608fb0db682588b4b0969de9e8986767b0e1ecbbe58a8aedaf09517e8268661f",
+    "profiler": "91a85f348172fd8676a84383d6c9bbfd7a5c04f89845af82ef88ded5c4f1d5de"
+  },
+  "attempts": [
+    {
+      "elapsed_s": 33.92750960000558,
+      "failure": "worker configuration key mismatch after first baseline",
+      "idle_average_percent": 9.647058823529411
+    },
+    {
+      "elapsed_s": 41.7157361000136,
+      "failure": "offline aggregation key mismatch after all four profiles",
+      "idle_average_percent": 9.980392156862745
+    }
+  ],
+  "comparison": {
+    "notification_vs_baseline": {
+      "active_hps": {
+        "median_percent": 0.2871652073895614,
+        "paired_percent": [
+          0.5934977208009284,
+          -0.019167306021805608
+        ]
+      },
+      "whole_hps": {
+        "median_percent": 13.627662253371476,
+        "paired_percent": [
+          14.680729642978264,
+          12.574594863764688
+        ]
+      }
+    },
+    "profiles": [
+      {
+        "active_hps": 4893.000607856259,
+        "elapsed_s": 2.3694154,
+        "hashes": 9088,
+        "pair": 0,
+        "profile_sha256": "507defcca685e684263251dc6900ff4b688653514f3347c0ce10ed81fbfa0efa",
+        "variant": "baseline",
+        "whole_hps": 3835.5452572816066
+      },
+      {
+        "active_hps": 4922.040454942661,
+        "elapsed_s": 2.3279969,
+        "hashes": 10240,
+        "pair": 0,
+        "profile_sha256": "6a0f8737fc89a8d26fe3aa3b3fb67b1dc6a69774256916cec0def500f4f980cf",
+        "variant": "notification",
+        "whole_hps": 4398.631286837194
+      },
+      {
+        "active_hps": 4921.441700460638,
+        "elapsed_s": 2.3736388,
+        "hashes": 9216,
+        "pair": 1,
+        "profile_sha256": "c817872c7afbd6411c77847ba1c5e9a1efe6783119a9a96d22b72c20d6251442",
+        "variant": "baseline",
+        "whole_hps": 3882.6463402940662
+      },
+      {
+        "active_hps": 4920.498392669226,
+        "elapsed_s": 2.3427812,
+        "hashes": 10240,
+        "pair": 1,
+        "profile_sha256": "98dabfd42dfe661bed6a30fc5cc4a97ef0324ad79284562b5e954d60b85e35e5",
+        "variant": "notification",
+        "whole_hps": 4370.873387578831
+      }
+    ]
+  },
+  "decision": "research candidate merits further evaluation; default unchanged",
+  "limitations": [
+    "The GPU runs used the same previously validated strict search helper and pinned oracle.",
+    "Only two short reversed pairs were measured. Time-based stops produce different completed nonce counts.",
+    "The stop-to-exit measurement includes process teardown and does not measure socket response latency.",
+    "The candidate is a separate loopback-only research binary. No default changed.",
+    "No public pool, system settings or unrelated services were modified."
+  ],
+  "profiles": [
+    {
+      "backend_minus_worker_s": 0.27058099999999996,
+      "elapsed_s": 2.3694154,
+      "gpu_event_s": 1.857347,
+      "hashes": 9088,
+      "profile": "0-baseline.json",
+      "searches": 18,
+      "sha256": "507defcca685e684263251dc6900ff4b688653514f3347c0ce10ed81fbfa0efa",
+      "stop_file_to_exit_us": 91780,
+      "worker_minus_gpu_event_s": 0.205465
+    },
+    {
+      "backend_minus_worker_s": 0.0064029999999997145,
+      "elapsed_s": 2.3279969,
+      "gpu_event_s": 2.080438,
+      "hashes": 10240,
+      "profile": "0-notification.json",
+      "searches": 20,
+      "sha256": "6a0f8737fc89a8d26fe3aa3b3fb67b1dc6a69774256916cec0def500f4f980cf",
+      "stop_file_to_exit_us": 60888,
+      "worker_minus_gpu_event_s": 0.2038660000000001
+    },
+    {
+      "backend_minus_worker_s": 0.26957200000000014,
+      "elapsed_s": 2.3736388,
+      "gpu_event_s": 1.872622,
+      "hashes": 9216,
+      "profile": "1-baseline.json",
+      "searches": 18,
+      "sha256": "c817872c7afbd6411c77847ba1c5e9a1efe6783119a9a96d22b72c20d6251442",
+      "stop_file_to_exit_us": 108735,
+      "worker_minus_gpu_event_s": 0.18891499999999994
+    },
+    {
+      "backend_minus_worker_s": 0.006404999999999994,
+      "elapsed_s": 2.3427812,
+      "gpu_event_s": 2.08109,
+      "hashes": 10240,
+      "profile": "1-notification.json",
+      "searches": 20,
+      "sha256": "98dabfd42dfe661bed6a30fc5cc4a97ef0324ad79284562b5e954d60b85e35e5",
+      "stop_file_to_exit_us": 61089,
+      "worker_minus_gpu_event_s": 0.2173149999999997
+    }
+  ],
+  "receipt_sha256": [
+    "266b075f31dbb44e1e6f42b79c8659aea2f0cb450f96098887705e7bf2a2f1f5",
+    "646c05e195ba1bfb2a0423b93a0c67bfa94d8e1be1fc68075872d8b11ceb9b82"
+  ],
+  "recovered_analysis_sha256": "aff8673be88f7d42b99a108fec402d1891fbc4003f7d436272b8b27c2d293984",
+  "runner_sha256": "b6a2ee0a7e2234f11c1cfbc7be72fa99c12b8355948b22aab5c4a865e85c3f80",
+  "schema_version": 1,
+  "scope": "RTX 3060 strict CUDA, two reversed short localhost pairs",
+  "temperature_range_c": [
+    32,
+    36
+  ],
+  "total_supervised_seconds": 75.64324570001918
+}
