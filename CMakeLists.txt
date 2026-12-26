@@ -12,6 +12,7 @@ option(PEPEPOW_ENABLE_PROCESS_TEST_HOOKS
   "Enable Windows process-containment fault injection for native tests" OFF)
 option(PEPEPOW_SESSION_WAIT_RESEARCH "Build the loopback-only completion-wait research miner" OFF)
 option(PEPEPOW_SESSION_SOCKET_EVENT_RESEARCH "Build the Windows loopback socket-event research miner" OFF)
+option(PEPEPOW_STAGE9_BATCH_RESEARCH "Build the Windows loopback fixed-batch research miner" OFF)
 set(PEPEPOW_REFERENCE_LIBRARY "" CACHE FILEPATH "Reviewed library exporting hoohashv110")
 set(PEPEPOW_CORE_SOURCE_DIR "" CACHE PATH "Pinned external PePe-core checkout root (not vendored)")
 set(PEPEPOW_CORE_EXPECTED_SHA "" CACHE STRING "Full 40-hex reviewed Core commit SHA (required with source checkout)")
@@ -35,6 +36,9 @@ if(PEPEPOW_SESSION_WAIT_RESEARCH AND NOT PEPEPOW_ENABLE_LIVE_POOL_MINER)
 endif()
 if(PEPEPOW_SESSION_SOCKET_EVENT_RESEARCH AND (NOT WIN32 OR NOT PEPEPOW_ENABLE_LIVE_POOL_MINER))
   message(FATAL_ERROR "Socket event research requires Windows and the native live miner build")
+endif()
+if(PEPEPOW_STAGE9_BATCH_RESEARCH AND (NOT WIN32 OR NOT PEPEPOW_ENABLE_LIVE_POOL_MINER))
+  message(FATAL_ERROR "Stage 9 batch research requires Windows and the native live miner build")
 endif()
 
 if(HARNESS_CONTRACT_TESTS_ONLY)
@@ -108,6 +112,16 @@ else()
 
   if(BUILD_TESTING)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_test(NAME stage9_acceptance_contract
+      COMMAND "${Python3_EXECUTABLE}" -B
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_stage9_acceptance_contract.py")
+    set_tests_properties(stage9_acceptance_contract PROPERTIES TIMEOUT 15)
+    if(PEPEPOW_STAGE9_BATCH_RESEARCH)
+      add_test(NAME stage9_batch_cli_isolation
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_stage9_batch_cli.py"
+          "$<TARGET_FILE:pepepow-live-miner>" "$<TARGET_FILE:pepepow-stage9-batch-research-miner>")
+      set_tests_properties(stage9_batch_cli_isolation PROPERTIES TIMEOUT 30)
+    endif()
     add_test(NAME host_batch_plan_model
       COMMAND "${Python3_EXECUTABLE}" -B -m unittest discover
         -s "${CMAKE_CURRENT_SOURCE_DIR}/tests" -p test_host_batch_plan.py)
@@ -231,6 +245,24 @@ if(PEPEPOW_NATIVE_STRATUM_SEARCH)
         target_compile_options(pepepow-session-wait-research-miner PRIVATE /W4 /WX)
       else()
         target_compile_options(pepepow-session-wait-research-miner PRIVATE -Wall -Wextra -Werror -pedantic)
+      endif()
+    endif()
+
+    if(PEPEPOW_STAGE9_BATCH_RESEARCH)
+      add_executable(pepepow-stage9-batch-research-miner
+        tools/offline_stratum_miner.cpp tools/cpu_benchmark.cpp
+        src/cuda_engine_ipc_process.cpp src/cuda_engine_ipc_session.cpp)
+      target_compile_features(pepepow-stage9-batch-research-miner PRIVATE cxx_std_20)
+      target_compile_definitions(pepepow-stage9-batch-research-miner PRIVATE
+        PEPEPOW_ENABLE_LIVE_POOL_MINER=1 PEPEPOW_ENABLE_CUDA_PROCESS_SEARCH=1
+        PEPEPOW_STAGE9_BATCH_RESEARCH=1)
+      target_include_directories(pepepow-stage9-batch-research-miner PRIVATE include)
+      target_link_libraries(pepepow-stage9-batch-research-miner PRIVATE
+        pepepow_core_reference OpenSSL::Crypto Threads::Threads ws2_32 psapi)
+      if(MSVC)
+        target_compile_options(pepepow-stage9-batch-research-miner PRIVATE /W4 /WX)
+      else()
+        target_compile_options(pepepow-stage9-batch-research-miner PRIVATE -Wall -Wextra -Werror -pedantic)
       endif()
     endif()
 

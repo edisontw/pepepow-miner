@@ -38,7 +38,7 @@ class PersistentCudaSearchEngine final : public ICudaSearchEngine {
     if (diagnostic) diagnostic->clear();
     if (timings) *timings = {};
     if (options_.engine.empty() || options_.cpu_oracle.empty() ||
-        options_.batch_size == 0U || options_.batch_size > 256U ||
+        options_.batch_size == 0U || options_.batch_size > persistent_cuda_batch_limit ||
         options_.cancellation_grace.count() < 0 || work.nonce_count == 0U ||
         static_cast<std::uint64_t>(work.nonce_count) >
             (std::uint64_t{1} << 32) - work.nonce_start) {

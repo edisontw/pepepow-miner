@@ -850,7 +850,11 @@ bool writeTranscript(const std::string &path, std::uint32_t count,
 }
 
 #if defined(PEPEPOW_CUDA_BOUNDED_SEARCH_ENGINE)
+#if defined(PEPEPOW_CUDA_STAGE9_BATCH_RESEARCH)
+constexpr std::uint32_t kMaximumSearchBatch = 1024U;
+#else
 constexpr std::uint32_t kMaximumSearchBatch = 256U;
+#endif
 constexpr std::uint64_t kNonceSpaceSize = std::uint64_t{1} << 32U;
 constexpr std::uint32_t kMaximumSearchTimeoutMs = 60000U;
 volatile std::sig_atomic_t g_search_cancel_requested = 0;
@@ -2434,6 +2438,9 @@ int main(int argc, char **argv) {
       std::string_view(argv[9]) != "--batch-size" ||
       !parseUint32(argv[10], batch_size) || batch_size == 0U ||
       batch_size > kMaximumSearchBatch ||
+#if defined(PEPEPOW_CUDA_STAGE9_BATCH_RESEARCH)
+      nonce_count > batch_size ||
+#endif
       std::string_view(argv[11]) != "--timeout-ms" ||
       !parseUint32(argv[12], timeout_ms) || timeout_ms == 0U ||
       timeout_ms > kMaximumSearchTimeoutMs ||

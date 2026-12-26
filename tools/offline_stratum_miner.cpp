@@ -400,7 +400,8 @@ bool parse_live_options(int argc, char** argv, Options& options) {
       saw_cuda_oracle = true;
     } else if (name == "--cuda-batch-size") {
       if (saw_cuda_batch || !decimal(value, options.cuda_batch_size) ||
-          options.cuda_batch_size == 0 || options.cuda_batch_size > 256) return false;
+          options.cuda_batch_size == 0 ||
+          options.cuda_batch_size > pepepow::persistent_cuda_batch_limit) return false;
       saw_cuda_batch = true;
     } else if (name == "--cuda-engine-mode") {
       if (saw_cuda_engine_mode || (value != "one-shot" && value != "persistent"))
@@ -455,6 +456,7 @@ bool parse_live_options(int argc, char** argv, Options& options) {
   if (options.cuda_device != (saw_cuda_engine && saw_cuda_oracle) ||
       saw_cuda_engine != saw_cuda_oracle) return false;
   if (options.cuda_device) {
+    if (options.cuda_batch_size > 256U && options.cuda_engine_mode != "persistent") return false;
     std::error_code engine_error;
     std::error_code oracle_error;
     if (!std::filesystem::is_regular_file(options.cuda_engine, engine_error) ||
@@ -480,6 +482,10 @@ bool parse_live_options(int argc, char** argv, Options& options) {
       (options.fallback_endpoint && options.fallback_endpoint->host != "127.0.0.1"))) return false;
 #ifdef PEPEPOW_SESSION_WAIT_RESEARCH
   // This binary is for isolated loopback research only.
+  if (!options.endpoint || options.endpoint->host != "127.0.0.1" ||
+      (options.fallback_endpoint && options.fallback_endpoint->host != "127.0.0.1")) return false;
+#endif
+#ifdef PEPEPOW_STAGE9_BATCH_RESEARCH
   if (!options.endpoint || options.endpoint->host != "127.0.0.1" ||
       (options.fallback_endpoint && options.fallback_endpoint->host != "127.0.0.1")) return false;
 #endif

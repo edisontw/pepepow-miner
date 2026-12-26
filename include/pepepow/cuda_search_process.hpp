@@ -32,6 +32,12 @@
 #endif
 
 namespace pepepow {
+#ifdef PEPEPOW_STAGE9_BATCH_RESEARCH
+// Only the separate loopback research miner accepts larger physical batches.
+inline constexpr std::uint32_t persistent_cuda_batch_limit = 1024U;
+#else
+inline constexpr std::uint32_t persistent_cuda_batch_limit = 256U;
+#endif
 namespace detail {
 
 class CudaSearchTempDirectory {

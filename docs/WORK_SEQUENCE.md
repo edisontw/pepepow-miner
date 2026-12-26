@@ -313,7 +313,13 @@ intervals can overlap device work and do not measure GPU idle time directly.
    fixed-size cancellation data exists.
 
 The model establishes no throughput gain. Physical batches above 256 require
-separate buffer, IPC and cancellation review. No CUDA code or default changed.
+separate buffer, IPC and cancellation review. The separate Stage 9 research
+miner and strict helper now permit up to 1024 physical nonces. Both are opt-in
+build targets, the miner is restricted to literal loopback, and the production
+limit remains 256. The existing allocation sizes follow the requested capacity.
+Cancellation is checked at physical boundaries, so larger batches require
+measured cancellation and replacement latency before any promotion. The
+strict kernel and its floating-point flags are unchanged.
 
 #### Kernel research
 
@@ -329,13 +335,18 @@ does not establish occupancy or a speedup. Stage 4 counters remain unavailable
 and can be collected independently. Q28 stays research-only and Q22/Q24 stay
 paused. Stage 7 remains NO-GO.
 
-#### Proposed consolidated GPU acceptance
+#### Consolidated GPU acceptance
 
 Request one Owner-approved local-only window of at most 600 seconds including
 preflight. Allocate 30 seconds to idle sampling, up to 90 to full-digest parity
 and setup, 120 to two reversed 10-second pairs for each ready batch size,
 120 to two 60-second stability runs, 90 to dense updates and cancellation,
-and 150 to teardown and bounded overhead. Skip unimplemented candidates and
+and 150 to teardown and bounded overhead. The [acceptance supervisor](../tools/research/gpu_stage9_acceptance.py)
+compares poll and event at 256, then compares event 512 and 1024 independently
+against event 256. It uses the same 1024-nonce logical window for each profile.
+The [batch parity check](../tools/research/stage9_batch_parity.py) compares
+10,000 full digests per larger batch size across two templates and nonce
+boundaries. Skip unimplemented candidates and
 stop at the overall deadline. Require 10,000 full digests per changed kernel
 against the pinned Core/OpenLibm oracle before throughput comparisons. Test
 the formal opt-in and poll with identical strict engine, headers and settings.

@@ -42,6 +42,8 @@ set(PEPEPOW_CUDA_STAGE8_DIGEST_THREADS "128" CACHE STRING
   "Stage 8 digest kernel block size (64, 128, or 256)")
 option(PEPEPOW_CUDA_BOUNDED_SEARCH_TESTS
   "Build the opt-in bounded CUDA nonce search engine and Core candidate-recheck contract" OFF)
+option(PEPEPOW_CUDA_STAGE9_BATCH_RESEARCH
+  "Build a separate strict persistent helper for fixed-batch research" OFF)
 option(PEPEPOW_CUDA_RESOURCE_FAILURE_TESTS
   "Inject bounded CUDA allocation/event failures in the test-only search helper" OFF)
 set(PEPEPOW_CPU_ORACLE "" CACHE FILEPATH
@@ -467,6 +469,25 @@ if(PEPEPOW_CUDA_TRANSFORM_DIAGNOSTICS)
         CUDA_ARCHITECTURES "${PEPEPOW_CUDA_TEST_ARCHITECTURE}")
       add_dependencies(pepepow-cuda-hoohash-search
         pepepow-hoohash-digest-core-oracle-build)
+
+      if(PEPEPOW_CUDA_STAGE9_BATCH_RESEARCH)
+        add_executable(pepepow-cuda-hoohash-search-stage9-batch cuda_hoohash_digest_stage.cu)
+        configure_cuda_probe_target(pepepow-cuda-hoohash-search-stage9-batch)
+        target_include_directories(pepepow-cuda-hoohash-search-stage9-batch PRIVATE
+          "${CMAKE_CURRENT_SOURCE_DIR}/../../include")
+        target_compile_definitions(pepepow-cuda-hoohash-search-stage9-batch PRIVATE
+          PEPEPOW_CUDA_BOUNDED_SEARCH_ENGINE=1 PEPEPOW_CUDA_STAGE9_BATCH_RESEARCH=1
+          "PEPEPOW_CUDA_BUILD_ID=\"${_pepepow_cuda_build_id}-stage9-batch\"")
+        target_compile_options(pepepow-cuda-hoohash-search-stage9-batch PRIVATE
+          "$<$<COMPILE_LANGUAGE:CUDA>:--fmad=false>"
+          "$<$<COMPILE_LANGUAGE:CUDA>:--ftz=false>"
+          "$<$<COMPILE_LANGUAGE:CUDA>:--prec-div=true>"
+          "$<$<COMPILE_LANGUAGE:CUDA>:--prec-sqrt=true>")
+        set_target_properties(pepepow-cuda-hoohash-search-stage9-batch PROPERTIES
+          CUDA_ARCHITECTURES "${PEPEPOW_CUDA_TEST_ARCHITECTURE}")
+        add_dependencies(pepepow-cuda-hoohash-search-stage9-batch
+          pepepow-hoohash-digest-core-oracle-build)
+      endif()
 
       if(PEPEPOW_CUDA_EXACT_LUT_SEARCH_TESTS)
         file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/cuda_hoohash_digest_stage.cu"

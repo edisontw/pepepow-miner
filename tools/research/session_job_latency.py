@@ -4,6 +4,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import queue
 import socket
@@ -20,7 +21,7 @@ from profile_loopback_mining import cuda_engine_arguments, read_line, write_line
 
 
 def run(miner, device, batch, engine, oracle, directory, updates=6,
-        burst_size=1, interval_ms=100, burst_gap_ms=0):
+        burst_size=1, interval_ms=100, burst_gap_ms=0, socket_wait='poll'):
     events = queue.Queue(maxsize=10000)
     observations = []
     errors = []
@@ -36,6 +37,8 @@ def run(miner, device, batch, engine, oracle, directory, updates=6,
             command = [str(miner), '--mine', '--endpoint', f'stratum+tcp://127.0.0.1:{port}',
                        '--login', 'local-latency.worker', '--extranonce2', '00000001', '--mode', 'POOL',
                        '--threads', '1', '--continuous', '--batch-size', '100000', '--stop-file', str(stop)]
+            if socket_wait != 'poll':
+                command.extend(('--socket-wait', socket_wait))
             if device == 'cuda':
                 command.extend(cuda_engine_arguments(engine, oracle, batch, 'persistent', None,
                                                      windows=sys.platform == 'win32'))
@@ -46,6 +49,10 @@ def run(miner, device, batch, engine, oracle, directory, updates=6,
                 try:
                     for line in process.stdout:
                         event = json.loads(line)
+                        if event.get('event') in ('candidate', 'submit_sent'):
+                            signal = os.environ.get('PEPEPOW_STAGE9_STOP_SIGNAL')
+                            if signal:
+                                Path(signal).write_text(str(event.get('event')), encoding='utf-8')
                         events.put_nowait((time.monotonic_ns(), event))
                 except (ValueError, queue.Full) as error:
                     errors.append(str(error))
@@ -165,7 +172,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--miner', type=Path, required=True)
     parser.add_argument('--device', choices=('cpu', 'cuda'), required=True)
-    parser.add_argument('--batch', type=int, choices=(64, 128, 256), default=128)
+    parser.add_argument('--batch', type=int, choices=(64, 128, 256, 512, 1024), default=128)
+    parser.add_argument('--stage9-batch-research', action='store_true')
+    parser.add_argument('--socket-wait', choices=('poll', 'event'), default='poll')
     parser.add_argument('--updates', type=int, default=6)
     parser.add_argument('--burst-size', type=int, default=1)
     parser.add_argument('--interval-ms', type=int, default=100)
@@ -175,6 +184,8 @@ def main():
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--owner-approved', action='store_true')
     args = parser.parse_args()
+    if args.batch > 256 and not (args.stage9_batch_research and args.device == 'cuda'):
+        parser.error('Larger batches require explicit Stage 9 CUDA research')
     if not 1 <= args.updates <= 200 or not 1 <= args.burst_size <= 8:
         parser.error('--updates must be in 1..200 and --burst-size in 1..8')
     if not 0 <= args.interval_ms <= 1000 or not 0 <= args.burst_gap_ms <= 50:
@@ -191,7 +202,7 @@ def main():
         result = run(args.miner.resolve(), args.device, args.batch,
                      args.engine.resolve() if args.engine else None,
                      args.oracle.resolve() if args.oracle else None, output.parent, args.updates,
-                     args.burst_size, args.interval_ms, args.burst_gap_ms)
+                     args.burst_size, args.interval_ms, args.burst_gap_ms, args.socket_wait)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         result = {'status': 'failed', 'reason': str(error)}
     with output.open('x', encoding='utf-8') as stream:
