@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+import subprocess
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools/research'))
 from gpu_stage9_acceptance import FOCUSED_PAIRS, FOCUSED_LIMIT, PAIRS, VARIANTS, schedule
@@ -61,7 +62,7 @@ class Stage9Contract(unittest.TestCase):
             return hashlib.sha256(nonce.to_bytes(4, 'little')).digest()
 
         class Process:
-            stdin = stdout = object()
+            stdin = stdout = None
             returncode = None
 
             def poll(self):
@@ -111,6 +112,26 @@ class Stage9Contract(unittest.TestCase):
             probe.run(Path('fake-engine'), Path('fake-oracle'), Path(directory) / 'probe')
         self.assertEqual(batches, [512, 1024])
         self.assertFalse(pending)
+
+    def test_persistent_probe_over_real_cpu_process_pipes(self):
+        fixture = Path(__file__).with_name('stage9_cpu_protocol_helper.py').resolve()
+        popen = subprocess.Popen
+
+        def launch(command, **kwargs):
+            return popen([sys.executable, '-B', str(fixture), *command[1:]], **kwargs)
+
+        def oracle(_, header, start, count, folder):
+            return [hashlib.sha256(n.to_bytes(4, 'little')).digest() for n in range(start, start + count)]
+
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(probe.subprocess, 'Popen', side_effect=launch), \
+                patch.object(probe, 'oracle_digests', side_effect=oracle):
+            output = Path(directory) / 'probe'
+            probe.run(fixture, fixture, output)
+            import json
+            report = json.loads((output / 'summary.json').read_text(encoding='utf-8'))
+            self.assertEqual([c['batch'] for c in report['cases']], [512, 1024])
+            self.assertTrue(all(c['cancelled'] and c['shutdown'] for c in report['cases']))
 
     def test_last_digest_byte_and_missing_nonce_are_rejected(self):
         expected = [hashlib.sha256(bytes([i])).digest() for i in range(2)]

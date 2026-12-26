@@ -41,10 +41,14 @@ def run(engine, oracle, output):
         if any(d == bytes(32) for d in expected):
             raise ValueError('Unexpected zero digest in reference range')
         log = (folder / 'helper.log').open('xb')
-        process = subprocess.Popen([str(engine), '--persistent-stdio', '--batch-size', str(batch),
-                                    '--cpu-oracle', str(oracle), '--timing-telemetry'],
-                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                   stderr=log, bufsize=0)
+        try:
+            process = subprocess.Popen([str(engine), '--persistent-stdio', '--batch-size', str(batch),
+                                        '--cpu-oracle', str(oracle), '--timing-telemetry'],
+                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                       stderr=log, bufsize=0)
+        except BaseException:
+            log.close()
+            raise
         messages = queue.Queue()
         reader = threading.Thread(target=output_reader, args=(process, messages), daemon=True)
         reader.start()
@@ -81,6 +85,12 @@ def run(engine, oracle, output):
                 process.kill()
                 process.wait(timeout=5)
             reader.join(timeout=2)
+            for stream in (process.stdin, process.stdout):
+                if stream:
+                    try:
+                        stream.close()
+                    except OSError:
+                        pass
             log.close()
     (output / 'summary.json').write_text(json.dumps({'status': 'pass', 'cases': results,
         'engine_sha256': sha256(engine), 'oracle_sha256': sha256(oracle)}, indent=2) + '\n', encoding='utf-8')

@@ -377,7 +377,9 @@ larger batches remain research-only. Stage 7 remains NO-GO.
 
 The [focused supervisor](../tools/research/gpu_stage9_acceptance.py) reuses the
 recorded one-shot parity evidence and checks the repaired persistent path with
-the [protocol probe](../tools/research/stage9_persistent_probe.py). It compares
+the [protocol probe](../tools/research/stage9_persistent_probe.py). CPU tests
+exercise the probe over real subprocess pipes with a synthetic helper, including
+cancel and shutdown. The supervisor compares
 512 and 1024 independently against the same research helper at 256, with two
 reversed 10-second pairs each, followed by 60-second runs and dense updates.
 The total window is at most 450 seconds including the 30-second idle preflight.
