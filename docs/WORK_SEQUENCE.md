@@ -224,3 +224,54 @@ completed two reversed 60-second pairs and 100 burst rounds per miner.
 The median whole-session gain was +24.77% with comparable observed burst
 latency. An opt-in integration review is warranted. Production stability and
 default selection remain unverified.
+
+#### Socket-event opt-in review and PR #91 summary
+
+The Windows research target registers `FD_READ | FD_CLOSE` after handshake on
+the session's nonblocking, single-reader socket. The worker signals completion.
+The session thread owns reads and job-generation checks. It cancels the worker
+when needed and joins it before destroying the wait object. The wait unregisters events and
+closes its handles before the caller closes the socket. Reconnect creates a new
+socket and wait object. A failed registration or reset fails the research session
+closed. A socket error or incomplete frame follows the existing disconnect path.
+The one-millisecond timeout also bounds observation of a failed completion signal.
+Partial frame reads can still occupy the session thread until the existing frame
+deadline or stop request, so this is not a hard cancellation latency guarantee.
+See [Microsoft's WSAEventSelect documentation](https://learn.microsoft.com/en-us/windows/desktop/api/winsock2/nf-winsock2-wsaeventselect)
+for nonblocking mode and notification reenabling semantics.
+
+The minimum reversible integration proposal is to retain the current production
+`socket_ready(socket, 1)` path and add an explicitly selected Windows wait
+strategy at the same search-loop boundary. Keep the existing single reader,
+generation checks, cancellation and join ordering. Scope the event object to
+one connected socket and destroy it before close. If initialization fails, report
+the reason and use the existing wait path only after successful cleanup. Treat
+runtime socket errors as transport failures. Keep Linux on the existing path.
+The Winsock event implementation has no Linux validation. The existing separate
+research target remains default-off and rejects non-127.0.0.1 primary and fallback
+hosts before connection. No production selection, network scope or UI was added.
+Any later production opt-in requires separate authorization and validation.
+
+For the PR review description, separate the two results. The Stage 8 reduction
+outline used 63 versus 80 compiler-reported registers, but lost to LUT in both
+isolated digest pairs and changed whole-session throughput by −1.18% versus
+strict. The socket-event change leaves the kernel unchanged. Two reversed
+60-second batch-256 pairs reported +24.77% median whole-session gain and −0.26%
+active-search change. Backend-minus-worker time fell from 15.82–15.96 ms to
+0.32–0.33 ms per search. Each variant completed 100 local burst rounds with no
+observed stale submission. These are bounded localhost measurements and do not
+establish production stability or pool throughput. See the
+[Stage 8 report](VALIDATION_EVIDENCE/G4/gpu-stage8-20261225.md) and
+[socket-event evidence](VALIDATION_EVIDENCE/G4/socket-event-stability-gpu-20261225.md).
+
+The CPU-only review added a compile-time guard, accurate research help and CLI
+isolation checks. Native Windows tests passed for completion, read notification,
+previously consumed data and graceful peer close. Local CPU checks also passed
+three burst replacements, subscribe/authorize failures, two reconnect accounting
+cases and cooperative stop. The test results apply to the reviewed source and
+do not replace hardware validation. Next acceptance requires explicit opt-in
+selection and observable setup fallback, Windows failure-injection and integration
+tests for reconnect and shutdown, Linux baseline regression tests, and separately
+approved longer GPU validation. Stage 4.1 counters remain unmeasured, Stage 7
+remains NO-GO, Q28 remains research-only, and Q22/Q24 remain paused.
+See the [R08 provenance review](RESEARCH_LEDGER.md#r08-stacked-draft-provenance-review).

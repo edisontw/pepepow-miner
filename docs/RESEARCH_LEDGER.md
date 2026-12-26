@@ -85,3 +85,32 @@ Compared reports with [ADR-0001](adr/0001-persistent-cuda-engine.md), current/pr
 PR #63 exact head 2bd2d1454dd7f22baf22dc633e366cfe04cfd4e5 passed 20/20 focused Python tests on Windows 11/Python 3.13.17. Exact-head Actions run [46425084146](https://github.com/edisontw/pepepow-miner/actions/runs/46425084146) passed on Windows Server 2022 and Ubuntu 24.04, and Codex review reported no major issues. This verifies the Python protocol reference only; no C++ transport, CUDA engine or physical-GPU comparison was run. These checks were not rerun for this documentation update.
 
 The WSL 24-hour localhost CPU soak remains independent and pending its one-shot verifier; it was not polled or restarted for this review. After CPU isolation is no longer needed, run the focused Windows GUI process-tree tests, then the deterministic submit-latency fixture. Start the C++ transport/interface prototype after P0 lifecycle and mock IPC contracts pass applicable review and focused tests.
+
+## R08 stacked draft provenance review
+
+The local refs for [#87](https://github.com/edisontw/pepepow-miner/pull/87) and
+[#88](https://github.com/edisontw/pepepow-miner/pull/88) resolve to
+`604531882d615cd3a7bc260bc6e9fa9a269501a1` and
+`d41db20a67ddb5861c33f5a07fbb4ccc67cf6d66`. The former is an ancestor of the
+latter. Both diverge from current main. Preserve both refs and their original
+evidence. Do not merge the stack or delete its branches as a cleanup shortcut.
+
+The following is a proposed selective transfer, with no data copied in this
+review. Paths below are relative to the #88 tree under
+[`docs/research/evidence/r08`](https://github.com/edisontw/pepepow-miner/tree/d41db20a67ddb5861c33f5a07fbb4ccc67cf6d66/docs/research/evidence/r08).
+
+| Category | Provenance and proposed handling |
+| --- | --- |
+| Original CPU packages | `original-packages/round1` and `round2` retain supplied source, CSVs, logs and checksum lists. Keep originals in #87 with `IMPORT_AND_LICENSE_NOTES.md`. Transfer only a source pointer, package checksums and selected failure fixtures when needed. Review redistribution before copying source. |
+| Independent oracle | `independent-oracle-parity-2026-12-10.md`, `p0/pinned-oracle-parity.json` and `p0/build-link-evidence.txt` identify Core `bc08108ceccd957c79040dc7fedc1d56d8d47f97` and OpenLibm `9fbeafcd4f1b6ef6aa3946c1c8faead50f38a94d`. Preserve the independent build/link identity and per-header transcript hashes. Compare with the existing pinned oracle before adopting any small KAT; a system-libm mirror is not an independent oracle. |
+| Frozen million-case corpus | `million-nonce-precision-2026-12-11` contains the template CSV, manifest, summaries, mismatch and edge-case records. Preserve schedule SHA-256 `6845c2952ffb5f666814ecc2f8bf380a2785b2a4be418a60bdf4c5c8399ce821`; reuse the generator and manifest only if a later experiment needs this corpus. Keep large transcripts at the source ref. |
+| GPU study | The #88 delta adds `cuda-sm86-mixed-precision-2026-12-11`, two R08 tools and a benchmark test, and changes shared CUDA/CMake files. Review only isolated research changes against current strict/LUT code. Preserve Q22/Q24 failures as historical evidence and keep both paused. Q28 remains research-only. Do not cherry-pick shared CUDA changes wholesale. |
+| Artifact identity | Retain per-run executable, source, compiler, oracle and corpus hashes alongside each result. The #88 README's local audit maps the retained FP64 million report to executable `3a3779a1beeefb45339a4f0d01783a0169bfbaafe68605cad90d7eeae984265f` and oracle `c0ca96c381a6224bf067e3617df75c3b4fca7477465901566e4a99c826fb556c`. The listed `4d50675e0f9c1cb65f7353e7ec080153593175f607da7cb7ce27b2aab7a2e61c` remains unreconciled. Later summary-time hashes do not prove the bytes used by every repetition. Keep these identities separate and require pre/post-run hashes for new measurements. |
+
+The local Git tree comparison found 78 #87 R08 evidence paths and three R08
+tools, with no identical Git blobs anywhere in the current tree. The #88
+evidence/tool delta adds five paths. This is a byte-identity check only.
+Before transferring anything, compare source pins, corpus schedule, purpose
+and existing results for semantic overlap. Record source commit, path, blob
+and SHA-256 for each selected artifact, link the original, and preserve
+exceptions and unresolved identities. No historical research was rerun.
