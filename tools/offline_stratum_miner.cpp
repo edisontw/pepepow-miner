@@ -18,6 +18,9 @@
 #endif
 #include "pepepow/socket_search_wait.hpp"
 #endif
+#if defined(PEPEPOW_ENABLE_LIVE_POOL_MINER) && !defined(PEPEPOW_SESSION_WAIT_RESEARCH)
+#include "pepepow/session_socket_wait.hpp"
+#endif
 
 #include <atomic>
 #include <algorithm>
@@ -128,6 +131,7 @@ struct Options {
   bool live_pool = false;
   bool continuous = false;
   bool cuda_device = false;
+  bool socket_event_wait = false;
   std::string_view cuda_engine_mode = "one-shot";
   std::uint32_t max_runtime_seconds = 0;
   std::uint32_t submit_interval_ms = 250;
@@ -298,6 +302,9 @@ bool parse_live_options(int argc, char** argv, Options& options) {
   bool saw_batch = false;
   bool saw_submit_interval = false;
   bool saw_stop_file = false;
+#ifndef PEPEPOW_SESSION_WAIT_RESEARCH
+  bool saw_socket_wait = false;
+#endif
 #ifdef PEPEPOW_ENABLE_CUDA_PROCESS_SEARCH
   bool saw_device = false;
   bool saw_cuda_engine = false;
@@ -367,6 +374,12 @@ bool parse_live_options(int argc, char** argv, Options& options) {
       if (saw_mode || (value != "POOL" && value != "SOLO")) return false;
       options.mode = value;
       saw_mode = true;
+#ifndef PEPEPOW_SESSION_WAIT_RESEARCH
+    } else if (name == "--socket-wait") {
+      if (saw_socket_wait || (value != "poll" && value != "event")) return false;
+      options.socket_event_wait = value == "event";
+      saw_socket_wait = true;
+#endif
     } else if (name == "--stop-file") {
       if (saw_stop_file || value.empty()) return false;
       options.stop_file = path_from_cli(value);
@@ -462,6 +475,9 @@ bool parse_live_options(int argc, char** argv, Options& options) {
   if (options.fallback_endpoint && options.endpoint &&
       options.fallback_endpoint->host == options.endpoint->host &&
       options.fallback_endpoint->port == options.endpoint->port) return false;
+  // Event mode remains confined to local validation until separately approved.
+  if (options.socket_event_wait && (!options.endpoint || options.endpoint->host != "127.0.0.1" ||
+      (options.fallback_endpoint && options.fallback_endpoint->host != "127.0.0.1"))) return false;
 #ifdef PEPEPOW_SESSION_WAIT_RESEARCH
   // This binary is for isolated loopback research only.
   if (!options.endpoint || options.endpoint->host != "127.0.0.1" ||
@@ -783,6 +799,16 @@ int mine_session(Socket socket, OfflineStratumController& controller,
     std::cerr << "Could not register the research socket wait\n";
     return 1;
   }
+#elif defined(PEPEPOW_ENABLE_LIVE_POOL_MINER) && !defined(PEPEPOW_SESSION_WAIT_RESEARCH)
+  pepepow::SessionSocketWait socket_wait(socket, options.socket_event_wait);
+  const auto report_wait_failure = [&] {
+    if (const auto failure = socket_wait.take_failure()) {
+      event("socket_wait_fallback", "\"requested\":\"event\",\"selected\":\"poll\",\"stage\":\"" +
+            std::string(failure->stage) + "\",\"error_code\":" + std::to_string(failure->code));
+    }
+  };
+  report_wait_failure();
+  bool wait_selection_reported = false;
 #endif
   int exit_code = 1;
   std::optional<std::uint64_t> attempted_job_generation;
@@ -907,6 +933,17 @@ int mine_session(Socket socket, OfflineStratumController& controller,
     }
 #elif defined(PEPEPOW_SESSION_WAIT_RESEARCH)
     pepepow::SearchCompletion completion;
+#elif defined(PEPEPOW_ENABLE_LIVE_POOL_MINER)
+    if (!socket_wait.begin()) {
+      std::cerr << "Could not unregister the socket event safely\n";
+      failed = true;
+      break;
+    }
+    report_wait_failure();
+    if (!wait_selection_reported && socket_wait.using_event()) {
+      event("socket_wait_selected", "\"selected\":\"event\"");
+      wait_selection_reported = true;
+    }
 #else
     std::atomic_bool finished{false};
 #endif
@@ -961,6 +998,8 @@ int mine_session(Socket socket, OfflineStratumController& controller,
       socket_wait.finish();
 #elif defined(PEPEPOW_SESSION_WAIT_RESEARCH)
       completion.finish();
+#elif defined(PEPEPOW_ENABLE_LIVE_POOL_MINER)
+      socket_wait.finish();
 #else
       finished.store(true, std::memory_order_release);
 #endif
@@ -977,6 +1016,8 @@ int mine_session(Socket socket, OfflineStratumController& controller,
     while (!socket_wait.finished() &&
 #elif defined(PEPEPOW_SESSION_WAIT_RESEARCH)
     while (!completion.finished() &&
+#elif defined(PEPEPOW_ENABLE_LIVE_POOL_MINER)
+    while (!socket_wait.finished() &&
 #else
     while (!finished.load(std::memory_order_acquire) &&
 #endif
@@ -986,6 +1027,8 @@ int mine_session(Socket socket, OfflineStratumController& controller,
       const auto ready = socket_wait.wait();
 #elif defined(PEPEPOW_SESSION_WAIT_RESEARCH)
       const auto ready = socket_ready(socket, 0);
+#elif defined(PEPEPOW_ENABLE_LIVE_POOL_MINER)
+      const auto ready = socket_wait.wait();
 #else
       const auto ready = socket_ready(socket, 1);
 #endif
@@ -1833,6 +1876,10 @@ int main(int argc, char** argv) {
                  "Creating the --stop-file path requests a graceful session stop; the miner does not delete it.\n"
                  "The public endpoint is contacted only with the explicit --mine command.\n";
 #endif
+#endif
+#ifndef PEPEPOW_SESSION_WAIT_RESEARCH
+    std::cout << "      [--socket-wait poll|event] (default poll; event requires 127.0.0.1)\n"
+                 "Event mode uses Windows socket events and falls back to poll if unavailable.\n";
 #endif
 #endif
     return 0;

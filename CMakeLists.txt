@@ -108,6 +108,35 @@ else()
 
   if(BUILD_TESTING)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_test(NAME host_batch_plan_model
+      COMMAND "${Python3_EXECUTABLE}" -B -m unittest discover
+        -s "${CMAKE_CURRENT_SOURCE_DIR}/tests" -p test_host_batch_plan.py)
+    set_tests_properties(host_batch_plan_model PROPERTIES TIMEOUT 15)
+    if(PEPEPOW_ENABLE_LIVE_POOL_MINER)
+      if(WIN32)
+        add_executable(pepepow-socket-wait-fault-test-miner
+          tools/offline_stratum_miner.cpp tools/cpu_benchmark.cpp)
+        target_compile_features(pepepow-socket-wait-fault-test-miner PRIVATE cxx_std_20)
+        target_compile_definitions(pepepow-socket-wait-fault-test-miner PRIVATE
+          PEPEPOW_ENABLE_LIVE_POOL_MINER=1 PEPEPOW_SOCKET_WAIT_TEST_HOOKS=1)
+        target_include_directories(pepepow-socket-wait-fault-test-miner PRIVATE include)
+        target_link_libraries(pepepow-socket-wait-fault-test-miner PRIVATE
+          pepepow_core_reference OpenSSL::Crypto Threads::Threads ws2_32 psapi)
+        if(MSVC)
+          target_compile_options(pepepow-socket-wait-fault-test-miner PRIVATE /W4 /WX)
+        else()
+          target_compile_options(pepepow-socket-wait-fault-test-miner PRIVATE -Wall -Wextra -Werror -pedantic)
+        endif()
+        set(socket_wait_fault_binary "$<TARGET_FILE:pepepow-socket-wait-fault-test-miner>")
+      else()
+        set(socket_wait_fault_binary "none")
+      endif()
+      add_test(NAME socket_wait_optin_loopback
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_socket_wait_optin.py"
+          "$<TARGET_FILE:pepepow-live-cpu-miner>" "${socket_wait_fault_binary}"
+          "${CMAKE_CURRENT_BINARY_DIR}")
+      set_tests_properties(socket_wait_optin_loopback PROPERTIES TIMEOUT 90)
+    endif()
     add_executable(test_cpu_worker_pool tests/test_cpu_worker_pool.cpp)
     target_compile_features(test_cpu_worker_pool PRIVATE cxx_std_20)
     target_include_directories(test_cpu_worker_pool PRIVATE include)

@@ -4,31 +4,50 @@
 #include "pepepow/stratum_socket_io.hpp"
 
 #include <atomic>
+#ifdef PEPEPOW_SOCKET_WAIT_TEST_HOOKS
+#include <cstdlib>
+#include <string_view>
+#endif
 
 namespace pepepow {
 
-// Windows research wait. The socket must already be nonblocking and must have
+// The socket must already be nonblocking and must have
 // a single reader. The owner joins the worker before resetting or destroying it.
 class SocketSearchWait {
  public:
   explicit SocketSearchWait(socket_io::Socket socket) : socket_(socket) {
+    if (injected_failure("create_completion")) return;
     completed_ = WSACreateEvent();
+    if (completed_ == WSA_INVALID_EVENT) { fail("create_completion"); return; }
+    if (injected_failure("create_read")) return;
     readable_ = WSACreateEvent();
-    if (completed_ != WSA_INVALID_EVENT && readable_ != WSA_INVALID_EVENT &&
-        WSAEventSelect(socket_, readable_, FD_READ | FD_CLOSE) == 0) registered_ = true;
+    if (readable_ == WSA_INVALID_EVENT) { fail("create_read"); return; }
+    if (injected_failure("register")) return;
+    if (WSAEventSelect(socket_, readable_, FD_READ | FD_CLOSE) != 0) { fail("register"); return; }
+    registered_ = true;
   }
   SocketSearchWait(const SocketSearchWait&) = delete;
   SocketSearchWait& operator=(const SocketSearchWait&) = delete;
   ~SocketSearchWait() {
-    if (registered_) WSAEventSelect(socket_, nullptr, 0);
+    detach();
     if (completed_ != WSA_INVALID_EVENT) WSACloseEvent(completed_);
     if (readable_ != WSA_INVALID_EVENT) WSACloseEvent(readable_);
   }
 
   bool valid() const { return registered_; }
+  const char* failure_stage() const { return failure_stage_; }
+  int failure_code() const { return failure_code_; }
+  bool detach() {
+    if (!registered_) return true;
+    if (WSAEventSelect(socket_, nullptr, 0) != 0) { fail("unregister"); return false; }
+    registered_ = false;
+    return true;
+  }
   bool begin() {
     finished_.store(false, std::memory_order_relaxed);
-    return registered_ && WSAResetEvent(completed_);
+    if (!registered_ || injected_failure("reset")) return false;
+    if (!WSAResetEvent(completed_)) { fail("reset"); return false; }
+    return true;
   }
   bool finished() const { return finished_.load(std::memory_order_acquire); }
   void finish() {
@@ -51,10 +70,26 @@ class SocketSearchWait {
   }
 
  private:
+  void fail(const char* stage) { failure_stage_ = stage; failure_code_ = WSAGetLastError(); }
+  bool injected_failure(const char* stage) {
+#ifdef PEPEPOW_SOCKET_WAIT_TEST_HOOKS
+    const char* requested = std::getenv("PEPEPOW_TEST_SOCKET_WAIT_FAIL");
+    if (requested && std::string_view(requested) == stage) {
+      failure_stage_ = stage;
+      failure_code_ = WSAENOBUFS;
+      return true;
+    }
+#else
+    (void)stage;
+#endif
+    return false;
+  }
   socket_io::Socket socket_;
   WSAEVENT completed_ = WSA_INVALID_EVENT, readable_ = WSA_INVALID_EVENT;
   std::atomic_bool finished_{false};
   bool registered_ = false;
+  const char* failure_stage_ = "none";
+  int failure_code_ = 0;
 };
 
 }  // namespace pepepow

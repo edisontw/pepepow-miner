@@ -1,7 +1,10 @@
-#include "pepepow/socket_search_wait.hpp"
+#include "pepepow/session_socket_wait.hpp"
 
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <thread>
+#include <windows.h>
 
 using namespace pepepow::socket_io;
 using namespace std::chrono_literals;
@@ -54,6 +57,10 @@ int main() {
       status = 11;
     for (int i = 0; i < 3; ++i)
       if (wait.wait() != Readiness::Timeout) status = 12;
+    const auto idle_started = Clock::now();
+    for (int i = 0; i < 32; ++i)
+      if (wait.wait() != Readiness::Timeout) status = 20;
+    if (Clock::now() - idle_started < 10ms) status = 21;
     // A graceful peer close must wake the waiter and remain observable.
     close_socket(peer);
     peer = invalid_socket;
@@ -62,6 +69,27 @@ int main() {
     while (closed == Readiness::Timeout && Clock::now() < close_deadline) closed = wait.wait();
     if (closed != Readiness::Ready || recv(reader, &byte, 1, 0) != 0) status = 13;
   }
+  // Warm Winsock before checking process handle counts across repeated cleanup.
+  {
+    pepepow::SocketSearchWait warm(reader);
+    if (!warm.valid() || !warm.begin()) status = 14;
+  }
+  DWORD before = 0, after = 0;
+  if (!GetProcessHandleCount(GetCurrentProcess(), &before)) status = 15;
+  for (const char* fault : {"", "create_completion", "create_read", "register", "reset"}) {
+    if (_putenv_s("PEPEPOW_TEST_SOCKET_WAIT_FAIL", fault)) { status = 16; break; }
+    for (int i = 0; i < 128; ++i) {
+      pepepow::SessionSocketWait wait(reader, true);
+      if (!wait.begin()) { status = 17; break; }
+      if (wait.using_event() != (*fault == '\0')) {
+        std::fprintf(stderr, "Unexpected backend for fault '%s'\n", fault);
+        status = 18;
+        break;
+      }
+    }
+  }
+  _putenv_s("PEPEPOW_TEST_SOCKET_WAIT_FAIL", "");
+  if (!GetProcessHandleCount(GetCurrentProcess(), &after) || after > before + 2) status = 19;
   close_socket(peer);
   close_socket(reader);
   close_socket(listener);
