@@ -114,3 +114,13 @@ Before transferring anything, compare source pins, corpus schedule, purpose
 and existing results for semantic overlap. Record source commit, path, blob
 and SHA-256 for each selected artifact, link the original, and preserve
 exceptions and unresolved identities. No historical research was rerun.
+
+## Stage 9 host wait and batch disposition
+
+| Candidate | Evidence and disposition |
+| --- | --- |
+| Windows socket event | The [batch 256 research](VALIDATION_EVIDENCE/G4/socket-event-stability-gpu-20261225.md) reports +24.77% whole-session and −0.26% active throughput. The [CPU integration checks](VALIDATION_EVIDENCE/G4/socket-event-optin-cpu-20261225.md) support a loopback-only opt-in. Poll remains the default. New throughput and production stability remain unverified. |
+| Larger logical windows | The [CPU model](../tools/research/host_batch_plan.py) checks 256/512/1024 partitioning and generation gates. Physical batches remain capped at 256. No device gain is established. |
+| Double buffering and streams | Deferred until correlated host and device timing identifies a bottleneck. Require bounded in-flight work, independent buffer ownership, cancellation and generation checks, and teardown tests. |
+| Stage 8 outline | [The recorded comparison](VALIDATION_EVIDENCE/G4/gpu-stage8-20261225.md) shows 63 versus 80 registers and −1.18% whole-session throughput. LUT won both isolated digest pairs. No promotion. |
+| FP64 and Q28 | Research-only interval argument remains conditional on its stated arithmetic assumptions. Q22/Q24 remain paused. Stage 7 remains NO-GO. |

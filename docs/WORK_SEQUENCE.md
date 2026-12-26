@@ -275,3 +275,77 @@ tests for reconnect and shutdown, Linux baseline regression tests, and separatel
 approved longer GPU validation. Stage 4.1 counters remain unmeasured, Stage 7
 remains NO-GO, Q28 remains research-only, and Q22/Q24 remain paused.
 See the [R08 provenance review](RESEARCH_LEDGER.md#r08-stacked-draft-provenance-review).
+
+### Stage 9 socket-event integration, 2026-12-25
+
+The live CLI now offers `--socket-wait poll|event`. Poll remains the default.
+Event mode is Windows-only and confined to literal `127.0.0.1` endpoints.
+Linux uses poll and reports the unsupported request. Initialization or reset
+failure falls back after event detachment. A failed detachment closes the
+session. The [CPU validation](VALIDATION_EVIDENCE/G4/socket-event-optin-cpu-20261225.md)
+records fault injection, reconnect, cancellation, shutdown and handle checks.
+No production pool was contacted and no new GPU result is claimed.
+
+#### Host candidates
+
+The persistent helper already keeps device allocations and caches the 32 KiB
+matrix for the immutable job. `runBoundedSearch` splits work into physical
+batches of at most 256. The parent sends one correlated request and checks
+connection and job generations before accepting a result. The helper currently
+records and synchronizes CUDA events and uses synchronous copies. These host
+intervals can overlap device work and do not measure GPU idle time directly.
+
+1. Compare logical windows of 256, 512 and 1024 while keeping the physical
+   limit at 256. The [CPU planning model](../tools/research/host_batch_plan.py)
+   checks partition boundaries and generation/cancellation gates. A larger
+   logical window alone does not reduce IPC or synchronization. An independent
+   candidate would need a bounded helper request and cancellation checks at
+   each physical boundary. Measure throughput and cancellation together.
+2. Instrument parent dispatch, helper receipt, preparation, copies, event wait
+   and response delivery with correlated monotonic intervals. Separate cold
+   startup from warm requests and cache hits from misses. Retain the existing
+   persistent worker and CPU candidate recheck.
+3. Evaluate double buffering only after the single-window trace. Use separate
+   buffers and generation identities, cap in-flight work, discard superseded
+   results, and drain before reuse or shutdown. Evaluate explicit CUDA streams
+   and asynchronous copies as a separate candidate with pinned-memory lifetime
+   and event dependencies. Adaptive sizing remains deferred until bounded
+   fixed-size cancellation data exists.
+
+The model establishes no throughput gain. Physical batches above 256 require
+separate buffer, IPC and cancellation review. No CUDA code or default changed.
+
+#### Kernel research
+
+The 64 by 64 loop carries `product` and `sw` through each column. The next
+branch depends on the previous transform, limiting independent FP64 scheduling.
+The local `vector[64]` and `scaled_values[32]` and the nonlinear reduction call
+are candidates for lifetime and local-memory inspection. The existing LUT
+already reuses simple-branch products. Preserve operation order and precise
+flags. Evaluate array lifetime changes, then bounded unrolling, then launch
+configuration independently. The 63-register outline lost to LUT in both
+isolated pairs, and its whole-session result was −1.18%. Register count alone
+does not establish occupancy or a speedup. Stage 4 counters remain unavailable
+and can be collected independently. Q28 stays research-only and Q22/Q24 stay
+paused. Stage 7 remains NO-GO.
+
+#### Proposed consolidated GPU acceptance
+
+Request one Owner-approved local-only window of at most 600 seconds including
+preflight. Allocate 30 seconds to idle sampling, up to 90 to full-digest parity
+and setup, 120 to two reversed 10-second pairs for each ready batch size,
+120 to two 60-second stability runs, 90 to dense updates and cancellation,
+and 150 to teardown and bounded overhead. Skip unimplemented candidates and
+stop at the overall deadline. Require 10,000 full digests per changed kernel
+against the pinned Core/OpenLibm oracle before throughput comparisons. Test
+the formal opt-in and poll with identical strict engine, headers and settings.
+Record active and whole-session H/s, variation, cancellation p95 and maximum,
+replacement latency, stale results, temperature, power and VRAM. Record host
+gaps and CUDA event intervals separately. Actual device idle time remains
+unknown without suitable profiling.
+
+Require a 30-second idle average at or below 20%. Stop for sustained utilization
+above 35%, competing GPU compute or AI inference, safety errors, stale submission,
+or the time limit. Preserve system settings and other services. No administrator
+session, public pool or release is in scope. The window needs fresh approval
+and the larger logical candidates must pass CPU tests before any GPU run.
