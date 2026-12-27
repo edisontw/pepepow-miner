@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -22,11 +23,14 @@ def query(text='', code=0, error=None):
 
 
 def identity(_pid):
-    return {'path': None, 'created_utc': '2026-12-26T00:00:00+00:00', 'errors': ['path denied']}
+    return {'path': r'C:\Windows\chrome.exe', 'created_utc': '2026-12-26T00:00:00+00:00',
+            'creation_ticks': 123, 'errors': []}
 
 
 def observation(raw, names):
-    return attribution.observe(lambda: query(raw), lambda: names, identity)
+    def named_identity(pid):
+        return {**identity(pid), 'path': 'C:\\Windows\\' + names[pid]}
+    return attribution.observe(lambda: query(raw), lambda: names, named_identity)
 
 
 class AttributionTests(unittest.TestCase):
@@ -43,8 +47,8 @@ class AttributionTests(unittest.TestCase):
         self.assertEqual([e['event'] for e in history.events],
                          ['appeared', 'disappeared', 'appeared', 'identity_changed'])
         self.assertEqual(second['clients'][42]['kind'], 'compute_or_unknown')
-        self.assertEqual(first['clients'][42]['identity_status'], 'present')
-        self.assertIn('path denied', first['clients'][42]['errors'])
+        self.assertEqual(first['clients'][42]['kind'], 'compute_or_unknown')
+        self.assertNotEqual(first['clients'][42]['identity_status'], 'present')
 
     def test_creation_time_change_detects_same_name_pid_reuse(self):
         history = attribution.ClientHistory()
@@ -59,7 +63,7 @@ class AttributionTests(unittest.TestCase):
         for raw, names, kind, status in (
             ('42, mystery.exe', {42: 'mystery.exe'}, 'compute_or_unknown', 'present'),
             ('42, chrome.exe', {42: 'worker.exe'}, 'compute_or_unknown', 'identity_conflict'),
-            ('42, [Insufficient Permissions]', {}, 'stale', 'absent'),
+            ('42, [Insufficient Permissions]', {}, 'compute_or_unknown', 'absent'),
             ('42, [Unknown Error]', {42: 'chrome.exe'}, 'compute_or_unknown', 'unrecognized_nvidia_identity'),
             ('42, chrome.exe', {}, 'compute_or_unknown', 'absent'),
         ):
@@ -77,6 +81,19 @@ class AttributionTests(unittest.TestCase):
                 attribution.observe()
         self.assertIn('timed out', caught.exception.evidence['query']['error'])
 
+    def test_incomplete_and_conflicting_desktop_identity_fails_closed(self):
+        for changes in ({'path': None}, {'creation_ticks': None}, {'created_utc': None},
+                        {'errors': ['access denied']}, {'path': r'C:\Other\chrome.exe'}):
+            raw = r'42, C:\Windows\chrome.exe'
+            result = attribution.observe(lambda: query(raw), lambda: {42: 'chrome.exe'},
+                                         lambda pid: {**identity(pid), **changes})
+            self.assertEqual(result['clients'][42]['kind'], 'compute_or_unknown')
+
+    def test_same_identity_uses_exact_creation_ticks(self):
+        first = identity(42)
+        self.assertTrue(attribution.same_identity(first, dict(first)))
+        self.assertFalse(attribution.same_identity(first, {**first, 'creation_ticks': 124}))
+
     def test_transient_and_sustained_utilization(self):
         high = attribution.sustained_high(None, 80, 0)
         self.assertFalse(attribution.high_too_long(high, 4.9))
@@ -84,7 +101,7 @@ class AttributionTests(unittest.TestCase):
         self.assertIsNone(attribution.sustained_high(high, 35, 5))
         self.assertEqual(attribution.sustained_high(None, 36, 6), 6)
 
-    def run_supervisor(self, observations, expected_reason, expect_job):
+    def run_supervisor(self, observations, expected_reason, expect_job, membership=None, active_utilization=10):
         class Clock:
             value = 0
 
@@ -96,7 +113,7 @@ class AttributionTests(unittest.TestCase):
 
         clock = Clock()
         job = Mock()
-        job.contains.return_value = False
+        job.contains_identity.side_effect = membership or (lambda pid, client: False)
         process = Mock()
         process.stdin = io.StringIO()
         process.poll.return_value = None
@@ -110,8 +127,9 @@ class AttributionTests(unittest.TestCase):
             with patch.object(supervisor, 'ROOT', root), \
                  patch.object(supervisor, 'time', clock), \
                  patch.object(supervisor, 'sha256', return_value='fixed'), \
-                 patch.object(supervisor, 'telemetry', return_value={
-                     'uuid': 'test', 'utilization': 10, 'temperature_c': 30}), \
+                 patch.object(supervisor, 'telemetry', side_effect=lambda: {
+                     'uuid': 'test', 'utilization': active_utilization if clock.value >= 30 else 10,
+                     'temperature_c': 30}), \
                  patch.object(supervisor, 'observe', side_effect=observations), \
                  patch.object(supervisor, 'OwnedJob', return_value=job) as make_job, \
                  patch.object(supervisor.subprocess, 'Popen', return_value=process), \
@@ -138,6 +156,106 @@ class AttributionTests(unittest.TestCase):
 
     def test_deadline_closes_only_owned_job(self):
         self.run_supervisor(lambda: observation('', {}), 'time budget', True)
+
+    def test_desktop_compute_client_stops_even_with_complete_identity(self):
+        self.run_supervisor(lambda: observation('42, chrome.exe', {42: 'chrome.exe'}),
+                            'unidentified', False)
+
+    def test_competing_client_stops_during_owned_work_and_preserves_global(self):
+        calls = 0
+
+        def observations():
+            nonlocal calls
+            calls += 1
+            if calls <= 60:
+                return observation('', {})
+            return observation('42, worker.exe\n43, chrome.exe', {42: 'worker.exe', 43: 'chrome.exe'})
+
+        report = self.run_supervisor(observations, 'unidentified', True,
+                                     lambda pid, client: pid == 42, 80)
+        self.assertEqual(report['samples'][-1]['utilization'], 80)
+        self.assertIn('43', report['stop_clients'])
+
+    def test_owned_global_is_not_reported_as_unowned(self):
+        calls = 0
+
+        def observations():
+            nonlocal calls
+            calls += 1
+            return observation('', {}) if calls <= 60 else observation('42, worker.exe', {42: 'worker.exe'})
+
+        report = self.run_supervisor(observations, 'time budget', True, lambda pid, client: pid == 42, 80)
+        self.assertTrue(report['samples'][-1]['owned_gpu'])
+        self.assertEqual(report['samples'][-1]['utilization'], 80)
+        self.assertIsNone(report['samples'][-1]['unowned_utilization'])
+
+    def test_high_global_without_verified_owned_client_stops(self):
+        self.run_supervisor(lambda: observation('', {}), 'without a verified owned client', True,
+                            active_utilization=80)
+
+    def test_safety_signal_cleans_up_owned_job(self):
+        calls = 0
+
+        def observations():
+            nonlocal calls
+            calls += 1
+            if calls == 61:
+                (supervisor.ROOT / 'build/run/safety-stop').write_text('cancel requested', encoding='utf-8')
+            return observation('', {})
+
+        self.run_supervisor(observations, 'cancel requested', True)
+
+    def test_membership_query_failure_stops_and_retains_evidence(self):
+        calls = 0
+
+        def observations():
+            nonlocal calls
+            calls += 1
+            return observation('', {}) if calls <= 60 else observation('42, worker.exe', {42: 'worker.exe'})
+
+        def denied(pid, client):
+            raise OSError('membership denied')
+
+        report = self.run_supervisor(observations, 'membership denied', True, denied)
+        self.assertEqual(report['stop_observation']['clients']['42']['name'], 'worker.exe')
+
+    def test_pid_reuse_after_disappearance_stops_owned_work(self):
+        calls = 0
+
+        def observations():
+            nonlocal calls
+            calls += 1
+            if calls <= 60 or calls == 62:
+                return observation('', {})
+            result = observation('42, worker.exe', {42: 'worker.exe'})
+            if calls > 62:
+                result['clients'][42]['creation_ticks'] += 1
+            return result
+
+        self.run_supervisor(observations, 'reused', True, lambda pid, client: True)
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows process handles and jobs required')
+    def test_native_job_membership_uses_process_identity(self):
+        from gpu_throughput_loopback import OwnedJob
+
+        job = OwnedJob()
+        child = None
+        try:
+            child = subprocess.Popen([sys.executable, '-B', '-c', 'import sys; sys.stdin.readline()'],
+                                     stdin=subprocess.PIPE)
+            job.assign(child)
+            identity = attribution.windows_identity(child.pid)
+            self.assertTrue(job.contains_identity(child.pid, identity))
+            self.assertFalse(job.contains_identity(os.getpid(), attribution.windows_identity(os.getpid())))
+            with self.assertRaises(OSError):
+                job.contains_identity(child.pid, {**identity, 'creation_ticks': identity['creation_ticks'] + 1})
+        finally:
+            job.close()
+            if child is not None:
+                if child.poll() is None:
+                    child.kill()
+                child.wait(timeout=5)
+                child.stdin.close()
 
 
 if __name__ == '__main__':

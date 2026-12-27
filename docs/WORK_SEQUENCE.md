@@ -669,3 +669,27 @@ validate the policy gap, pin the production binary and source hashes, and
 obtain a fresh Owner approval before any GPU run. Stop owned work by 580 of
 600 seconds. Record cancellation p95 and maximum, replacement latency,
 stale submissions, temperature, power and VRAM. Stage 7 remains NO-GO.
+
+#### Stage 10.4 supervisor safety correction, CPU only
+
+The Stage 10 acceptance entry point now rejects incomplete or conflicting
+process identity and detects PID reuse across observations. Desktop and monitor
+names cannot authorize a reported compute client. During work, each reported
+client must match both the identity read from a process handle and membership
+in the owned Windows job. Global utilization is retained unchanged. It is
+not attributed to other work when an owned client is present. A sustained
+high global reading without a verified owned client still stops the run.
+
+This does not prove that sampling detects every concurrent workload or that
+NVIDIA exposes every context. No C+G exception was enabled. The audit-only
+policy remains separate, and an incomplete or redacted identity can block even
+owned work. GPU acceptance remains NO-GO pending a fresh Owner approval and
+adequate attribution evidence. Stage 7 remains NO-GO.
+
+The existing `gpu_client_attribution_contract` and
+`gpu_client_policy_audit_contract` passed on native Windows and WSL Linux.
+Fault injection covers identity failures and reuse, competing clients during
+owned work, global utilization, cancellation, deadline and owned-job cleanup.
+The native Windows test also checks job membership and identity using a local
+CPU child. That Windows-specific test is skipped on Linux. No GPU search or
+pool connection was started.

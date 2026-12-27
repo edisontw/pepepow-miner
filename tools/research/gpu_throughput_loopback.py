@@ -72,6 +72,24 @@ class OwnedJob:
         finally:
             self.api.CloseHandle(handle)
 
+    def contains_identity(self, pid, expected):
+        """Verify membership and identity on one process handle, avoiding PID reuse."""
+        from gpu_client_attribution import identity_from_handle, same_identity
+
+        handle = self.api.OpenProcess(0x1000, False, pid)
+        if not handle:
+            raise OSError('Cannot verify GPU client process handle')
+        try:
+            identity = identity_from_handle(self.api, handle)
+            if not same_identity(identity, expected):
+                raise OSError('GPU client identity changed or is incomplete')
+            result = wintypes.BOOL()
+            if not self.api.IsProcessInJob(handle, self.handle, ctypes.byref(result)):
+                raise ctypes.WinError(ctypes.get_last_error())
+            return bool(result.value)
+        finally:
+            self.api.CloseHandle(handle)
+
     def stop(self):
         if self.handle:
             self.api.TerminateJobObject(self.handle, 1)

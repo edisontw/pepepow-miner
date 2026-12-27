@@ -12,8 +12,8 @@ import sys
 import time
 
 from gpu_stage41_profile import now, save
-from gpu_client_attribution import (ClientHistory, ObservationError, high_too_long,
-                                    observe, sustained_high)
+from gpu_client_attribution import (ClientHistory, ObservationError, complete_identity,
+                                    high_too_long, observe, same_identity, sustained_high)
 from gpu_throughput_loopback import OwnedJob
 from gpu_throughput_manifest import sha256
 from gpu_throughput_run import ROOT, StopRun, nvidia_query
@@ -185,6 +185,7 @@ def run(output, paths, focused=False, runner_script=None, compare_fn=None):
     started = time.monotonic()
     job = process = None
     history = ClientHistory()
+    identities = {}
 
     def observed_clients():
         try:
@@ -193,6 +194,13 @@ def run(output, paths, focused=False, runner_script=None, compare_fn=None):
             report['stop_observation'] = error.evidence
             raise StopRun(str(error)) from error
         history.record(observation)
+        for pid, client in observation['clients'].items():
+            previous = identities.get(pid)
+            if (not complete_identity(client) or client.get('identity_status') != 'present' or
+                    (previous is not None and not same_identity(previous, client))):
+                report['stop_observation'] = observation
+                raise StopRun('Incomplete, conflicting or reused GPU client identity')
+            identities[pid] = client
         return observation
 
     signal = output / 'safety-stop'
@@ -205,7 +213,9 @@ def run(output, paths, focused=False, runner_script=None, compare_fn=None):
             if report['samples'] and sample['uuid'] != report['samples'][0]['uuid']:
                 raise StopRun('GPU identity changed')
             report['samples'].append({**sample, 'client_kinds': sorted({c['kind'] for c in clients.values()})})
-            if any(c['kind'] == 'compute_or_unknown' for c in clients.values()):
+            # This query reports compute clients. No non-owned client is authorized
+            # by a desktop name or by an audit-only classification.
+            if clients:
                 report['stop_clients'] = clients
                 report['stop_observation'] = observation
                 raise StopRun('Other compute or unidentified GPU client detected')
@@ -236,22 +246,33 @@ def run(output, paths, focused=False, runner_script=None, compare_fn=None):
                 if signal.exists():
                     raise StopRun('Safety event: ' + signal.read_text(encoding='utf-8'))
                 sample = telemetry()
+                record = {**sample, 'owned_gpu': None, 'unowned_utilization': None}
+                report['samples'].append(record)
                 if sample['uuid'] != uuid or sample['temperature_c'] >= 85:
                     raise StopRun('GPU identity or temperature safety limit')
                 owned = False
                 observation = observed_clients()
                 clients = observation['clients']
                 for pid, client in clients.items():
-                    if job.contains(pid):
+                    try:
+                        is_owned = job.contains_identity(pid, client)
+                    except OSError:
+                        report['stop_observation'] = observation
+                        raise
+                    if is_owned:
                         owned = True
-                    elif client['kind'] == 'compute_or_unknown':
+                    else:
                         report['stop_clients'] = clients
                         report['stop_observation'] = observation
                         raise StopRun('Other compute or unidentified GPU client detected')
-                high = sustained_high(high, sample['utilization'] if not owned else 0, time.monotonic())
+                # Global utilization cannot be attributed while owned work is active.
+                # Every reported client is still checked independently above.
+                high = (None if owned else
+                        sustained_high(high, sample['utilization'], time.monotonic()))
                 if high_too_long(high, time.monotonic()):
-                    raise StopRun('Unowned GPU utilization remained above 35%')
-                report['samples'].append({**sample, 'owned_gpu': owned})
+                    raise StopRun('GPU utilization remained above 35% without a verified owned client')
+                record.update(owned_gpu=owned,
+                              unowned_utilization=None)
                 time.sleep(.5)
             if process.returncode:
                 raise StopRun('Worker failed; see worker.log and phase logs')

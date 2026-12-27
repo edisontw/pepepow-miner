@@ -39,17 +39,26 @@ def windows_identity(pid):
     api = ctypes.WinDLL('kernel32', use_last_error=True)
     api.OpenProcess.argtypes = [w.DWORD, w.BOOL, w.DWORD]
     api.OpenProcess.restype = w.HANDLE
+    api.CloseHandle.argtypes = [w.HANDLE]
+    handle = api.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return {'path': None, 'created_utc': None, 'errors': [f'OpenProcess: {ctypes.get_last_error()}']}
+    try:
+        return identity_from_handle(api, handle)
+    finally:
+        api.CloseHandle(handle)
+
+
+def identity_from_handle(api, handle):
+    """Read identity from the same handle used for job membership checks."""
+    from ctypes import wintypes as w
+
     api.QueryFullProcessImageNameW.argtypes = [w.HANDLE, w.DWORD, w.LPWSTR, ctypes.POINTER(w.DWORD)]
     api.QueryFullProcessImageNameW.restype = w.BOOL
     api.GetProcessTimes.argtypes = [w.HANDLE] + [ctypes.POINTER(w.FILETIME)] * 4
     api.GetProcessTimes.restype = w.BOOL
-    api.CloseHandle.argtypes = [w.HANDLE]
-    handle = api.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
-    identity = {'path': None, 'created_utc': None, 'errors': []}
-    if not handle:
-        identity['errors'].append(f'OpenProcess: {ctypes.get_last_error()}')
-        return identity
-    try:
+    identity = {'path': None, 'created_utc': None, 'creation_ticks': None, 'errors': []}
+    if handle:
         size = w.DWORD(32768)
         path = ctypes.create_unicode_buffer(size.value)
         if api.QueryFullProcessImageNameW(handle, 0, path, ctypes.byref(size)):
@@ -59,13 +68,25 @@ def windows_identity(pid):
         times = [w.FILETIME() for _ in range(4)]
         if api.GetProcessTimes(handle, *(ctypes.byref(t) for t in times)):
             ticks = (times[0].dwHighDateTime << 32) | times[0].dwLowDateTime
+            identity['creation_ticks'] = ticks
             epoch = datetime(1601, 1, 1, tzinfo=timezone.utc)
             identity['created_utc'] = (epoch + timedelta(microseconds=ticks // 10)).isoformat()
         else:
             identity['errors'].append(f'GetProcessTimes: {ctypes.get_last_error()}')
-    finally:
-        api.CloseHandle(handle)
     return identity
+
+
+def complete_identity(client):
+    return bool(client.get('path') and ntpath.isabs(client['path']) and ntpath.splitdrive(client['path'])[0] and
+                client.get('created_utc') and isinstance(client.get('creation_ticks'), int) and
+                client['creation_ticks'] > 0 and
+                not client.get('errors'))
+
+
+def same_identity(left, right):
+    return (complete_identity(left) and complete_identity(right) and
+            ntpath.normcase(left['path']) == ntpath.normcase(right['path']) and
+            left['creation_ticks'] == right['creation_ticks'])
 
 
 def classify(raw_name, os_name, desktop, monitors):
@@ -89,7 +110,7 @@ def observe(query=None, names=None, identity=None):
 
     evidence = {'observed_utc': utc_now(), 'query': (query or query_clients)(), 'clients': {}}
     q = evidence['query']
-    if q['error'] or q['exit_code'] != 0 or (q['stderr'] or '').strip():
+    if q['error'] or q['exit_code'] != 0 or q['stdout'] is None or (q['stderr'] or '').strip():
         raise ObservationError('NVIDIA client query failed', evidence)
     raw = (q['stdout'] or '').strip()
     if not raw or raw == 'No running processes found':
@@ -110,6 +131,13 @@ def observe(query=None, names=None, identity=None):
             path = details['path']
             if path and ntpath.basename(path).lower() != os_name.lower():
                 kind, status = 'compute_or_unknown', 'identity_conflict'
+            if status != 'present':
+                kind = 'compute_or_unknown'
+            elif (not complete_identity(details) or
+                    row[1].strip().lower() == '[insufficient permissions]' or
+                    (ntpath.isabs(row[1].strip()) and path and
+                     ntpath.normcase(row[1].strip()) != ntpath.normcase(path))):
+                kind, status = 'compute_or_unknown', 'incomplete_or_conflicting_identity'
             completeness = ('identified' if path and details['created_utc'] else
                             'partial' if path or details['created_utc'] else 'unavailable')
             evidence['clients'][pid] = {'name': os_name, 'nvidia_name': row[1].strip(),
