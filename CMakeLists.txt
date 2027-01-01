@@ -347,6 +347,9 @@ if(PEPEPOW_NATIVE_STRATUM_SEARCH)
     add_test(NAME stage10_timing_audit_contract
       COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_stage10_timing_audit.py")
     set_tests_properties(stage10_timing_audit_contract PROPERTIES TIMEOUT 10)
+    add_test(NAME stage11_host_residual_audit_contract
+      COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_stage11_host_residual_audit.py")
+    set_tests_properties(stage11_host_residual_audit_contract PROPERTIES TIMEOUT 10)
     add_test(NAME gpu_client_attribution_contract
       COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_gpu_client_attribution.py")
     set_tests_properties(gpu_client_attribution_contract PROPERTIES TIMEOUT 20)

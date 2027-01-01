@@ -725,3 +725,23 @@ require a separately owned buffer and a fence; it cannot predict a new job.
 An asynchronous stream or pinned transfers would be a separate experiment
 with explicit events and lifetime management. No speculative device enqueue
 is proposed. Windows and WSL targeted model CTest passed.
+
+#### Stage 11 follow-up — retained request residuals
+
+The [CPU residual audit](../tools/research/stage11_host_residual_audit.py)
+reconciled all ten retained profile hashes and source identities against the
+[Stage 9 evidence](VALIDATION_EVIDENCE/G4/stage9-focused-acceptance-20261226.json).
+For matrix-cache hits in the reversed short pairs, per-run median parent
+child-wait minus CUDA event time was 0.593–0.682 ms at 256, 0.474–0.496 ms
+at 512 and 0.362–0.363 ms at 1024. The corresponding worker-execution minus
+child-wait medians were 4.637–5.413 ms, 9.565–9.842 ms and 4.152–4.156 ms.
+No timing inversions appeared in these samples. Cold requests and stability
+runs are reported separately by the tool.
+
+These are differences of per-request durations, not measured idle gaps.
+The CUDA event and host clocks differ, and worker execution encloses startup,
+request handling, watcher join and candidate checking. Its residual cannot
+be assigned to a single cause. Inspect the cancellation watcher's 2 ms sleep
+and join alongside parent preparation and recheck with correlated intervals
+before considering changes. A stop-aware wakeup is a candidate for an isolated
+CPU lifecycle experiment. No production change or GPU gain is established.
