@@ -693,3 +693,35 @@ owned work, global utilization, cancellation, deadline and owned-job cleanup.
 The native Windows test also checks job membership and identity using a local
 CPU child. That Windows-specific test is skipped on Linux. No GPU search or
 pool connection was started.
+
+### Stage 11 offline acceptance and host overlap research
+
+The single read-only preflight on 2027-01-01 at 03:41:53 UTC held before
+CUDA search. The first sample reported 18 non-owned compute clients, 17 absent
+or redacted identities and one incomplete or conflicting identity. The
+separate GPU Engine query failed. The instantaneous 0% reading does not
+establish a 30-second idle average. The local `build/stage11-20270101/preflight.json`
+retains raw evidence and may contain private paths. No GPU work was launched.
+Stage 7 and GPU acceptance remain NO-GO.
+
+The [host overlap model](../tools/research/host_overlap_plan.py) is an isolated
+CPU planning tool. It models one device request and up to one prepared host
+successor. It does not change the production adapter. Preparation can overlap
+the preceding device interval, but dispatch remains serial. Generation must
+be checked before enqueue and before result submission. Replacement or cancel
+discards superseded results and drains both slots before reuse or shutdown.
+The model assumes non-preemptible preparation and device work, so cancellation
+can wait for both to drain. It does not model real CUDA scheduling or IPC.
+
+For eight hypothetical batches, a 26 ms device interval and 0.5 ms dispatch,
+3 ms of preparation gives 24.5 ms of inter-batch gaps with one slot and
+3.5 ms with two. With 40 ms preparation the gaps are 283.5 and 101.5 ms.
+These are simulated gaps, not measured GPU idle or throughput. The historical
+26 ms event envelope includes preparation and collection and cannot establish
+the actual device interval or host preparation cost. Measure correlated
+dispatch, preparation, transfers, device events and response first. The current
+IPC allows one request in flight. Prefetching a known immutable slice would
+require a separately owned buffer and a fence; it cannot predict a new job.
+An asynchronous stream or pinned transfers would be a separate experiment
+with explicit events and lifetime management. No speculative device enqueue
+is proposed. Windows and WSL targeted model CTest passed.

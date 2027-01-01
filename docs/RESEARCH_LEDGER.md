@@ -132,3 +132,11 @@ exceptions and unresolved identities. No historical research was rerun.
 | Windows persistent 512/1024 | CPU-only adapter and protocol checks cover explicit opt-in, full-digest recheck, nonce limits, cancellation and generation fences. Default remains 256. Production GPU parity and throughput require a separately approved window. |
 | Batch attribution | The retained Stage 9 events include preparation and collection. Larger physical grids reduce repeated launches per logical window. Pure FP64 and host contributions remain unmeasured. See the Stage 10 audit in [WORK_SEQUENCE.md](WORK_SEQUENCE.md). |
 | Further host changes | Evaluate persistent-worker handoff, double buffering, streams and adaptive sizing independently after measuring production idle gaps. Preserve bounded cancellation and generation ownership. |
+
+### Stage 11 host overlap disposition
+
+| Candidate | Evidence and disposition |
+| --- | --- |
+| Bounded host preparation | The [CPU model](../tools/research/host_overlap_plan.py) permits one device request and one prepared successor. It quantifies hypothetical overlap and cancellation drain, with no device measurements. Test correlated preparation and dispatch costs before implementation. |
+| Async streams and double device buffers | Deferred. The Stage 9 event envelope cannot isolate idle time. Separate pinned-memory ownership, stream events, generation fences and teardown would require independent validation. |
+| R08 provenance | The preserved [#87/#88 review](#r08-stacked-draft-provenance-review) remains the source for selective evidence transfer. No historical data or mixed-precision code was imported. Q28 remains research-only and Q22/Q24 remain paused. |

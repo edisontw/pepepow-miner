@@ -126,6 +126,9 @@ else()
       COMMAND "${Python3_EXECUTABLE}" -B -m unittest discover
         -s "${CMAKE_CURRENT_SOURCE_DIR}/tests" -p test_host_batch_plan.py)
     set_tests_properties(host_batch_plan_model PROPERTIES TIMEOUT 15)
+    add_test(NAME host_overlap_plan_model
+      COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_host_overlap_plan.py")
+    set_tests_properties(host_overlap_plan_model PROPERTIES TIMEOUT 15)
     if(PEPEPOW_ENABLE_LIVE_POOL_MINER)
       if(WIN32)
         add_test(NAME stage10_batch_cli_policy
