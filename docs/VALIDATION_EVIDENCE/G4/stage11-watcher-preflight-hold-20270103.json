@@ -1,0 +1,29 @@
+{
+  "scope": "One Owner-approved local Windows watcher comparison, maximum 600 seconds",
+  "source_commit": "11e52c722794e728664be2f7173dbb148790efd8",
+  "started_utc": "2027-01-02T17:07:01.325477+00:00",
+  "status": "hold",
+  "supervisor_status": "stopped",
+  "reason": "Incomplete, conflicting or reused GPU client identity",
+  "elapsed_seconds": 0.100035900017247,
+  "idle_samples_recorded": 0,
+  "idle_average_established": false,
+  "search_started": false,
+  "nvidia_query_exit_code": 0,
+  "reported_clients": 18,
+  "identity_failures": [
+    {"pid": 1868, "observed_name": "dwm.exe", "nvidia_name": "Insufficient Permissions", "error": "OpenProcess: 5"},
+    {"pid": 4, "observed_name": "system", "nvidia_name": "Insufficient Permissions", "error": "OpenProcess: 5"}
+  ],
+  "other_unapproved_client": {"pid": 10440, "observed_name": "LockApp.exe", "classification": "compute_or_unknown"},
+  "binary_sha256": {
+    "control": "35cbf2e35d54c031bc694008125f94716a01577c5a66aeb6c577708c0dbb508a",
+    "candidate": "53dd04412b58390ec92901d9e3b2094dc614d12bb6262a6da84e3dd6ca1bbb9e",
+    "strict": "832cf3dd6b123fbc929a18db4ae75317b857eff0d351d1d37e5f19dbda4a8b62",
+    "diagnostic": "6b0ce8f75d05d05a8853b6a7901f45c5379209364f93ad8997367b6ee0a0e007",
+    "oracle": "e19f58d08f3080e55275a4b721da0fe51f15e9a3871611ff20fb70042ae91900"
+  },
+  "local_raw_evidence": "build/stage11-watcher-acceptance-20270103/summary.json",
+  "local_raw_sha256": "ca356ed549b7967a2b59a570ad1b6653c25eb032d8c9271ae773e81dfac7cb38",
+  "limitations": "The NVIDIA compute-app list does not establish actual compute activity. No 30-second idle average, parity, throughput, or cancellation measurement was obtained. Raw process details remain in the local evidence."
+}

@@ -1,5 +1,15 @@
 # Diagnostics Event Schema
 
+## Stage 9 socket wait events
+
+The live CLI emits `socket_wait_selected` with `selected=event` when the
+Windows event backend is selected. An unsuccessful event request emits
+`socket_wait_fallback` with `requested=event`, `selected=poll`, `stage` and
+`error_code`. The stage identifies event creation, registration, reset or an
+unsupported platform. A failed unregister closes the session instead of
+reusing the socket. Default poll emits neither event. Event requests remain
+restricted to literal loopback endpoints. The common session envelope applies.
+
 This document separates the **current v0.1.3 implementation event stream** from **proposed persistent-engine events**. It is a field map, not a promise of compatibility or a new formal schema version. The current implementation and tests remain authoritative for emitted field names. Missing causes remain `unknown`.
 
 ## Current v0.1.3 implementation (PR #61 merged head)

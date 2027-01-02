@@ -36,3 +36,14 @@ target_compile_definitions(pepepow-q28-core-probe PRIVATE HAVE_OPENLIBM=1
 target_compile_options(pepepow-q28-core-probe PRIVATE
   -fno-fast-math -ffp-contract=off -frounding-math -fno-builtin)
 target_link_libraries(pepepow-q28-core-probe PRIVATE "${PEPEPOW_OPENLIBM_LIBRARY}" m)
+
+add_executable(pepepow-hybrid-q28-core-probe hybrid_q28_core_probe.c
+  "${crypto}/blake3.c" "${crypto}/blake3_dispatch.c" "${crypto}/blake3_portable.c")
+target_compile_features(pepepow-hybrid-q28-core-probe PRIVATE c_std_11)
+target_include_directories(pepepow-hybrid-q28-core-probe PRIVATE "${crypto}"
+  "${PEPEPOW_OPENLIBM_SOURCE_DIR}/include")
+target_compile_definitions(pepepow-hybrid-q28-core-probe PRIVATE HAVE_OPENLIBM=1
+  "PEPEPOW_CORE_HOOHASH_C_PATH=\"${crypto}/hoohash/hoohash.c\"")
+target_compile_options(pepepow-hybrid-q28-core-probe PRIVATE
+  -fno-fast-math -ffp-contract=off -frounding-math -fno-builtin)
+target_link_libraries(pepepow-hybrid-q28-core-probe PRIVATE "${PEPEPOW_OPENLIBM_LIBRARY}" m)

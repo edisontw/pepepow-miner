@@ -1,0 +1,12 @@
+cmake_minimum_required(VERSION 3.20)
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+  project(pepepow_watcher_lifecycle LANGUAGES CXX)
+  enable_testing()
+  find_package(Threads REQUIRED)
+endif()
+
+add_executable(watcher-lifecycle-research ../watcher_lifecycle.cpp)
+target_compile_features(watcher-lifecycle-research PRIVATE cxx_std_20)
+target_link_libraries(watcher-lifecycle-research PRIVATE Threads::Threads)
+add_test(NAME watcher_lifecycle_cpu_contract COMMAND watcher-lifecycle-research 3)
+set_tests_properties(watcher_lifecycle_cpu_contract PROPERTIES TIMEOUT 30)

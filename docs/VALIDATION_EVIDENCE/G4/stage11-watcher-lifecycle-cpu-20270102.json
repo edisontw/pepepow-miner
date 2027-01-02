@@ -1,0 +1,1327 @@
+{
+  "scope": "CPU-only in-process framed mock; no CUDA, sockets or miner",
+  "baseline_commit": "6f4c9ef0a4739adcef238035a2282a11eeea9d60",
+  "source_sha256": "6a513f482c1bdd297564081aa157f62fcfdf32fab0d1c8241bda34ace7969796",
+  "binary_sha256": {
+    "windows": "f698f4c4e2c82e0dc227ffd8a0f83aa96e87edaa9523cd1a8cda0672d96bad8e",
+    "wsl": "2afef8eca45b9d2bdcfc842b13da8509c1f337bae21de6cb69cd2e6e08973e6f"
+  },
+  "build": "CMake Release, PEPEPOW_WATCHER_LIFECYCLE_RESEARCH=ON",
+  "compilers": {
+    "windows": "MSYS2 GCC 16.2.0",
+    "wsl": "Ubuntu GCC 13.3.0"
+  },
+  "rounds_per_scenario_mode": 60,
+  "order": "alternating sleep and stop-aware; two runs per platform",
+  "units": "microseconds, steady_clock, nearest-rank p95",
+  "runs": {
+    "windows-1.jsonl": {
+      "sha256": "8f5fe4d64460fcbefd13962c60ac7a9b0bc3704e7606e49d7b0d13f37285b260",
+      "results": [
+        {
+          "mode": "sleep",
+          "scenario": "normal",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 60,
+          "join_us": {
+            "median": 16116.5,
+            "p95": 16494.6,
+            "max": 16900.5
+          },
+          "operation_us": {
+            "median": 31826,
+            "p95": 32334.1,
+            "max": 32765.7
+          }
+        },
+        {
+          "mode": "stop_aware",
+          "scenario": "normal",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 60,
+          "join_us": {
+            "median": 105.7,
+            "p95": 132.7,
+            "max": 215
+          },
+          "operation_us": {
+            "median": 15802,
+            "p95": 16204,
+            "max": 16270.1
+          }
+        },
+        {
+          "mode": "sleep",
+          "scenario": "cancel",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 0,
+          "join_us": {
+            "median": 67.65,
+            "p95": 125.7,
+            "max": 130.7
+          },
+          "operation_us": {
+            "median": 23886.6,
+            "p95": 32106.4,
+            "max": 32285.1
+          },
+          "cancel_observed_us": {
+            "median": 23719.9,
+            "p95": 31996.9,
+            "max": 32120.4
+          }
+        },
+        {
+          "mode": "stop_aware",
+          "scenario": "cancel",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 0,
+          "join_us": {
+            "median": 63.7,
+            "p95": 120.1,
+            "max": 129.7
+          },
+          "operation_us": {
+            "median": 15923.8,
+            "p95": 31669.3,
+            "max": 32163.9
+          },
+          "cancel_observed_us": {
+            "median": 15802.1,
+            "p95": 31597.1,
+            "max": 32006.1
+          }
+        },
+        {
+          "mode": "sleep",
+          "scenario": "cancel_error",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 0,
+          "join_us": {
+            "median": 60.85,
+            "p95": 115.2,
+            "max": 166.8
+          },
+          "operation_us": {
+            "median": 23569.8,
+            "p95": 32024.8,
+            "max": 32283.9
+          },
+          "cancel_observed_us": {
+            "median": 23472.9,
+            "p95": 31915,
+            "max": 32147.8
+          }
+        },
+        {
+          "mode": "stop_aware",
+          "scenario": "cancel_error",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 0,
+          "join_us": {
+            "median": 65.45,
+            "p95": 115.5,
+            "max": 259.2
+          },
+          "operation_us": {
+            "median": 23763.9,
+            "p95": 32329.2,
+            "max": 32501.4
+          },
+          "cancel_observed_us": {
+            "median": 23662.8,
+            "p95": 32189.6,
+            "max": 32361
+          }
+        },
+        {
+          "mode": "sleep",
+          "scenario": "replace",
+          "count": 60,
+          "stale_discarded": 60,
+          "accepted": 0,
+          "join_us": {
+            "median": 15930,
+            "p95": 16470.2,
+            "max": 16502.1
+          },
+          "operation_us": {
+            "median": 31747.4,
+            "p95": 32256.2,
+            "max": 32360.3
+          },
+          "replacement_us": {
+            "median": 47730,
+            "p95": 48393.6,
+            "max": 48741.3
+          }
+        },
+        {
+          "mode": "stop_aware",
+          "scenario": "replace",
+          "count": 60,
+          "stale_discarded": 60,
+          "accepted": 0,
+          "join_us": {
+            "median": 103.55,
+            "p95": 128.2,
+            "max": 164
+          },
+          "operation_us": {
+            "median": 15843.7,
+            "p95": 16179.4,
+            "max": 16234.9
+          },
+          "replacement_us": {
+            "median": 31765.1,
+            "p95": 32293.2,
+            "max": 32455.4
+          }
+        },
+        {
+          "mode": "sleep",
+          "scenario": "shutdown",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 0,
+          "join_us": {
+            "median": 82.55,
+            "p95": 128.7,
+            "max": 139
+          },
+          "operation_us": {
+            "median": 16065.7,
+            "p95": 32154,
+            "max": 32426.1
+          },
+          "cancel_observed_us": {
+            "median": 15925.5,
+            "p95": 32029.1,
+            "max": 32266.1
+          }
+        },
+        {
+          "mode": "stop_aware",
+          "scenario": "shutdown",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 0,
+          "join_us": {
+            "median": 84.35,
+            "p95": 120.6,
+            "max": 132.8
+          },
+          "operation_us": {
+            "median": 16096,
+            "p95": 32149.7,
+            "max": 32352.5
+          },
+          "cancel_observed_us": {
+            "median": 15953.5,
+            "p95": 32012,
+            "max": 32205.7
+          }
+        },
+        {
+          "mode": "sleep",
+          "scenario": "error",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 0,
+          "join_us": {
+            "median": 15949.6,
+            "p95": 16449.4,
+            "max": 16563.2
+          },
+          "operation_us": {
+            "median": 31640,
+            "p95": 32471.8,
+            "max": 32632.7
+          }
+        },
+        {
+          "mode": "stop_aware",
+          "scenario": "error",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 0,
+          "join_us": {
+            "median": 73.25,
+            "p95": 135,
+            "max": 142.3
+          },
+          "operation_us": {
+            "median": 15775.6,
+            "p95": 16160.5,
+            "max": 16351.6
+          }
+        },
+        {
+          "mode": "sleep",
+          "scenario": "race",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 0,
+          "join_us": {
+            "median": 151.3,
+            "p95": 16102,
+            "max": 16659.8
+          },
+          "operation_us": {
+            "median": 16175.1,
+            "p95": 32016.5,
+            "max": 32402.4
+          },
+          "cancel_observed_us": {
+            "median": 15728.7,
+            "p95": 16008.7,
+            "max": 16008.7
+          }
+        },
+        {
+          "mode": "stop_aware",
+          "scenario": "race",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 0,
+          "join_us": {
+            "median": 72.5,
+            "p95": 150.6,
+            "max": 171.3
+          },
+          "operation_us": {
+            "median": 15799.5,
+            "p95": 16157.1,
+            "max": 16389
+          },
+          "cancel_observed_us": {
+            "median": 15501.2,
+            "p95": 16090.8,
+            "max": 16090.8
+          }
+        },
+        {
+          "mode": "sleep",
+          "scenario": "parent_exception",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 0,
+          "join_us": {
+            "median": 15591,
+            "p95": 15954.7,
+            "max": 16088.5
+          },
+          "operation_us": {
+            "median": 15683.3,
+            "p95": 16033.9,
+            "max": 16184.8
+          }
+        },
+        {
+          "mode": "stop_aware",
+          "scenario": "parent_exception",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 0,
+          "join_us": {
+            "median": 51.1,
+            "p95": 80.5,
+            "max": 86.5
+          },
+          "operation_us": {
+            "median": 156.65,
+            "p95": 189.8,
+            "max": 226.6
+          }
+        }
+      ]
+    },
+    "windows-2.jsonl": {
+      "sha256": "e6cbe623baaee9e7642ff4c49f2922c3e22b9dad47872e3a583e076f7b7a03f3",
+      "results": [
+        {
+          "mode": "sleep",
+          "scenario": "normal",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 60,
+          "join_us": {
+            "median": 16032,
+            "p95": 16421,
+            "max": 16498
+          },
+          "operation_us": {
+            "median": 31799.8,
+            "p95": 32326.8,
+            "max": 32545.4
+          }
+        },
+        {
+          "mode": "stop_aware",
+          "scenario": "normal",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 60,
+          "join_us": {
+            "median": 97.5,
+            "p95": 136.1,
+            "max": 290.3
+          },
+          "operation_us": {
+            "median": 15848.5,
+            "p95": 16188.4,
+            "max": 16310.9
+          }
+        },
+        {
+          "mode": "sleep",
+          "scenario": "cancel",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 0,
+          "join_us": {
+            "median": 79.9,
+            "p95": 122,
+            "max": 129.5
+          },
+          "operation_us": {
+            "median": 16355.4,
+            "p95": 32178.3,
+            "max": 32509
+          },
+          "cancel_observed_us": {
+            "median": 16180.5,
+            "p95": 32029.6,
+            "max": 32351.4
+          }
+        },
+        {
+          "mode": "stop_aware",
+          "scenario": "cancel",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 0,
+          "join_us": {
+            "median": 79.5,
+            "p95": 114.5,
+            "max": 133.2
+          },
+          "operation_us": {
+            "median": 15834.6,
+            "p95": 31866.8,
+            "max": 32039.4
+          },
+          "cancel_observed_us": {
+            "median": 15714.6,
+            "p95": 31736.6,
+            "max": 31901.1
+          }
+        },
+        {
+          "mode": "sleep",
+          "scenario": "cancel_error",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 0,
+          "join_us": {
+            "median": 36.7,
+            "p95": 92.8,
+            "max": 133.5
+          },
+          "operation_us": {
+            "median": 31386,
+            "p95": 32012.6,
+            "max": 32084.3
+          },
+          "cancel_observed_us": {
+            "median": 31267.3,
+            "p95": 31936.9,
+            "max": 31997.3
+          }
+        },
+        {
+          "mode": "stop_aware",
+          "scenario": "cancel_error",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 0,
+          "join_us": {
+            "median": 34.75,
+            "p95": 117.4,
+            "max": 130.4
+          },
+          "operation_us": {
+            "median": 15999.1,
+            "p95": 31926.5,
+            "max": 32357.8
+          },
+          "cancel_observed_us": {
+            "median": 15892.5,
+            "p95": 31866.2,
+            "max": 32205.8
+          }
+        },
+        {
+          "mode": "sleep",
+          "scenario": "replace",
+          "count": 60,
+          "stale_discarded": 60,
+          "accepted": 0,
+          "join_us": {
+            "median": 15989.1,
+            "p95": 16453.4,
+            "max": 16730.7
+          },
+          "operation_us": {
+            "median": 31707.4,
+            "p95": 32275.6,
+            "max": 32470.6
+          },
+          "replacement_us": {
+            "median": 47657.9,
+            "p95": 48273.8,
+            "max": 48775.3
+          }
+        },
+        {
+          "mode": "stop_aware",
+          "scenario": "replace",
+          "count": 60,
+          "stale_discarded": 60,
+          "accepted": 0,
+          "join_us": {
+            "median": 67.55,
+            "p95": 132.7,
+            "max": 181.6
+          },
+          "operation_us": {
+            "median": 15854.5,
+            "p95": 16113.6,
+            "max": 16229
+          },
+          "replacement_us": {
+            "median": 31708,
+            "p95": 31959.6,
+            "max": 32307.5
+          }
+        },
+        {
+          "mode": "sleep",
+          "scenario": "shutdown",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 0,
+          "join_us": {
+            "median": 71.35,
+            "p95": 125.9,
+            "max": 151.4
+          },
+          "operation_us": {
+            "median": 16255.5,
+            "p95": 32101.1,
+            "max": 32531.3
+          },
+          "cancel_observed_us": {
+            "median": 16105.4,
+            "p95": 31942.7,
+            "max": 32369.8
+          }
+        },
+        {
+          "mode": "stop_aware",
+          "scenario": "shutdown",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 0,
+          "join_us": {
+            "median": 73,
+            "p95": 125.7,
+            "max": 134
+          },
+          "operation_us": {
+            "median": 16086.3,
+            "p95": 31846.3,
+            "max": 32060.3
+          },
+          "cancel_observed_us": {
+            "median": 15955.9,
+            "p95": 31752.2,
+            "max": 31978.3
+          }
+        },
+        {
+          "mode": "sleep",
+          "scenario": "error",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 0,
+          "join_us": {
+            "median": 16006.2,
+            "p95": 16359,
+            "max": 16394.9
+          },
+          "operation_us": {
+            "median": 31746.4,
+            "p95": 32020,
+            "max": 32391.5
+          }
+        },
+        {
+          "mode": "stop_aware",
+          "scenario": "error",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 0,
+          "join_us": {
+            "median": 71.15,
+            "p95": 130.5,
+            "max": 230.5
+          },
+          "operation_us": {
+            "median": 15784.7,
+            "p95": 16099.2,
+            "max": 16260.1
+          }
+        },
+        {
+          "mode": "sleep",
+          "scenario": "race",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 0,
+          "join_us": {
+            "median": 100.2,
+            "p95": 16069.3,
+            "max": 16238.2
+          },
+          "operation_us": {
+            "median": 16031,
+            "p95": 31933.7,
+            "max": 32291.5
+          },
+          "cancel_observed_us": {
+            "median": 15646.2,
+            "p95": 15896.9,
+            "max": 15896.9
+          }
+        },
+        {
+          "mode": "stop_aware",
+          "scenario": "race",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 0,
+          "join_us": {
+            "median": 66.6,
+            "p95": 147.8,
+            "max": 216.7
+          },
+          "operation_us": {
+            "median": 15773.3,
+            "p95": 16236.2,
+            "max": 16377.8
+          },
+          "cancel_observed_us": {
+            "median": 15741.7,
+            "p95": 15870,
+            "max": 15870
+          }
+        },
+        {
+          "mode": "sleep",
+          "scenario": "parent_exception",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 0,
+          "join_us": {
+            "median": 15692,
+            "p95": 16137.7,
+            "max": 16432.5
+          },
+          "operation_us": {
+            "median": 15819.4,
+            "p95": 16343.2,
+            "max": 16524.5
+          }
+        },
+        {
+          "mode": "stop_aware",
+          "scenario": "parent_exception",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 0,
+          "join_us": {
+            "median": 56.4,
+            "p95": 77.4,
+            "max": 86.8
+          },
+          "operation_us": {
+            "median": 168.55,
+            "p95": 270.6,
+            "max": 284.8
+          }
+        }
+      ]
+    },
+    "wsl-1.jsonl": {
+      "sha256": "7cbbd717d3648b330b0591716a1826ab723a47e4f9619751f879130bf2b9df08",
+      "results": [
+        {
+          "mode": "sleep",
+          "scenario": "normal",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 60,
+          "join_us": {
+            "median": 1642.83,
+            "p95": 1671.36,
+            "max": 1698.17
+          },
+          "operation_us": {
+            "median": 2091.46,
+            "p95": 2107.1,
+            "max": 2142.53
+          }
+        },
+        {
+          "mode": "stop_aware",
+          "scenario": "normal",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 60,
+          "join_us": {
+            "median": 58.205,
+            "p95": 82.085,
+            "max": 84.11
+          },
+          "operation_us": {
+            "median": 511.574,
+            "p95": 561.994,
+            "max": 578.876
+          }
+        },
+        {
+          "mode": "sleep",
+          "scenario": "cancel",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 0,
+          "join_us": {
+            "median": 0.371,
+            "p95": 0.481,
+            "max": 0.521
+          },
+          "operation_us": {
+            "median": 2125.43,
+            "p95": 2176.05,
+            "max": 2184.66
+          },
+          "cancel_observed_us": {
+            "median": 2062.39,
+            "p95": 2076.34,
+            "max": 2077.26
+          }
+        },
+        {
+          "mode": "stop_aware",
+          "scenario": "cancel",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 0,
+          "join_us": {
+            "median": 0.3555,
+            "p95": 0.49,
+            "max": 0.521
+          },
+          "operation_us": {
+            "median": 2131.69,
+            "p95": 2182.06,
+            "max": 2195.97
+          },
+          "cancel_observed_us": {
+            "median": 2064.34,
+            "p95": 2078.82,
+            "max": 2103.22
+          }
+        },
+        {
+          "mode": "sleep",
+          "scenario": "cancel_error",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 0,
+          "join_us": {
+            "median": 0.3805,
+            "p95": 0.531,
+            "max": 1.744
+          },
+          "operation_us": {
+            "median": 2138.11,
+            "p95": 2187.46,
+            "max": 2193.97
+          },
+          "cancel_observed_us": {
+            "median": 2068.26,
+            "p95": 2089.01,
+            "max": 2101.76
+          }
+        },
+        {
+          "mode": "stop_aware",
+          "scenario": "cancel_error",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 0,
+          "join_us": {
+            "median": 0.3655,
+            "p95": 0.531,
+            "max": 0.551
+          },
+          "operation_us": {
+            "median": 2137.53,
+            "p95": 2183.49,
+            "max": 2197.67
+          },
+          "cancel_observed_us": {
+            "median": 2069.15,
+            "p95": 2083.49,
+            "max": 2088.44
+          }
+        },
+        {
+          "mode": "sleep",
+          "scenario": "replace",
+          "count": 60,
+          "stale_discarded": 60,
+          "accepted": 0,
+          "join_us": {
+            "median": 2064.97,
+            "p95": 2104.62,
+            "max": 2121.18
+          },
+          "operation_us": {
+            "median": 6237.41,
+            "p95": 6276.5,
+            "max": 6305.03
+          },
+          "replacement_us": {
+            "median": 6679.13,
+            "p95": 6734.87,
+            "max": 6765.04
+          }
+        },
+        {
+          "mode": "stop_aware",
+          "scenario": "replace",
+          "count": 60,
+          "stale_discarded": 60,
+          "accepted": 0,
+          "join_us": {
+            "median": 57.659,
+            "p95": 87.395,
+            "max": 100.15
+          },
+          "operation_us": {
+            "median": 4213.36,
+            "p95": 4271.34,
+            "max": 4278.92
+          },
+          "replacement_us": {
+            "median": 4662.66,
+            "p95": 4735.68,
+            "max": 4741.36
+          }
+        },
+        {
+          "mode": "sleep",
+          "scenario": "shutdown",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 0,
+          "join_us": {
+            "median": 0.371,
+            "p95": 0.531,
+            "max": 32.291
+          },
+          "operation_us": {
+            "median": 2134.86,
+            "p95": 2179.49,
+            "max": 2192.91
+          },
+          "cancel_observed_us": {
+            "median": 2061.92,
+            "p95": 2077.62,
+            "max": 2085.15
+          }
+        },
+        {
+          "mode": "stop_aware",
+          "scenario": "shutdown",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 0,
+          "join_us": {
+            "median": 0.3905,
+            "p95": 0.521,
+            "max": 0.541
+          },
+          "operation_us": {
+            "median": 2134.36,
+            "p95": 2177.8,
+            "max": 2191.51
+          },
+          "cancel_observed_us": {
+            "median": 2063.88,
+            "p95": 2077.13,
+            "max": 2080.21
+          }
+        },
+        {
+          "mode": "sleep",
+          "scenario": "error",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 0,
+          "join_us": {
+            "median": 1642.08,
+            "p95": 1671.05,
+            "max": 1699.13
+          },
+          "operation_us": {
+            "median": 2091.93,
+            "p95": 2112.71,
+            "max": 2122.16
+          }
+        },
+        {
+          "mode": "stop_aware",
+          "scenario": "error",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 0,
+          "join_us": {
+            "median": 51.117,
+            "p95": 83.508,
+            "max": 90.491
+          },
+          "operation_us": {
+            "median": 503.168,
+            "p95": 565.941,
+            "max": 585.399
+          }
+        },
+        {
+          "mode": "sleep",
+          "scenario": "race",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 1,
+          "join_us": {
+            "median": 17.086,
+            "p95": 2085.41,
+            "max": 2090.53
+          },
+          "operation_us": {
+            "median": 3188.14,
+            "p95": 6260.86,
+            "max": 6267.39
+          },
+          "cancel_observed_us": {
+            "median": 2066.47,
+            "p95": 2075.6,
+            "max": 2078.41
+          }
+        },
+        {
+          "mode": "stop_aware",
+          "scenario": "race",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 30,
+          "join_us": {
+            "median": 24.807,
+            "p95": 89.7,
+            "max": 92.315
+          },
+          "operation_us": {
+            "median": 3182.32,
+            "p95": 4285.21,
+            "max": 4289.9
+          },
+          "cancel_observed_us": {
+            "median": 2062.51,
+            "p95": 2075.74,
+            "max": 2078.6
+          }
+        },
+        {
+          "mode": "sleep",
+          "scenario": "parent_exception",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 0,
+          "join_us": {
+            "median": 2094.67,
+            "p95": 2118.46,
+            "max": 2135.28
+          },
+          "operation_us": {
+            "median": 2165.76,
+            "p95": 2200.74,
+            "max": 2214.83
+          }
+        },
+        {
+          "mode": "stop_aware",
+          "scenario": "parent_exception",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 0,
+          "join_us": {
+            "median": 53.106,
+            "p95": 74.572,
+            "max": 116.2
+          },
+          "operation_us": {
+            "median": 115.874,
+            "p95": 166.876,
+            "max": 197.234
+          }
+        }
+      ]
+    },
+    "wsl-2.jsonl": {
+      "sha256": "4aed7825083b507359a5617d3b739ca36201f95dadcb7fa17930bff42c1c83f6",
+      "results": [
+        {
+          "mode": "sleep",
+          "scenario": "normal",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 60,
+          "join_us": {
+            "median": 1641.89,
+            "p95": 1662.63,
+            "max": 1670.5
+          },
+          "operation_us": {
+            "median": 2091.9,
+            "p95": 2109.88,
+            "max": 2112.36
+          }
+        },
+        {
+          "mode": "stop_aware",
+          "scenario": "normal",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 60,
+          "join_us": {
+            "median": 52.369,
+            "p95": 72.607,
+            "max": 88.197
+          },
+          "operation_us": {
+            "median": 508.058,
+            "p95": 555.683,
+            "max": 578.064
+          }
+        },
+        {
+          "mode": "sleep",
+          "scenario": "cancel",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 0,
+          "join_us": {
+            "median": 0.3655,
+            "p95": 0.491,
+            "max": 0.521
+          },
+          "operation_us": {
+            "median": 2132.37,
+            "p95": 2171.15,
+            "max": 2187.47
+          },
+          "cancel_observed_us": {
+            "median": 2061.01,
+            "p95": 2073.9,
+            "max": 2080.71
+          }
+        },
+        {
+          "mode": "stop_aware",
+          "scenario": "cancel",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 0,
+          "join_us": {
+            "median": 0.3655,
+            "p95": 0.501,
+            "max": 41.779
+          },
+          "operation_us": {
+            "median": 2125.93,
+            "p95": 2175.36,
+            "max": 2199.96
+          },
+          "cancel_observed_us": {
+            "median": 2060.38,
+            "p95": 2075.31,
+            "max": 2087.11
+          }
+        },
+        {
+          "mode": "sleep",
+          "scenario": "cancel_error",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 0,
+          "join_us": {
+            "median": 0.3455,
+            "p95": 0.491,
+            "max": 1.513
+          },
+          "operation_us": {
+            "median": 2133.9,
+            "p95": 2188.06,
+            "max": 2209.58
+          },
+          "cancel_observed_us": {
+            "median": 2065.06,
+            "p95": 2080.99,
+            "max": 2102.59
+          }
+        },
+        {
+          "mode": "stop_aware",
+          "scenario": "cancel_error",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 0,
+          "join_us": {
+            "median": 0.391,
+            "p95": 0.491,
+            "max": 0.501
+          },
+          "operation_us": {
+            "median": 2129.44,
+            "p95": 2182.31,
+            "max": 2200.67
+          },
+          "cancel_observed_us": {
+            "median": 2064.14,
+            "p95": 2077.65,
+            "max": 2086.7
+          }
+        },
+        {
+          "mode": "sleep",
+          "scenario": "replace",
+          "count": 60,
+          "stale_discarded": 60,
+          "accepted": 0,
+          "join_us": {
+            "median": 2077.7,
+            "p95": 2114.79,
+            "max": 2120.87
+          },
+          "operation_us": {
+            "median": 6252.46,
+            "p95": 6285.4,
+            "max": 6316.1
+          },
+          "replacement_us": {
+            "median": 6691.05,
+            "p95": 6737.77,
+            "max": 6783.71
+          }
+        },
+        {
+          "mode": "stop_aware",
+          "scenario": "replace",
+          "count": 60,
+          "stale_discarded": 60,
+          "accepted": 0,
+          "join_us": {
+            "median": 60.77,
+            "p95": 89.679,
+            "max": 114.056
+          },
+          "operation_us": {
+            "median": 4224.76,
+            "p95": 4272.09,
+            "max": 4321.66
+          },
+          "replacement_us": {
+            "median": 4685.91,
+            "p95": 4750.68,
+            "max": 4772.36
+          }
+        },
+        {
+          "mode": "sleep",
+          "scenario": "shutdown",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 0,
+          "join_us": {
+            "median": 0.361,
+            "p95": 0.481,
+            "max": 0.501
+          },
+          "operation_us": {
+            "median": 2124.78,
+            "p95": 2164.44,
+            "max": 2168.4
+          },
+          "cancel_observed_us": {
+            "median": 2061.08,
+            "p95": 2081.26,
+            "max": 2089.05
+          }
+        },
+        {
+          "mode": "stop_aware",
+          "scenario": "shutdown",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 0,
+          "join_us": {
+            "median": 0.341,
+            "p95": 0.501,
+            "max": 0.531
+          },
+          "operation_us": {
+            "median": 2125.36,
+            "p95": 2172.05,
+            "max": 2178.37
+          },
+          "cancel_observed_us": {
+            "median": 2062.22,
+            "p95": 2072.21,
+            "max": 2077.14
+          }
+        },
+        {
+          "mode": "sleep",
+          "scenario": "error",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 0,
+          "join_us": {
+            "median": 1642.45,
+            "p95": 1660.64,
+            "max": 1685.52
+          },
+          "operation_us": {
+            "median": 2089.65,
+            "p95": 2107.84,
+            "max": 2129.34
+          }
+        },
+        {
+          "mode": "stop_aware",
+          "scenario": "error",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 0,
+          "join_us": {
+            "median": 54.4525,
+            "p95": 78.548,
+            "max": 86.624
+          },
+          "operation_us": {
+            "median": 506.049,
+            "p95": 567.314,
+            "max": 585.259
+          }
+        },
+        {
+          "mode": "sleep",
+          "scenario": "race",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 0,
+          "join_us": {
+            "median": 1034.89,
+            "p95": 2096.04,
+            "max": 2112.64
+          },
+          "operation_us": {
+            "median": 4195.44,
+            "p95": 6258,
+            "max": 6287.27
+          },
+          "cancel_observed_us": {
+            "median": 2068.83,
+            "p95": 2087.39,
+            "max": 2097.88
+          }
+        },
+        {
+          "mode": "stop_aware",
+          "scenario": "race",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 30,
+          "join_us": {
+            "median": 25.0925,
+            "p95": 89.58,
+            "max": 93.808
+          },
+          "operation_us": {
+            "median": 3188.84,
+            "p95": 4286.12,
+            "max": 4296.2
+          },
+          "cancel_observed_us": {
+            "median": 2061.56,
+            "p95": 2074.28,
+            "max": 2079.38
+          }
+        },
+        {
+          "mode": "sleep",
+          "scenario": "parent_exception",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 0,
+          "join_us": {
+            "median": 2099.43,
+            "p95": 2118.99,
+            "max": 2151.15
+          },
+          "operation_us": {
+            "median": 2166.16,
+            "p95": 2207.69,
+            "max": 2248.38
+          }
+        },
+        {
+          "mode": "stop_aware",
+          "scenario": "parent_exception",
+          "count": 60,
+          "stale_discarded": 0,
+          "accepted": 0,
+          "join_us": {
+            "median": 68.77,
+            "p95": 78.329,
+            "max": 86.775
+          },
+          "operation_us": {
+            "median": 147.735,
+            "p95": 214.216,
+            "max": 224.995
+          }
+        }
+      ]
+    }
+  }
+}

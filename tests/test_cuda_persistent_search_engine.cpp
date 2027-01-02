@@ -12,9 +12,13 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <vector>
+
+std::atomic<std::uint64_t>* generation_during_recheck = nullptr;
 
 extern "C" void hoohashv110(const void*, std::size_t, std::uint8_t output[32]) {
   std::fill_n(output, 32U, std::uint8_t{0});
+  if (generation_during_recheck) generation_during_recheck->store(10U);
 }
 
 namespace {
@@ -213,6 +217,63 @@ void changed_job_generation_discards_late_result(
   std::filesystem::remove(counter, ignored);
 }
 
+void generation_change_during_parent_recheck_is_discarded(
+    const std::filesystem::path& fake_engine, int argc, char** argv) {
+  pepepow::CpuWorkerPool cpu(1U);
+  const auto counter = counter_path();
+  pepepow::PersistentCudaSearchEngine engine(
+      cpu, options_for(fake_engine, counter, argc, argv, false, false));
+  const auto work = work_for(21U);
+  std::atomic<std::uint64_t> generation{9U};
+  const pepepow::CudaSearchWorkSnapshot fenced{
+      work.header, work.target_le, work.nonce_start, work.nonce_count,
+      work.connection_generation, work.job_generation, work.job_id, nullptr, &generation};
+  generation_during_recheck = &generation;
+  const auto result = engine.search(fenced, pepepow::SearchClock::now() + 2s);
+  generation_during_recheck = nullptr;
+  require(result.status == pepepow::SearchStatus::Cancelled && !result.candidate,
+          "generation changed during parent recheck but candidate was published");
+  std::error_code ignored;
+  std::filesystem::remove(counter, ignored);
+}
+
+void cpu_mock_ipc_benchmark(const std::filesystem::path& helper, int argc, char** argv) {
+  pepepow::CpuWorkerPool cpu(1U);
+  const auto counter = counter_path();
+  std::vector<double> wall, wait, residual;
+  {
+    pepepow::PersistentCudaSearchEngine engine(
+        cpu, options_for(helper, counter, argc, argv, false, false));
+    for (unsigned i = 0; i < 63; ++i) {
+      pepepow::CudaSearchProcessTimings timings;
+      const auto start = pepepow::SearchClock::now();
+      const auto result = engine.search(work_for(100U + i), start + 5s, nullptr, nullptr, &timings);
+      const auto elapsed = std::chrono::duration<double, std::micro>(pepepow::SearchClock::now() - start).count();
+      require(result.status == pepepow::SearchStatus::Found && result.candidate &&
+                  result.candidate->nonce == 100U + i && elapsed >= timings.cuda_child_wait_us,
+              "mock IPC benchmark failed or timing bounds invalid");
+      if (i >= 3) {
+        wall.push_back(elapsed);
+        wait.push_back(static_cast<double>(timings.cuda_child_wait_us));
+        residual.push_back(elapsed - timings.cuda_child_wait_us);
+      }
+    }
+    (void)engine.shutdown_with_timings();
+  }
+  std::error_code ignored;
+  std::filesystem::remove(counter, ignored);
+  const auto stats = [](std::vector<double> values) {
+    std::sort(values.begin(), values.end());
+    const auto n = values.size();
+    std::cout << "{\"median\":" << (values[(n - 1) / 2] + values[n / 2]) / 2
+              << ",\"p95\":" << values[(95 * n + 99) / 100 - 1]
+              << ",\"max\":" << values.back() << '}';
+  };
+  std::cout << "{\"samples\":" << wall.size() << ",\"wall_us\":"; stats(wall);
+  std::cout << ",\"child_wait_us\":"; stats(wait);
+  std::cout << ",\"outside_child_wait_us\":"; stats(residual); std::cout << "}\n";
+}
+
 void native_cuda_child_adapter_roundtrip(
     const std::filesystem::path& engine_path,
     const std::filesystem::path& oracle_path) {
@@ -245,6 +306,10 @@ void native_cuda_child_adapter_roundtrip(
 int main(int argc, char** argv) {
   try {
     require(argc >= 2, "test requires the fake persistent engine path");
+    if (argc == 4 && std::string(argv[3]) == "--cpu-bench") {
+      cpu_mock_ipc_benchmark(argv[1], argc, argv);
+      return 0;
+    }
     search_deadline_policy_keeps_parent_managed_requests_open();
     const std::filesystem::path fake_engine(argv[1]);
     const auto reuse_counter = counter_path();
@@ -256,6 +321,7 @@ int main(int argc, char** argv) {
         fake_engine, counter_path(), argc, argv);
     changed_job_generation_discards_late_result(
         fake_engine, counter_path(), argc, argv);
+    generation_change_during_parent_recheck_is_discarded(fake_engine, argc, argv);
     if (argc >= 4) {
       native_cuda_child_adapter_roundtrip(argv[2], argv[3]);
       std::cout << "native CUDA child adapter roundtrip passed\n";

@@ -51,7 +51,13 @@ __device__ __forceinline__ double openlibmFromWords(std::uint32_t high,
   return __longlong_as_double(static_cast<long long>(bits));
 }
 
+#if defined(PEPEPOW_CUDA_STAGE8_OUTLINE_REDUCTION)
+// Keep the large-argument reduction's scratch arrays in a separate device
+// function for the research build. Arithmetic and fallback paths are unchanged.
+__device__ __noinline__ int openlibmKernelRemPio2(const double *x,
+#else
 __device__ __forceinline__ int openlibmKernelRemPio2(const double *x,
+#endif
                                                       double *y,
                                                       int e0,
                                                       int nx) {

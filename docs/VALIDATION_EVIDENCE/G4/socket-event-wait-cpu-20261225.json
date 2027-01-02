@@ -1,0 +1,241 @@
+{
+  "cpu_profiles": {
+    "0-baseline": {
+      "active_hps": 39354.65359618204,
+      "elapsed_s": 2.2847187,
+      "fixture_sha256": "9efd5114ad711e83e62b2d30f4662de511f7afa055125f8fd5b934277d3762c5",
+      "hashes": 74752,
+      "miner_sha256": "6928b4dc758402b8c2d51f7d28fb36068f4490b3e2b19d58f3f19a6106ec2a05",
+      "profiler_sha256": "91a85f348172fd8676a84383d6c9bbfd7a5c04f89845af82ef88ded5c4f1d5de",
+      "sha256": "dcfafdefaeebca6ad00b98392ffa29bba669e3561aa4278121413fb9ac5692af",
+      "whole_hps": 32718.251047711037
+    },
+    "0-condition": {
+      "active_hps": 39209.980165263936,
+      "elapsed_s": 2.3010112,
+      "fixture_sha256": "9efd5114ad711e83e62b2d30f4662de511f7afa055125f8fd5b934277d3762c5",
+      "hashes": 87040,
+      "miner_sha256": "feffd01981af43f59c6af58a16b73efaca9fe4f715d5f06d5f7c89d9f58b8971",
+      "profiler_sha256": "91a85f348172fd8676a84383d6c9bbfd7a5c04f89845af82ef88ded5c4f1d5de",
+      "sha256": "f2373507b0126a375680a6eadabe0c23f150e57b393d63f7a8f7cb759a8f978e",
+      "whole_hps": 37826.84760508771
+    },
+    "0-event": {
+      "active_hps": 38791.965264406106,
+      "elapsed_s": 2.2915371,
+      "fixture_sha256": "9efd5114ad711e83e62b2d30f4662de511f7afa055125f8fd5b934277d3762c5",
+      "hashes": 86528,
+      "miner_sha256": "546039b13460621e5fa1f6dd72b77eec0b67359daf20a7f7e4e0a16f295c7921",
+      "profiler_sha256": "91a85f348172fd8676a84383d6c9bbfd7a5c04f89845af82ef88ded5c4f1d5de",
+      "sha256": "1be4f688f57d48876036c65a7e6e5e057f0b58fc786896a8dd9b28cb13a4571f",
+      "whole_hps": 37759.80759814013
+    },
+    "1-baseline": {
+      "active_hps": 38833.24184056922,
+      "elapsed_s": 2.2900951,
+      "fixture_sha256": "9efd5114ad711e83e62b2d30f4662de511f7afa055125f8fd5b934277d3762c5",
+      "hashes": 73216,
+      "miner_sha256": "6928b4dc758402b8c2d51f7d28fb36068f4490b3e2b19d58f3f19a6106ec2a05",
+      "profiler_sha256": "91a85f348172fd8676a84383d6c9bbfd7a5c04f89845af82ef88ded5c4f1d5de",
+      "sha256": "912c55fd7f54bd146b5798a07305ad001041457b711065d31135dc909459a00b",
+      "whole_hps": 31970.72470920531
+    },
+    "1-condition": {
+      "active_hps": 39408.40847560021,
+      "elapsed_s": 2.288717,
+      "fixture_sha256": "9efd5114ad711e83e62b2d30f4662de511f7afa055125f8fd5b934277d3762c5",
+      "hashes": 88064,
+      "miner_sha256": "feffd01981af43f59c6af58a16b73efaca9fe4f715d5f06d5f7c89d9f58b8971",
+      "profiler_sha256": "91a85f348172fd8676a84383d6c9bbfd7a5c04f89845af82ef88ded5c4f1d5de",
+      "sha256": "f45b8ce9950e7f035f93451224834c6726addc414d80590c806f50eaa89d259d",
+      "whole_hps": 38477.45265141998
+    },
+    "1-event": {
+      "active_hps": 38961.85180465581,
+      "elapsed_s": 2.2947762,
+      "fixture_sha256": "9efd5114ad711e83e62b2d30f4662de511f7afa055125f8fd5b934277d3762c5",
+      "hashes": 86528,
+      "miner_sha256": "546039b13460621e5fa1f6dd72b77eec0b67359daf20a7f7e4e0a16f295c7921",
+      "profiler_sha256": "91a85f348172fd8676a84383d6c9bbfd7a5c04f89845af82ef88ded5c4f1d5de",
+      "sha256": "221ac4ede0190b002075ded91c39966bcf824747051c61769b073cdabcb211d1",
+      "whole_hps": 37706.50924477952
+    }
+  },
+  "latency": {
+    "baseline": {
+      "median_ms": 0.8110999999999999,
+      "miner_sha256": "6928b4dc758402b8c2d51f7d28fb36068f4490b3e2b19d58f3f19a6106ec2a05",
+      "p95_ms": 0.9715,
+      "samples": 20,
+      "sha256": "c60879382b9eac37c425f3e69e030648553ded0c0dde2c58712083500b390bea",
+      "stop_to_exit_ms": 29.8975
+    },
+    "condition": {
+      "median_ms": 9.3779,
+      "miner_sha256": "feffd01981af43f59c6af58a16b73efaca9fe4f715d5f06d5f7c89d9f58b8971",
+      "p95_ms": 10.2455,
+      "samples": 20,
+      "sha256": "467e25c13743efdc95c2865b9d6c018a068242a298b30a39f5bc0286841dd0f2",
+      "stop_to_exit_ms": 43.259
+    },
+    "event": {
+      "median_ms": 0.78025,
+      "miner_sha256": "546039b13460621e5fa1f6dd72b77eec0b67359daf20a7f7e4e0a16f295c7921",
+      "p95_ms": 0.9128,
+      "samples": 20,
+      "sha256": "b7bb4b8eeb04830c5b8008481d0c4999bd43c2a0b809b918db3818c0987a06da",
+      "stop_to_exit_ms": 32.0679
+    }
+  },
+  "limitations": [
+    "No GPU execution for the socket-event candidate.",
+    "Two short reversed CPU profile pairs and 20 local job replacements per variant.",
+    "External event observation includes reader scheduling. No production network behavior is established."
+  ],
+  "paired_gains": {
+    "condition": {
+      "active_hps": {
+        "median_percent": 0.5567523712587619,
+        "paired_percent": [
+          -0.3676145454171609,
+          1.4811192879346846
+        ]
+      },
+      "whole_hps": {
+        "median_percent": 17.98302439753323,
+        "paired_percent": [
+          15.61390475892832,
+          20.352144036138142
+        ]
+      }
+    },
+    "event": {
+      "active_hps": {
+        "median_percent": -0.5493016573926646,
+        "paired_percent": [
+          -1.429788551945288,
+          0.33118523715995885
+        ]
+      },
+      "whole_hps": {
+        "median_percent": 16.674871810075096,
+        "paired_percent": [
+          15.409003809761401,
+          17.940739810388795
+        ]
+      }
+    }
+  },
+  "schema_version": 1,
+  "scope": "Windows CPU-only socket event research",
+  "source_sha256": {
+    "include/pepepow/socket_search_wait.hpp": "0de03007c285a14399781ee6829f21361ac4c85fa257a7b0e5199648ece0dc71",
+    "tools/offline_stratum_miner.cpp": "588a7c547a6ce0223a8940d89459d1339d12f5bd3f69f538dc38c261f9ac2e6d",
+    "tools/research/session_wait/socket_event_probe.cpp": "e176ed71fccb283485340fc482b8cccf8295e559598667586696744acb625715",
+    "tools/research/session_wait/test_socket_search_wait.cpp": "0fdfca8c773434c2bee00d6ac30f44f3afc954f5bde049df9f53f477c79be203"
+  },
+  "synthetic_probe": {
+    "data": {
+      "groups": [
+        {
+          "delay_ms": 5,
+          "median_ms": 15.5863,
+          "mode": "socket_poll",
+          "p95_ms": 16.0831,
+          "samples": 20,
+          "trigger": "completion"
+        },
+        {
+          "delay_ms": 5,
+          "median_ms": 0.0045,
+          "mode": "condition_wait",
+          "p95_ms": 0.0203,
+          "samples": 20,
+          "trigger": "completion"
+        },
+        {
+          "delay_ms": 5,
+          "median_ms": 0.01165,
+          "mode": "socket_event",
+          "p95_ms": 0.0179,
+          "samples": 20,
+          "trigger": "completion"
+        },
+        {
+          "delay_ms": 25,
+          "median_ms": 15.5198,
+          "mode": "socket_poll",
+          "p95_ms": 16.0302,
+          "samples": 20,
+          "trigger": "completion"
+        },
+        {
+          "delay_ms": 25,
+          "median_ms": 0.00785,
+          "mode": "condition_wait",
+          "p95_ms": 0.0143,
+          "samples": 20,
+          "trigger": "completion"
+        },
+        {
+          "delay_ms": 25,
+          "median_ms": 0.01225,
+          "mode": "socket_event",
+          "p95_ms": 0.0188,
+          "samples": 20,
+          "trigger": "completion"
+        },
+        {
+          "delay_ms": 5,
+          "median_ms": 0.04965,
+          "mode": "socket_poll",
+          "p95_ms": 0.0801,
+          "samples": 20,
+          "trigger": "network"
+        },
+        {
+          "delay_ms": 5,
+          "median_ms": 15.5972,
+          "mode": "condition_wait",
+          "p95_ms": 16.0413,
+          "samples": 20,
+          "trigger": "network"
+        },
+        {
+          "delay_ms": 5,
+          "median_ms": 0.05585,
+          "mode": "socket_event",
+          "p95_ms": 0.0959,
+          "samples": 20,
+          "trigger": "network"
+        },
+        {
+          "delay_ms": 25,
+          "median_ms": 0.0745,
+          "mode": "socket_poll",
+          "p95_ms": 0.1038,
+          "samples": 20,
+          "trigger": "network"
+        },
+        {
+          "delay_ms": 25,
+          "median_ms": 15.5969,
+          "mode": "condition_wait",
+          "p95_ms": 16.0643,
+          "samples": 20,
+          "trigger": "network"
+        },
+        {
+          "delay_ms": 25,
+          "median_ms": 0.0661,
+          "mode": "socket_event",
+          "p95_ms": 0.1072,
+          "samples": 20,
+          "trigger": "network"
+        }
+      ],
+      "scope": "Windows CPU-only synthetic loopback"
+    },
+    "sha256": "f643528a3e0488f5022daa15af0c5b9b4107a8332d4548fbdb0fc80c68c6d0f6"
+  }
+}

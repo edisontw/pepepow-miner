@@ -121,6 +121,28 @@ void test_nonce_range_full_space_and_boundaries() {
       "empty nonce range was accepted");
 }
 
+void test_large_batch_frame_and_nonce_boundary() {
+  for (const std::uint32_t batch : {512U, 1024U}) {
+    const auto sent = request(17, 4, 9, UINT32_MAX - batch + 1U, batch);
+    auto response = complete_for(sent);
+    response.candidates.clear();
+    for (std::uint32_t offset = 0; offset < batch; ++offset)
+      response.candidates.push_back(Candidate{sent.work().nonce_start() + offset, {}});
+    const auto encoded = encode_search_response(response);
+    require(encoded.size() < kMaxFrameBytes, "large batch exceeds frame budget");
+    const auto message = parse_engine_message(encoded);
+    const auto* parsed = std::get_if<SearchResponse>(&message);
+    require(parsed && parsed->candidates.size() == batch &&
+                parsed->candidates.back().nonce == UINT32_MAX,
+            "large batch lost boundary candidates");
+    validate_response_for_request(sent, *parsed);
+    auto wrong_generation = *parsed;
+    ++wrong_generation.job_generation;
+    require_protocol_error([&] { validate_response_for_request(sent, wrong_generation); },
+                           "large batch accepted a different generation");
+  }
+}
+
 void test_response_correlation_and_candidate_bounds() {
   const auto sent = request(7);
   const auto original = complete_for(sent);
@@ -348,6 +370,7 @@ int main() {
   try {
     test_search_message_round_trip_and_strict_schema();
     test_nonce_range_full_space_and_boundaries();
+    test_large_batch_frame_and_nonce_boundary();
     test_response_correlation_and_candidate_bounds();
     test_optional_persistent_timing_extension();
     test_strict_terminal_and_error_semantics();

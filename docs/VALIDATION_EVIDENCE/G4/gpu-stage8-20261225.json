@@ -1,0 +1,549 @@
+{
+  "schema_version": 1,
+  "base_main": "f8a9e6dfa43e2d1534fe698914231e7b0f47b7ef",
+  "scope": "Owner-approved local offline research; no production pool or release",
+  "host": {
+    "os_version": "Windows NT 10.0.26300.10251, 26H2",
+    "registry_product_name": "Windows 10 Pro",
+    "gpu": "NVIDIA GeForce RTX 3060 12 GB",
+    "driver": "610.88",
+    "execution": "native Windows; WSL not exercised"
+  },
+  "source_sha256": {
+    "tools/gpu/CMakeLists.txt": "e0c72a9e0bfa607bbbdd519941cfe0633c35c13e4e7fe4e11e4013a7c2e2fd98",
+    "tools/gpu/cuda_hoohash_digest_stage.cu": "2d28c1b45015b38d1f828374ae20ea06597b1118635cfa6fe371fd22f4373a1c",
+    "tools/gpu/cuda_openlibm_trig_diagnostic.cuh": "7f1bd9be943a856f211317080c1d96cedc3b8bf3bdc3a2d21d023c1cc1ec495f",
+    "tools/gpu/cuda_hoohash_fp64_diagnostic.cuh": "5f0953ef58e49211e1dfe2ca7d36b99f23a6430168fb9b192ee6d46f903f0e59",
+    "tools/research/hybrid_q28_core_probe.c": "4432f5d3cc7743c78b7682c3a5047407f3a9e1ebcc682716b789847f679544b8",
+    "tools/research/gpu_stage8_compare.py": "f1007b0ffea3809f043ddcadf05903e7066da883f18b42fe03c22f8e603a5ade",
+    "tools/research/gpu_stage41_profile.py": "18fd6d5afcb426a585dc9e063f941cf24de03a10503343db16c526a83f9ea6a1",
+    "tools/research/gpu_stage8_static.py": "f8ccd9f9e547ddc538638b7be58b8539041d65f2989f4a626f5997cdaed6ab76",
+    "tools/research/hybrid_q28_run.py": "5447d6e7b425af1c9c202bcb1623594d8f06d285945dc1455f2a30c07cc1fbc4",
+    "tools/research/CMakeLists.txt": "4121f93d1f47228cb43ce026319e39b1021362a1803e59d6fdde001ae642371f",
+    "tests/test_gpu_stage8_research.py": "2cf89561468217c678ee9c88900395edb81bfa76673b6f85266ce77798a6bceb"
+  },
+  "pins": {
+    "core": "bc08108ceccd957c79040dc7fedc1d56d8d47f97",
+    "openlibm": "9fbeafcd4f1b6ef6aa3946c1c8faead50f38a94d"
+  },
+  "stage41": {
+    "status": "paused_before_collection",
+    "reason": "Other compute or unidentified GPU client detected",
+    "samples": 14,
+    "utilization_samples": [
+      3,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      2,
+      0,
+      10,
+      0,
+      0,
+      3
+    ],
+    "interference": "llama-server.exe GPU client",
+    "non_admin_query": "ERR_NVGPUCTRPERM; exit code 0",
+    "hardware_counters": "not measured",
+    "receipt_sha256": "c606365d31f1429a84ac83f9009a52e5e53c4be4a028f09d7f66816ebbd6a84b",
+    "tool_hardening_after_run": "Owner approval flag and monitor classification tightened after the attempt"
+  },
+  "compiler": {
+    "cuda": "13.3.1 overlay",
+    "host": "MSVC 19.44.35230",
+    "architecture": "sm_86",
+    "flags": [
+      "--fmad=false",
+      "--ftz=false",
+      "--prec-div=true",
+      "--prec-sqrt=true"
+    ],
+    "strict": {
+      "registers_per_thread": 80,
+      "stack_bytes": 688,
+      "spill_load_bytes": 0,
+      "spill_store_bytes": 0
+    },
+    "outline": {
+      "registers_per_thread": 63,
+      "stack_bytes": 592,
+      "spill_load_bytes": 0,
+      "spill_store_bytes": 0
+    },
+    "static_kernel_counts": {
+      "strict": {
+        "decoded_instructions": 6336,
+        "opcodes": {
+          "BRA": 407,
+          "BREAK": 30,
+          "BSSY": 166,
+          "BSYNC": 166,
+          "CALL": 7,
+          "CS2R": 67,
+          "DADD": 750,
+          "DFMA": 61,
+          "DMUL": 657,
+          "DSETP": 27,
+          "EXIT": 2,
+          "F2I": 48,
+          "FFMA": 3,
+          "FRND": 5,
+          "FSEL": 14,
+          "FSETP": 12,
+          "I2F": 56,
+          "IABS": 6,
+          "IADD3": 459,
+          "IMAD": 625,
+          "IMNMX": 26,
+          "ISETP": 397,
+          "LDC": 16,
+          "LDG": 33,
+          "LDL": 908,
+          "LEA": 273,
+          "LOP3": 430,
+          "MOV": 5,
+          "MUFU": 9,
+          "NOP": 9,
+          "PLOP3": 51,
+          "PRMT": 67,
+          "R2UR": 1,
+          "RET": 3,
+          "S2R": 5,
+          "SEL": 12,
+          "SHF": 287,
+          "STG": 32,
+          "STL": 144,
+          "UIADD3": 10,
+          "UIMAD": 1,
+          "UISETP": 3,
+          "ULDC": 20,
+          "ULEA": 17,
+          "ULOP3": 5,
+          "UMOV": 3,
+          "WARPSYNC": 1
+        }
+      },
+      "candidate": {
+        "decoded_instructions": 4624,
+        "opcodes": {
+          "BRA": 263,
+          "BREAK": 22,
+          "BSSY": 101,
+          "BSYNC": 101,
+          "CALL": 9,
+          "CS2R": 39,
+          "DADD": 497,
+          "DFMA": 61,
+          "DMUL": 437,
+          "DSETP": 24,
+          "EXIT": 2,
+          "F2I": 29,
+          "FFMA": 3,
+          "FRND": 4,
+          "FSEL": 10,
+          "FSETP": 12,
+          "I2F": 52,
+          "IABS": 3,
+          "IADD3": 339,
+          "IMAD": 632,
+          "IMNMX": 14,
+          "ISETP": 246,
+          "LDC": 18,
+          "LDG": 66,
+          "LDL": 643,
+          "LEA": 45,
+          "LOP3": 395,
+          "MOV": 7,
+          "MUFU": 9,
+          "NOP": 10,
+          "PLOP3": 30,
+          "PRMT": 67,
+          "RET": 4,
+          "S2R": 2,
+          "SEL": 9,
+          "SHF": 277,
+          "STG": 32,
+          "STL": 108,
+          "ULDC": 1,
+          "WARPSYNC": 1
+        }
+      }
+    },
+    "static_report_sha256": "f0830d168b22b595dc28f0ef3897b5cf5960ef1f7060fc416c914d651bee35b9"
+  },
+  "hybrid_cpu": {
+    "status": "pass",
+    "cpu_only": true,
+    "pinned_kats": 5,
+    "totals": {
+      "count": 10000,
+      "certified": 10000,
+      "branch_fallback": 0,
+      "row_fallback": 0,
+      "range_fallback": 0,
+      "mismatches": 0
+    },
+    "digest_sha256": "9e3dac7b8432ff75f4479bf531e60027be3b5e2448c89ad4fe19d8f5ea037db9",
+    "artifacts": {
+      "probe": "701ce1ca1e8aa909e74e1c3d27ca13c02982d7191fb2a08d1beb8b74346dc7f9",
+      "oracle": "acb48471bed587234ce9383d60e4706393d7711045ae982abdccc89e0c52f3b4"
+    }
+  },
+  "gpu_parity": {
+    "64": {
+      "passed": true,
+      "digests": 10005,
+      "registers_per_thread": 63,
+      "local_bytes_per_thread": 592,
+      "theoretical_occupancy_percent": 66.66666666666667,
+      "report_sha256": "9822c3124c0d95e3183447ea85c6005631235ce18dec97c5793e0465cc9a6a14"
+    },
+    "128": {
+      "passed": true,
+      "digests": 10005,
+      "registers_per_thread": 63,
+      "local_bytes_per_thread": 592,
+      "theoretical_occupancy_percent": 66.66666666666667,
+      "report_sha256": "8c78d8668fae40d698a09c6b60f710095f82ef425073654de2a237a7cacdbcc3"
+    },
+    "256": {
+      "passed": true,
+      "digests": 10005,
+      "registers_per_thread": 63,
+      "local_bytes_per_thread": 592,
+      "theoretical_occupancy_percent": 66.66666666666667,
+      "report_sha256": "d1708d3614f88e79ec7caaeb29cf1a08a8d7cbf97a74877269b88835f57da614"
+    }
+  },
+  "gpu_comparison": {
+    "status": "pass",
+    "device": "NVIDIA GeForce RTX 3060",
+    "idle_average_percent": [
+      5.966666666666667,
+      5.533333333333333,
+      5.966666666666667
+    ],
+    "temperature_range_c": [
+      32,
+      36
+    ],
+    "elapsed_seconds": [
+      37.352318700024625,
+      41.95208499999717,
+      45.14159639997524
+    ],
+    "artifacts": {
+      "oracle": "608fb0db682588b4b0969de9e8986767b0e1ecbbe58a8aedaf09517e8268661f",
+      "miner": "e2306ac3a5939d4091d07dd39170e0f3a1d92c92aa26ecca22a0ba2d776f2ac0",
+      "stage_strict": "1f3fedb4b2161ba030cddf281c19771bdd4f851d83d1787974b932e3ad252fed",
+      "stage_lut": "211b75bdd4a29564190ba6a74976259e8fb09b79a34e5148a9d4f6130e4d5d96",
+      "stage_outline": "5249c9d4b537a7e75576abdda06affb5d06396350ea730746e49e57e34e0d9d9",
+      "search_strict": "f9aee30883cbb53a1e78feb12014526ca526891b1f53f9630d1e8c198c11d338",
+      "search_lut": "7fc262ad74e9fbea249a05ff156bda4cd1ca41dd2394bca82a810deacc6d2d6e",
+      "search_outline": "d40740cdef5b99f5c22ebf2015fd0144a494ed5370b4cfac42c0fd285e44e451",
+      "source": "2d28c1b45015b38d1f828374ae20ea06597b1118635cfa6fe371fd22f4373a1c",
+      "reduction": "7f1bd9be943a856f211317080c1d96cedc3b8bf3bdc3a2d21d023c1cc1ec495f",
+      "runner": "dbf336c12c4d66b574d1da6e3af1e5695778a5f47853b3c1799c8bc46266b37f"
+    },
+    "rebuilt_oracle_matches_prior_benchmark": true,
+    "original_search_outline_sha256": "72b7b3f2eb746e27e018e555b74252a0fa65a86f647e6fbd89f7e050c27c4432",
+    "prior_oracle_sha256": "f932a4d475ca518c711ca55936490e64fc82388a045cac14d058fa58270139f4",
+    "kernel_samples": [
+      {
+        "pair": 0,
+        "variant": "strict",
+        "digest_ms": 29.067264556884766,
+        "digest_hps": 86007.40517249185,
+        "pipeline_ms": 30.82956886291504,
+        "pipeline_hps": 81090.98155463523,
+        "resources": {
+          "threads_per_block": 128,
+          "grid_blocks": 20,
+          "registers_per_thread": 80,
+          "local_memory_bytes_per_thread": 688,
+          "static_shared_memory_bytes_per_block": 0,
+          "warps_per_block": 4,
+          "theoretical_max_active_blocks_per_sm": 6,
+          "theoretical_active_warps_per_sm": 24,
+          "max_warps_per_sm": 48,
+          "theoretical_warp_occupancy_percent": 50
+        }
+      },
+      {
+        "pair": 0,
+        "variant": "lut",
+        "digest_ms": 27.93062400817871,
+        "digest_hps": 89507.4882418647,
+        "pipeline_ms": 29.511680603027344,
+        "pipeline_hps": 84712.22068402119,
+        "resources": {
+          "threads_per_block": 128,
+          "grid_blocks": 20,
+          "registers_per_thread": 80,
+          "local_memory_bytes_per_thread": 688,
+          "static_shared_memory_bytes_per_block": 0,
+          "warps_per_block": 4,
+          "theoretical_max_active_blocks_per_sm": 6,
+          "theoretical_active_warps_per_sm": 24,
+          "max_warps_per_sm": 48,
+          "theoretical_warp_occupancy_percent": 50
+        }
+      },
+      {
+        "pair": 0,
+        "variant": "outline",
+        "digest_ms": 28.1661434173584,
+        "digest_hps": 88759.04531748159,
+        "pipeline_ms": 29.676544189453125,
+        "pipeline_hps": 84241.61465837002,
+        "resources": {
+          "threads_per_block": 128,
+          "grid_blocks": 20,
+          "registers_per_thread": 63,
+          "local_memory_bytes_per_thread": 592,
+          "static_shared_memory_bytes_per_block": 0,
+          "warps_per_block": 4,
+          "theoretical_max_active_blocks_per_sm": 8,
+          "theoretical_active_warps_per_sm": 32,
+          "max_warps_per_sm": 48,
+          "theoretical_warp_occupancy_percent": 66.66666666666667
+        }
+      },
+      {
+        "pair": 1,
+        "variant": "outline",
+        "digest_ms": 28.39244842529297,
+        "digest_hps": 88051.58197532954,
+        "pipeline_ms": 29.896703720092773,
+        "pipeline_hps": 83621.25883194999,
+        "resources": {
+          "threads_per_block": 128,
+          "grid_blocks": 20,
+          "registers_per_thread": 63,
+          "local_memory_bytes_per_thread": 592,
+          "static_shared_memory_bytes_per_block": 0,
+          "warps_per_block": 4,
+          "theoretical_max_active_blocks_per_sm": 8,
+          "theoretical_active_warps_per_sm": 32,
+          "max_warps_per_sm": 48,
+          "theoretical_warp_occupancy_percent": 66.66666666666667
+        }
+      },
+      {
+        "pair": 1,
+        "variant": "lut",
+        "digest_ms": 27.421695709228516,
+        "digest_hps": 91168.6872507541,
+        "pipeline_ms": 28.98636817932129,
+        "pipeline_hps": 86247.43826249629,
+        "resources": {
+          "threads_per_block": 128,
+          "grid_blocks": 20,
+          "registers_per_thread": 80,
+          "local_memory_bytes_per_thread": 688,
+          "static_shared_memory_bytes_per_block": 0,
+          "warps_per_block": 4,
+          "theoretical_max_active_blocks_per_sm": 6,
+          "theoretical_active_warps_per_sm": 24,
+          "max_warps_per_sm": 48,
+          "theoretical_warp_occupancy_percent": 50
+        }
+      },
+      {
+        "pair": 1,
+        "variant": "strict",
+        "digest_ms": 29.041664123535156,
+        "digest_hps": 86083.22131148187,
+        "pipeline_ms": 30.5930233001709,
+        "pipeline_hps": 81717.97783666692,
+        "resources": {
+          "threads_per_block": 128,
+          "grid_blocks": 20,
+          "registers_per_thread": 80,
+          "local_memory_bytes_per_thread": 688,
+          "static_shared_memory_bytes_per_block": 0,
+          "warps_per_block": 4,
+          "theoretical_max_active_blocks_per_sm": 6,
+          "theoretical_active_warps_per_sm": 24,
+          "max_warps_per_sm": 48,
+          "theoretical_warp_occupancy_percent": 50
+        }
+      }
+    ],
+    "miner_samples": [
+      {
+        "pair": 0,
+        "variant": "strict",
+        "accepted": 0,
+        "active_search_timing_status": "measured",
+        "average_active_search_rate_hps": 4893.226714166232,
+        "elapsed_seconds": 2.4529634,
+        "hashes": 9472,
+        "invalid": 0,
+        "local_hashrate_hps": 4893.226714166232,
+        "pool_errors": 0,
+        "rejected": 0,
+        "stale_candidates": 0,
+        "stop_reason": "stop_file",
+        "whole_session_hashrate_hps": 3861.451825983217
+      },
+      {
+        "pair": 0,
+        "variant": "lut",
+        "accepted": 0,
+        "active_search_timing_status": "measured",
+        "average_active_search_rate_hps": 5137.298425420263,
+        "elapsed_seconds": 2.4112927,
+        "hashes": 9216,
+        "invalid": 0,
+        "local_hashrate_hps": 5137.298425420263,
+        "pool_errors": 0,
+        "rejected": 0,
+        "stale_candidates": 0,
+        "stop_reason": "stop_file",
+        "whole_session_hashrate_hps": 3822.016298560519
+      },
+      {
+        "pair": 0,
+        "variant": "outline",
+        "accepted": 0,
+        "active_search_timing_status": "measured",
+        "average_active_search_rate_hps": 5057.292384044726,
+        "elapsed_seconds": 2.39832,
+        "hashes": 9216,
+        "invalid": 0,
+        "local_hashrate_hps": 5057.292384044726,
+        "pool_errors": 0,
+        "rejected": 0,
+        "stale_candidates": 0,
+        "stop_reason": "stop_file",
+        "whole_session_hashrate_hps": 3842.6898829180427
+      },
+      {
+        "pair": 1,
+        "variant": "strict",
+        "accepted": 0,
+        "active_search_timing_status": "measured",
+        "average_active_search_rate_hps": 4923.564229690425,
+        "elapsed_seconds": 2.4585794,
+        "hashes": 9600,
+        "invalid": 0,
+        "local_hashrate_hps": 4923.564229690425,
+        "pool_errors": 0,
+        "rejected": 0,
+        "stale_candidates": 0,
+        "stop_reason": "stop_file",
+        "whole_session_hashrate_hps": 3904.6939057571212
+      },
+      {
+        "pair": 1,
+        "variant": "lut",
+        "accepted": 0,
+        "active_search_timing_status": "measured",
+        "average_active_search_rate_hps": 5139.736588499839,
+        "elapsed_seconds": 2.4052269,
+        "hashes": 9216,
+        "invalid": 0,
+        "local_hashrate_hps": 5139.736588499839,
+        "pool_errors": 0,
+        "rejected": 0,
+        "stale_candidates": 0,
+        "stop_reason": "stop_file",
+        "whole_session_hashrate_hps": 3831.6551340748765
+      },
+      {
+        "pair": 1,
+        "variant": "outline",
+        "accepted": 0,
+        "active_search_timing_status": "measured",
+        "average_active_search_rate_hps": 5092.337292198269,
+        "elapsed_seconds": 2.4051621,
+        "hashes": 9216,
+        "invalid": 0,
+        "local_hashrate_hps": 5092.337292198269,
+        "pool_errors": 0,
+        "rejected": 0,
+        "stale_candidates": 0,
+        "stop_reason": "stop_file",
+        "whole_session_hashrate_hps": 3831.7583667229746
+      }
+    ],
+    "gains_percent": {
+      "digest_hps": {
+        "lut": {
+          "paired_percent": [
+            4.069513621941345,
+            5.907615748800876
+          ],
+          "median_percent": 4.988564685371111
+        },
+        "outline": {
+          "paired_percent": [
+            3.1993060823904518,
+            2.2865787709376972
+          ],
+          "median_percent": 2.7429424266640745
+        }
+      },
+      "pipeline_hps": {
+        "lut": {
+          "paired_percent": [
+            4.465649644339464,
+            5.542795533784006
+          ],
+          "median_percent": 5.004222589061735
+        },
+        "outline": {
+          "paired_percent": [
+            3.8853064093348433,
+            2.32908479341869
+          ],
+          "median_percent": 3.1071956013767665
+        }
+      },
+      "average_active_search_rate_hps": {
+        "lut": {
+          "paired_percent": [
+            4.987950191382429,
+            4.390566441803201
+          ],
+          "median_percent": 4.689258316592815
+        },
+        "outline": {
+          "paired_percent": [
+            3.3529137205826176,
+            3.427863528012831
+          ],
+          "median_percent": 3.3903886242977244
+        }
+      },
+      "whole_session_hashrate_hps": {
+        "lut": {
+          "paired_percent": [
+            -1.0212616704769362,
+            -1.8705377027007364
+          ],
+          "median_percent": -1.4458996865888363
+        },
+        "outline": {
+          "paired_percent": [
+            -0.48587795240452314,
+            -1.8678938937213396
+          ],
+          "median_percent": -1.1768859230629314
+        }
+      }
+    },
+    "raw_summary_sha256": "1dc98833c9108ef7e09e9d092b04e0eea777481d5aca3a92344a28f2348515dd",
+    "prior_summary_sha256": [
+      "8e217a9442ffc5a7291bd8d7f3a83c0a7034cf2993b2523158193b006e0c28e3",
+      "263b8ca3a7d8b6a3f3a0e247554a5f4652ab7ee75e5460339e1dcea4e2f377e3"
+    ],
+    "tool_hardening_after_run": "Continuation budget checks tightened after the successful run"
+  },
+  "decision": "NO-GO for promotion; strict remains default. Hardware counters and GPU hybrid remain unverified."
+}

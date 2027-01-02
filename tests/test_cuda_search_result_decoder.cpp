@@ -235,6 +235,34 @@ int main() {
   require(!decode_cuda_search_result(wrong_batches, header, 10, 2),
           "inconsistent batch coverage was accepted");
 
+  for (const std::uint32_t batch : {512U, 1024U}) {
+    const auto exhausted = result("ok", "exhausted", "null", 0, 2048, 2048,
+                                  2048, batch, 2048 / batch, "");
+    require(!decode_cuda_search_result(exhausted, header, 0, 2048),
+            "production decoder accepted a research batch");
+    const auto allowed = decode_cuda_search_result(
+        exhausted, header, 0, 2048, nullptr, nullptr, batch);
+    require(allowed && allowed->status == SearchStatus::Exhausted && allowed->hashes == 2048,
+            "explicit research batch failed to decode");
+    std::string candidates;
+    for (std::uint32_t nonce = 0; nonce < batch; ++nonce) {
+      if (nonce != 0) candidates += ',';
+      candidates += candidate(nonce, digest);
+    }
+    const auto found_batch = result("ok", "found", "null", 0, batch, batch,
+                                    batch, batch, 1, candidates);
+    require(!decode_cuda_search_result(found_batch, header, 0, batch),
+            "production decoder accepted research candidates");
+    const auto found_research = decode_cuda_search_result(
+        found_batch, header, 0, batch, nullptr, nullptr, batch);
+    require(found_research && found_research->status == SearchStatus::Found,
+            "bounded research candidate list failed to decode");
+  }
+  const auto oversized = result("ok", "exhausted", "null", 0, 1025, 1025,
+                                1025, 1025, 1, "");
+  require(!decode_cuda_search_result(oversized, header, 0, 1025, nullptr, nullptr, 1025),
+          "decoder accepted an unbounded research limit");
+
   std::cout << "CUDA bounded-search result contract: PASS\n";
   return 0;
 }

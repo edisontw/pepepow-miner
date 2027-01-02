@@ -6,6 +6,10 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#if defined(PEPEPOW_RESEARCH_STOP_AWARE_WATCH)
+#include <condition_variable>
+#include <mutex>
+#endif
 #include <cstdint>
 #include <stop_token>
 #include <string>
@@ -38,7 +42,7 @@ class PersistentCudaSearchEngine final : public ICudaSearchEngine {
     if (diagnostic) diagnostic->clear();
     if (timings) *timings = {};
     if (options_.engine.empty() || options_.cpu_oracle.empty() ||
-        options_.batch_size == 0U || options_.batch_size > 256U ||
+        !valid_persistent_cuda_batch(options_.batch_size) ||
         options_.cancellation_grace.count() < 0 || work.nonce_count == 0U ||
         static_cast<std::uint64_t>(work.nonce_count) >
             (std::uint64_t{1} << 32) - work.nonce_start) {
@@ -86,6 +90,12 @@ class PersistentCudaSearchEngine final : public ICudaSearchEngine {
       std::atomic_bool completed{false};
       std::atomic_bool cancellation_watch_stopped_session{false};
       std::jthread cancellation_watch([&](std::stop_token stop) {
+#if defined(PEPEPOW_RESEARCH_STOP_AWARE_WATCH)
+        // Research-only: stop wakes the wait immediately. External cancellation
+        // and deadlines retain the same polling interval.
+        std::mutex wait_mutex;
+        std::condition_variable_any wake;
+#endif
         while (!stop.stop_requested() &&
                !completed.load(std::memory_order_acquire)) {
           const bool requested = cancel && cancel->load(std::memory_order_acquire);
@@ -107,7 +117,12 @@ class PersistentCudaSearchEngine final : public ICudaSearchEngine {
             }
             return;
           }
+#if defined(PEPEPOW_RESEARCH_STOP_AWARE_WATCH)
+          std::unique_lock lock(wait_mutex);
+          wake.wait_for(lock, stop, std::chrono::milliseconds(2), [] { return false; });
+#else
           std::this_thread::sleep_for(std::chrono::milliseconds(2));
+#endif
         }
       });
 
@@ -185,9 +200,16 @@ class PersistentCudaSearchEngine final : public ICudaSearchEngine {
       }
 
       const auto parent_recheck_started = SearchClock::now();
+      const auto generation_current = [&work] {
+        return (!work.current_connection_generation ||
+                work.current_connection_generation->load(std::memory_order_acquire) ==
+                    work.connection_generation) &&
+               (!work.current_job_generation ||
+                work.current_job_generation->load(std::memory_order_acquire) == work.job_generation);
+      };
       std::optional<SearchResult> verified_result;
       for (const auto& candidate : completion.candidates) {
-        if (cancel && cancel->load(std::memory_order_acquire))
+        if (!generation_current() || (cancel && cancel->load(std::memory_order_acquire)))
           return {SearchStatus::Cancelled, std::nullopt, processed};
         if (SearchClock::now() >= deadline)
           return {SearchStatus::Timeout, std::nullopt, processed};
@@ -207,7 +229,7 @@ class PersistentCudaSearchEngine final : public ICudaSearchEngine {
       }
       if (timings) timings->parent_cpu_candidate_recheck_us = elapsed_us(
           SearchClock::now() - parent_recheck_started);
-      if (cancel && cancel->load(std::memory_order_acquire))
+      if (!generation_current() || (cancel && cancel->load(std::memory_order_acquire)))
         return {SearchStatus::Cancelled, std::nullopt, processed};
       if (SearchClock::now() >= deadline)
         return {SearchStatus::Timeout, std::nullopt, processed};

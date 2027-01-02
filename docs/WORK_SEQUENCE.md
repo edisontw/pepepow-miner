@@ -175,3 +175,672 @@ The following PASS and NO-GO criteria are proposed development decisions for fut
 - **Stop and rollback** restore the strict implementation and existing engine selection. Any later live pool test, hardware work, release or distribution requires its own authorization.
 
 Before any future GPU execution, follow the existing resource rules and use a bounded duration and current background-client baseline. Do not stop other workloads or change clocks, voltage or power settings. The approved Stage 4 collection and the read-only retry check both exceeded the 15% idle limit. The [readiness record](VALIDATION_EVIDENCE/G4/gpu-throughput-stage4-20261224.md) links both stop receipts.
+
+### Stage 4.1 and Stage 8, 2026-12-25
+
+The Owner-approved Stage 4.1 attempt paused when another GPU compute client
+appeared during the 30-second preflight. No hardware counters were collected.
+The Stage 8 exact reduction-outline candidate passed 10,005 full-digest
+comparisons at each of 64, 128 and 256 threads per block. Its compiler register
+count fell from 80 to 63, but the existing LUT was faster in the two isolated
+digest pairs. The outline's median whole-session change against strict was
+−1.18% in short localhost profiles. Promotion remains NO-GO and strict stays
+the default.
+
+The CPU-only hybrid probe passed 10,000 full-digest comparisons with no
+observed fallback. Its bound depends on the stated binary64 assumptions.
+GPU hybrid correctness and fallback cost remain unverified. See the
+[Stage 4.1 and Stage 8 report](VALIDATION_EVIDENCE/G4/gpu-stage8-20261225.md)
+and [machine-readable evidence](VALIDATION_EVIDENCE/G4/gpu-stage8-20261225.json).
+The next useful hardware step is a separately approved counter capture on an
+idle GPU. Further optimization should preserve full-digest parity and demonstrate
+repeatable whole-session gain before any default change.
+
+The [session wait follow-up](VALIDATION_EVIDENCE/G4/gpu-session-wait-20261225.md)
+found a Windows polling delay in CPU-only experiments. A loopback-only,
+default-off completion-notification candidate improved short CPU session rates.
+The follow-up used the same strict CUDA helper to test the candidate on GPU.
+
+The [approved GPU follow-up](VALIDATION_EVIDENCE/G4/gpu-session-wait-gpu-20261225.md)
+measured a +13.63% median whole-session change in two short reversed pairs
+using the same strict CUDA helper. The notification candidate remains a
+loopback-only research target. Longer comparisons and network response tests
+need separate validation before a default change can be considered.
+
+The [Windows socket-event research](VALIDATION_EVIDENCE/G4/socket-event-wait-cpu-20261225.md)
+preserves the short CPU session gain while reducing observed cancellation
+latency. A separate loopback-only target is available for an Owner-approved
+extended GPU comparison.
+
+The [extended socket-event GPU comparison](VALIDATION_EVIDENCE/G4/socket-event-wait-gpu-20261225.md)
+completed two reversed ten-second pairs at each of 64, 128 and 256 batch sizes.
+Whole-session median paired gains were +10.19%, +14.38% and +25.00%.
+Job replacements passed in the local probe. The 256-batch replacement median
+and stop-to-exit observations warrant a longer stress test. Keep the candidate
+default-off and Stage 7 NO-GO pending further evidence.
+
+The [batch 256 stability comparison](VALIDATION_EVIDENCE/G4/socket-event-stability-gpu-20261225.md)
+completed two reversed 60-second pairs and 100 burst rounds per miner.
+The median whole-session gain was +24.77% with comparable observed burst
+latency. An opt-in integration review is warranted. Production stability and
+default selection remain unverified.
+
+#### Socket-event opt-in review and PR #91 summary
+
+The Windows research target registers `FD_READ | FD_CLOSE` after handshake on
+the session's nonblocking, single-reader socket. The worker signals completion.
+The session thread owns reads and job-generation checks. It cancels the worker
+when needed and joins it before destroying the wait object. The wait unregisters events and
+closes its handles before the caller closes the socket. Reconnect creates a new
+socket and wait object. A failed registration or reset fails the research session
+closed. A socket error or incomplete frame follows the existing disconnect path.
+The one-millisecond timeout also bounds observation of a failed completion signal.
+Partial frame reads can still occupy the session thread until the existing frame
+deadline or stop request, so this is not a hard cancellation latency guarantee.
+See [Microsoft's WSAEventSelect documentation](https://learn.microsoft.com/en-us/windows/desktop/api/winsock2/nf-winsock2-wsaeventselect)
+for nonblocking mode and notification reenabling semantics.
+
+The minimum reversible integration proposal is to retain the current production
+`socket_ready(socket, 1)` path and add an explicitly selected Windows wait
+strategy at the same search-loop boundary. Keep the existing single reader,
+generation checks, cancellation and join ordering. Scope the event object to
+one connected socket and destroy it before close. If initialization fails, report
+the reason and use the existing wait path only after successful cleanup. Treat
+runtime socket errors as transport failures. Keep Linux on the existing path.
+The Winsock event implementation has no Linux validation. The existing separate
+research target remains default-off and rejects non-127.0.0.1 primary and fallback
+hosts before connection. No production selection, network scope or UI was added.
+Any later production opt-in requires separate authorization and validation.
+
+For the PR review description, separate the two results. The Stage 8 reduction
+outline used 63 versus 80 compiler-reported registers, but lost to LUT in both
+isolated digest pairs and changed whole-session throughput by −1.18% versus
+strict. The socket-event change leaves the kernel unchanged. Two reversed
+60-second batch-256 pairs reported +24.77% median whole-session gain and −0.26%
+active-search change. Backend-minus-worker time fell from 15.82–15.96 ms to
+0.32–0.33 ms per search. Each variant completed 100 local burst rounds with no
+observed stale submission. These are bounded localhost measurements and do not
+establish production stability or pool throughput. See the
+[Stage 8 report](VALIDATION_EVIDENCE/G4/gpu-stage8-20261225.md) and
+[socket-event evidence](VALIDATION_EVIDENCE/G4/socket-event-stability-gpu-20261225.md).
+
+The CPU-only review added a compile-time guard, accurate research help and CLI
+isolation checks. Native Windows tests passed for completion, read notification,
+previously consumed data and graceful peer close. Local CPU checks also passed
+three burst replacements, subscribe/authorize failures, two reconnect accounting
+cases and cooperative stop. The test results apply to the reviewed source and
+do not replace hardware validation. Next acceptance requires explicit opt-in
+selection and observable setup fallback, Windows failure-injection and integration
+tests for reconnect and shutdown, Linux baseline regression tests, and separately
+approved longer GPU validation. Stage 4.1 counters remain unmeasured, Stage 7
+remains NO-GO, Q28 remains research-only, and Q22/Q24 remain paused.
+See the [R08 provenance review](RESEARCH_LEDGER.md#r08-stacked-draft-provenance-review).
+
+### Stage 9 socket-event integration, 2026-12-25
+
+The live CLI now offers `--socket-wait poll|event`. Poll remains the default.
+Event mode is Windows-only and confined to literal `127.0.0.1` endpoints.
+Linux uses poll and reports the unsupported request. Initialization or reset
+failure falls back after event detachment. A failed detachment closes the
+session. The [CPU validation](VALIDATION_EVIDENCE/G4/socket-event-optin-cpu-20261225.md)
+records fault injection, reconnect, cancellation, shutdown and handle checks.
+No production pool was contacted and no new GPU result is claimed.
+
+#### Host candidates
+
+The persistent helper already keeps device allocations and caches the 32 KiB
+matrix for the immutable job. `runBoundedSearch` splits work into physical
+batches of at most 256. The parent sends one correlated request and checks
+connection and job generations before accepting a result. The helper currently
+records and synchronizes CUDA events and uses synchronous copies. These host
+intervals can overlap device work and do not measure GPU idle time directly.
+
+1. Compare logical windows of 256, 512 and 1024 while keeping the physical
+   limit at 256. The [CPU planning model](../tools/research/host_batch_plan.py)
+   checks partition boundaries and generation/cancellation gates. A larger
+   logical window alone does not reduce IPC or synchronization. An independent
+   candidate would need a bounded helper request and cancellation checks at
+   each physical boundary. Measure throughput and cancellation together.
+2. Instrument parent dispatch, helper receipt, preparation, copies, event wait
+   and response delivery with correlated monotonic intervals. Separate cold
+   startup from warm requests and cache hits from misses. Retain the existing
+   persistent worker and CPU candidate recheck.
+3. Evaluate double buffering only after the single-window trace. Use separate
+   buffers and generation identities, cap in-flight work, discard superseded
+   results, and drain before reuse or shutdown. Evaluate explicit CUDA streams
+   and asynchronous copies as a separate candidate with pinned-memory lifetime
+   and event dependencies. Adaptive sizing remains deferred until bounded
+   fixed-size cancellation data exists.
+
+The model establishes no throughput gain. Physical batches above 256 require
+separate buffer, IPC and cancellation review. The separate Stage 9 research
+miner and strict helper now permit up to 1024 physical nonces. Both are opt-in
+build targets, the miner is restricted to literal loopback, and the production
+limit remains 256. The existing allocation sizes follow the requested capacity.
+Cancellation is checked at physical boundaries, so larger batches require
+measured cancellation and replacement latency before any promotion. The
+strict kernel and its floating-point flags are unchanged.
+
+#### Kernel research
+
+The 64 by 64 loop carries `product` and `sw` through each column. The next
+branch depends on the previous transform, limiting independent FP64 scheduling.
+The local `vector[64]` and `scaled_values[32]` and the nonlinear reduction call
+are candidates for lifetime and local-memory inspection. The existing LUT
+already reuses simple-branch products. Preserve operation order and precise
+flags. Evaluate array lifetime changes, then bounded unrolling, then launch
+configuration independently. The 63-register outline lost to LUT in both
+isolated pairs, and its whole-session result was −1.18%. Register count alone
+does not establish occupancy or a speedup. Stage 4 counters remain unavailable
+and can be collected independently. Q28 stays research-only and Q22/Q24 stay
+paused. Stage 7 remains NO-GO.
+
+#### Consolidated GPU acceptance
+
+Request one Owner-approved local-only window of at most 600 seconds including
+preflight. Allocate 30 seconds to idle sampling, up to 90 to full-digest parity
+and setup, 120 to two reversed 10-second pairs for each ready batch size,
+120 to two 60-second stability runs, 90 to dense updates and cancellation,
+and 150 to teardown and bounded overhead. The [acceptance supervisor](../tools/research/gpu_stage9_acceptance.py)
+compares poll and event at 256, then compares event 512 and 1024 independently
+against event 256. It uses the same 1024-nonce logical window for each profile.
+The [batch parity check](../tools/research/stage9_batch_parity.py) compares
+10,000 full digests per larger batch size across two templates and nonce
+boundaries. Skip unimplemented candidates and
+stop at the overall deadline. Require 10,000 full digests per changed kernel
+against the pinned Core/OpenLibm oracle before throughput comparisons. Test
+the formal opt-in and poll with identical strict engine, headers and settings.
+Record active and whole-session H/s, variation, cancellation p95 and maximum,
+replacement latency, stale results, temperature, power and VRAM. Record host
+gaps and CUDA event intervals separately. Actual device idle time remains
+unknown without suitable profiling.
+
+Require a 30-second idle average at or below 20%. Stop for sustained utilization
+above 35%, competing GPU compute or AI inference, safety errors, stale submission,
+or the time limit. Preserve system settings and other services. No administrator
+session, public pool or release is in scope.
+
+#### Acceptance result, 2026-12-26
+
+The [local evidence](VALIDATION_EVIDENCE/G4/stage9-batch-acceptance-20261226.json)
+records a stopped run. One-shot strict parity passed 10,000 complete digests
+for each of 512 and 1024. Two reversed 10-second production poll/event pairs
+at 256 showed a median +14.28% whole-session and +0.23% active throughput.
+The first persistent 512 profile failed, so stability, cancellation and larger
+batch throughput were not measured. The decoder still enforced 256 and rejected
+the helper result. Its explicit research limit was corrected and covered by
+Windows and Linux CPU tests. The corrected binary has only been compiled.
+At that point, any further GPU run needed fresh Owner approval. Poll remains the default and
+larger batches remain research-only. Stage 7 remains NO-GO.
+
+### Stage 10 — batch audit and production adapter
+
+The [CPU-only audit](../tools/research/stage10_timing_audit.py) checks the ten
+retained profile identities against the focused evidence and reconciles nonce
+counts and both rate denominators. Run it with the local raw profile directory
+and `docs/VALIDATION_EVIDENCE/G4/stage9-focused-acceptance-20261226.json`.
+The raw files remain in `build/stage9-next-20261226/gpu-focused-acceptance` on
+the measurement host. Missing or sampled-out metrics cause the audit to fail.
+
+| Physical batch | Median whole H/s | Median active H/s | Event µs/nonce | Approx. event ms/physical batch | Digest grid/block |
+| --- | ---: | ---: | ---: | ---: | --- |
+| 256 | 9,081 | 9,751 | 102.55 | 26.20 | 2 × 128 |
+| 512 | 15,934 | 19,327 | 51.74 | 26.47 | 4 × 128 |
+| 1024 | 32,031 | 38,316 | 26.10 | 26.69 | 8 × 128 |
+
+These are medians of the short profile summaries. Each logical search covers
+1024 nonces, split into four, two or one physical launches when completed.
+The final cancelled search can contribute completed batches. The helper reuses
+its allocated buffers and the job matrix across physical batches. Matrix setup
+is separately timed on a cache miss. The CUDA event encloses input preparation,
+digest execution, candidate-count reset and collection. Host copies and waits
+can overlap that interval. Active H/s divides completed hashes by the sum of
+those event intervals. Whole-session H/s divides by elapsed session wall time.
+
+Across the short profiles, 256/512/1024 completed 376,576/329,728/661,504
+nonces in 1,471/644/646 physical batches respectively. These counts include
+the final completed batches of cancelled searches. Each nonce produces one
+32-byte digest. The profiles have different durations and counts, so compare
+rates and paired percentages rather than aggregate hashes.
+
+The larger grid processes more nonces per roughly equal event interval.
+Batching and launch/synchronization amortization are supported by the recorded
+boundaries. The evidence does not isolate pure FP64 kernel time, host cost or
+GPU idle time, so their individual contributions remain unknown. The paired
+whole-session gains were +75.44% and +252.85% for 512 and 1024. The logical
+windows, strict helper and timing definitions match across pairs. These results
+do not establish production or pool throughput.
+
+Windows persistent searches accept explicit `--cuda-batch-size 512` or `1024`.
+The Windows CLI default is 256, including when the option is omitted. The
+previous CLI default was 128 with a 256 maximum. Linux retains its prior
+default and limit. One-shot searches remain capped at 256.
+Socket-event waiting remains loopback-only and opt-in, with poll as default and
+its existing fallback. The parent rechecks full digests and rechecks generations
+after CPU verification. No strict kernel arithmetic changes are included.
+
+Native CPU-only CTest passed 23/23 on Windows and 21/21 on WSL/Linux.
+The adapter used a synthetic framed helper with eight frozen full-digest KATs.
+The pinned Core/OpenLibm oracle independently matched all eight. Tests covered
+large frames at the uint32 boundary, corrupted final digest bytes, failed
+startup, cancellation, shutdown and generation changes during recheck. The
+strict CUDA helper compiled with CUDA 13.3 for SM 86 without device execution.
+These checks do not verify production GPU output or throughput.
+
+Before promotion, request a separate local GPU window of at most 600 seconds.
+Budget 30 seconds for idle sampling, 120 for parity and startup, 120 for reversed
+paired profiles, 180 for three 60-second stability runs, 90 for dense updates
+and 60 for teardown. Require 10,000 full digests per larger batch against the
+pinned oracle before throughput runs. Compare the same production strict helper
+at 256, 512 and 1024, with identical templates and settings. Record whole and
+active rates, pair variation, cancellation and replacement p95/max, stale
+results, temperature, power and VRAM. Capture device idle gaps only if available
+without additional profiling privileges. Stop for sustained unowned utilization
+above 35%, competing GPU/AI work, stale submission, safety errors or deadline.
+Require idle average at most 20%. No administrator, public pool, system changes
+or service interruption. Stage 4 counters remain independent and unmeasured.
+
+PR #91 currently combines Stage 8 kernel research and host-side work. Review
+the kernel experiments separately from the socket and batch commits. A split
+would reduce review size, but the shared CUDA source and CMake changes require
+careful dependency selection. Keep the existing draft and history intact until
+the Owner chooses a split. Preserve PRs #87/#88 and their original evidence.
+
+#### Production-adapter acceptance attempt, 2026-12-26
+
+The 600-second Owner-approved window stopped at the first preflight sample
+because the GPU client classifier reported `compute_or_unknown` alongside the
+desktop. No worker or CUDA search was started. The single sample showed 8%
+utilization and 30 °C. The 30-second average was not obtained. The original
+sample did not retain the client identity, so the competing workload could not
+be attributed. A later read showed only stale GPU contexts, which does not
+establish what was present at the stop. The stop was preserved.
+
+The local record is in `build/stage10-20261226/gpu-acceptance-600/summary.json`.
+The supervisor snapshot matching its recorded SHA-256 is in the same directory.
+The supervisor now records client identities when it stops. Its safety thresholds
+and ownership checks remain unchanged. The production-profile entry point and
+strict diagnostic helper compiled, and CPU contract tests passed. No new digest
+parity, throughput, stability or cancellation GPU results are available.
+Request a fresh Owner-approved window after competing work is resolved.
+
+#### Stage 10.1 attribution and readiness, 2026-12-26
+
+The stopped sample at 0.097 seconds retained only client kinds. The original
+PID and workload cannot be reconstructed. A separate read-only Windows
+snapshot captured ten samples over approximately 16 seconds. NVIDIA reported
+20 C+G contexts, with per-process memory unavailable through NVML under WDDM.
+Windows process and GPU counters identified 17 clients in the existing desktop
+classification and three outside it: LockApp, LineCall and TabTip. Those three
+were present across the snapshot, with no active engine utilization observed
+for them in the sampled counters. Across Windows GPU adapters, the active
+sampled engines belonged to Chrome (3D and video decode). NVIDIA device
+utilization ranged from 6% to 9%.
+These observations do not establish the original stopped PID or exclude
+unsampled compute work. No Edison, Glimmer, ASR or TTS identity was established
+from the observed client paths and process markers.
+
+The local raw evidence is in
+`build/stage10-1-20261226/host-snapshot.json` and
+`build/stage10-1-20261226/native-attribution.json`. The matching binary and
+source hashes are recorded in `build/stage10-1-20261226/artifact-identity.json`.
+These files contain
+machine-specific paths and are intentionally excluded from the repository.
+The supervisor now retains raw NVIDIA query results, process identity and
+creation time where accessible, query errors, observation timestamps and
+client transitions. Failed queries and conflicting identities stop the run.
+No allowlist entries or utilization thresholds were relaxed.
+
+Windows native CPU CTest passed 24/24 and WSL/Linux passed 22/22, including
+simulated appearance, disappearance, PID reuse, query failure, transient and
+sustained utilization, unknown-client stop and owned-job deadline cleanup.
+The native read-only attribution entry point also ran successfully. No CUDA
+search, administrator operation, service interruption or public pool was used.
+
+The previously recorded production, strict and diagnostic binary SHA-256
+values still match the local files from the stopped attempt. The pinned oracle
+also matches its recorded SHA-256. Reconfirm all artifact and source identities
+before a new window. The current classifier would still stop on the three
+unclassified clients. **NO-GO** remains in effect until they disappear or
+their attribution and policy treatment are independently reviewed. The
+16-second observation is not a 30-second idle preflight. A fresh Owner
+approval is required for any future window of at most 600 seconds, with the
+existing idle, competing-work, stale-submission and deadline stops. Stage 7
+remains NO-GO and Stage 4 counters remain unmeasured.
+
+#### Persistent-only follow-up
+
+The [focused supervisor](../tools/research/gpu_stage9_acceptance.py) reuses the
+recorded one-shot parity evidence and checks the repaired persistent path with
+the [protocol probe](../tools/research/stage9_persistent_probe.py). CPU tests
+exercise the probe over real subprocess pipes with a synthetic helper, including
+cancel and shutdown. The supervisor compares
+512 and 1024 independently against the same research helper at 256, with two
+reversed 10-second pairs each, followed by 60-second runs and dense updates.
+The total window is at most 450 seconds including the 30-second idle preflight.
+Stop on errors, stale submission, competing GPU compute, sustained unowned
+utilization above 35%, or the deadline. Fresh Owner approval is required.
+
+#### Focused acceptance result, 2026-12-26
+
+The [focused local evidence](VALIDATION_EVIDENCE/G4/stage9-focused-acceptance-20261226.json)
+passed in 273.6 seconds of the approved 450-second window. The 30-second idle
+average was 9.80%. The repaired persistent helper exhausted 2,048 nonces and
+checked two full-digest hits per batch, including the uint32 boundary. The
+earlier one-shot 10,000-digest evidence remains applicable to the unchanged
+strict kernel.
+
+Two reversed 10-second pairs per candidate measured median whole-session gains
+of +75.44% for 512 and +252.85% for 1024 against the same research helper at
+256. Active gains were +98.20% and +293.89%. One 60-second run per candidate
+and 30 dense update rounds per variant completed without an observed submission.
+Cancellation-observed p95 was 0.770 ms for 512 and 0.845 ms for 1024.
+Replacement-start p95 was 51.60 ms and 53.16 ms respectively. These are local
+loopback measurements. No direct device idle-gap measurement was available.
+
+Keep 1024 as the leading research candidate. Before any production opt-in,
+validate bounded cancellation and full-digest behavior through the production
+adapter and obtain approval for any further GPU window. Production remains
+capped at 256, poll remains the default, and Stage 7 remains NO-GO.
+
+#### Stage 10.2 conditional client classification, audit only
+
+The [read-only audit](../tools/research/gpu_client_audit.py) is separate from
+the production acceptance supervisor. It requires Windows, Python, NVIDIA
+SMI and PowerShell 7. It writes a new JSON file under `build` and never
+starts a miner. The local capture at `build/stage10-2-20261226/readonly-audit-luid.json`
+contains private machine paths and is not committed. The final capture had
+16/16 valid samples spanning 30.69 seconds, with 5.94% mean NVIDIA utilization
+and a 5–7% range. This was diagnostic sampling, not a GPU acceptance run.
+
+The audit compares NVIDIA's CSV and detailed process lists, Windows process
+identity and creation time, file signature and SHA-256, and sampled GPU Engine
+counters. DXGI adapter enumeration maps the single NVIDIA device to its LUID;
+the audit requires a counter for that LUID and treats activity on any adapter
+as active. Missing counters, mismatched identities, changed processes, query
+failures, incomplete coverage or excessive utilization hold the window.
+The audit recognizes only the three specified installation paths and expected
+signed publishers. No PID is permanently trusted.
+
+| Client | Existing classification | Audit observation | Proposed action |
+| --- | --- | --- | --- |
+| LockApp | `compute_or_unknown` | Signed Microsoft path, no sampled engine activity, NVIDIA `C+G` | Hold unresolved compute context |
+| TabTip | `compute_or_unknown` | Signed Microsoft path, no sampled engine activity, NVIDIA `C+G` | Hold unresolved compute context |
+| LineCall | `compute_or_unknown` | Signed LY Corporation path, no sampled engine activity, NVIDIA `C+G` | Hold unresolved compute context |
+| Other 17 clients | `desktop` | Outside the three-client signature policy, `C+G`; Chrome had sampled activity | Hold unverified client |
+
+These are observations from one window. The three `known_idle_graphics`
+labels mean the identified files had no sampled engine activity. They do not
+prove continuous idleness or the absence of compute. The proposed policy
+holds `C+G` even for these clients. A verified `G`-only LockApp or TabTip with
+complete zero-activity coverage can be a candidate for Owner review. LineCall
+also requires separate evidence about call and acceleration state and remains
+held. No audit result
+authorizes GPU execution. Active LineCall, including video or acceleration,
+requires a new assessment and remains held.
+
+The separate adversarial safety review identified limits that prevent promotion.
+Signatures describe files on disk and do not attest running memory or loaded
+modules. Sampled counters can miss short activity and cannot disambiguate
+every compute context. Windows trust-store and path integrity matter. Existing
+desktop classification relies on names and can accept active desktop clients;
+the audit deliberately does not extend that policy to other clients. Review
+must address all clients and unresolved `C+G` contexts before any policy
+change. This is an engineering self-review with adversarial CPU tests, with
+no independent third-party security review or certification.
+
+Reference behavior is documented in Microsoft’s
+[Authenticode cmdlet](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.security/get-authenticodesignature),
+[DXGI adapter description](https://learn.microsoft.com/en-us/windows/win32/api/dxgi/ns-dxgi-dxgi_adapter_desc1)
+and [GPU scheduling overview](https://devblogs.microsoft.com/directx/gpus-in-the-task-manager/).
+
+Production adapter review found the Windows persistent default remains 256,
+with explicit 512/1024 selection and no Linux larger-batch support. The
+existing CPU contracts cover full 32-byte rechecks, request and generation
+fencing, cancellation, replacement and child shutdown. Socket-event remains
+loopback-only with poll fallback. A failed CUDA session is reset; this does not
+establish automatic CPU fallback. The Stage 10 profiler targets the production
+miner and strict helper, while full-digest parity uses a separate diagnostic
+helper and pinned oracle. Physical production parity remains unverified.
+The previously recorded binary and source hashes still match the local files
+in the Stage 10.1 artifact manifest. Rehash before a new window.
+
+Future GPU acceptance remains **NO-GO** until the Owner reviews a safe policy
+for every context and separately approves the GPU window. The proposed maximum
+is 600 seconds including 30 seconds of idle sampling, 120 seconds for parity
+and startup, 120 seconds for reversed pairs, 180 seconds for stability,
+90 seconds for dense updates and 60 seconds for cleanup and reserve. Stop
+owned work by 580 seconds. Compare 256/512/1024 on the same production binary,
+use 10,000 full diagnostic digests per larger batch against the pinned oracle,
+and record whole/active H/s, cancellation and replacement latency, stale
+results, temperature, power and VRAM. Stop for unknown or ambiguous contexts,
+other GPU compute/AI work, stale submissions, safety errors, sustained usage
+above 35%, an idle average above 20%, or deadline. No administrator, public
+pool, system changes or Edison service interruption. Stage 7 remains NO-GO.
+
+#### Stage 10.3 policy decision and acceptance readiness
+
+**GPU acceptance remains NO-GO.** The existing Stage 10.2 capture contained
+20 NVIDIA `C+G` clients, no `G`-only or `C`-only clients, and no query failures.
+One client had sampled graphics/video activity and one had incomplete OS
+identity. These observations overlap. No separate compute activity was proven
+or ruled out. The proposed policy below is for Owner review only.
+
+| Context | Observable evidence and residual risk | Proposed disposition |
+| --- | --- | --- |
+| NVIDIA `G` only | Stable path, creation time, verified signer and matching adapter counters can support a graphics identity. Sampling can miss activity. None observed in the capture. | Consider verified, continuously sampled idle LockApp or TabTip for separate Owner review only. Hold other clients. |
+| NVIDIA `C+G` | All 20 observed. A signed file and zero sampled activity cannot exclude compute in the process. | Hold until compute attribution is resolved. Hold LineCall without independent call and acceleration state evidence. |
+| Active compute | Compute context or attributable compute engine activity indicates competition. No separate active compute was established in the capture. | Stop immediately for non-owned compute. |
+| Active graphics | One Chrome client showed sampled graphics/video activity. Activity can change between samples. | Hold non-owned active clients, including calls and accelerated video. |
+| Unknown or conflicting identity | One OS identity was incomplete. A name or PID can be reused or spoofed. | Stop on incomplete, changed or conflicting identity. Retain history after disappearance. |
+| Query failure | No failure in the capture. Missing NVIDIA or GPU Engine data prevents attribution. | Fail closed. Never substitute low utilization for missing evidence. |
+
+Static review found a remaining supervisor gap. `gpu_client_attribution.py`
+can classify a desktop basename despite incomplete identity, and
+`gpu_stage9_acceptance.py` accepts classifications other than
+`compute_or_unknown`, including `stale`. During owned GPU work, its global
+utilization check is reset, so it cannot detect concurrent unrecognized work
+through that check. The audit classifier is not the supervisor's admission
+policy. Before a new window, require a separately approved and validated
+deny-by-default policy in both preflight and runtime, including non-owned
+clients while owned work is active. This finding is from source inspection.
+No policy was enabled or GPU work started in Stage 10.3.
+
+The production adapter review found no new consensus changes. Windows
+persistent batch 256 remains the default, with explicit 512/1024 opt-in. Existing
+CPU evidence covers full digest recheck, generation fencing, cancellation,
+replacement and loopback lifecycle. Poll remains the default and fallback.
+Linux retains its existing batch and wait behavior. The diagnostic parity
+helper and production profile are distinct, so physical production parity
+and throughput still require acceptance. Previously recorded Windows 25/25
+and WSL 23/23 results were not rerun for this review.
+
+For review, the reversible Host unit is the Windows loopback socket-event
+wait with poll fallback and its CLI, build and lifecycle tests. Extract the
+dependent wait headers and production hunks together if splitting the PR;
+batch opt-ins are a separate unit. Stage 8 kernel outline changes are research
+and should remain separately reviewable. The local Stage 9 socket-event
+session gain was 24.77% with active throughput down 0.26%; Stage 8's lower
+register count did not yield a gain. Research batch results do not establish
+production gain. Preserve the existing history and PRs #87/#88.
+
+The Stage 10.2 time budget remains the proposed acceptance plan. Fix and
+validate the policy gap, pin the production binary and source hashes, and
+obtain a fresh Owner approval before any GPU run. Stop owned work by 580 of
+600 seconds. Record cancellation p95 and maximum, replacement latency,
+stale submissions, temperature, power and VRAM. Stage 7 remains NO-GO.
+
+#### Stage 10.4 supervisor safety correction, CPU only
+
+The Stage 10 acceptance entry point now rejects incomplete or conflicting
+process identity and detects PID reuse across observations. Desktop and monitor
+names cannot authorize a reported compute client. During work, each reported
+client must match both the identity read from a process handle and membership
+in the owned Windows job. Global utilization is retained unchanged. It is
+not attributed to other work when an owned client is present. A sustained
+high global reading without a verified owned client still stops the run.
+
+This does not prove that sampling detects every concurrent workload or that
+NVIDIA exposes every context. No C+G exception was enabled. The audit-only
+policy remains separate, and an incomplete or redacted identity can block even
+owned work. GPU acceptance remains NO-GO pending a fresh Owner approval and
+adequate attribution evidence. Stage 7 remains NO-GO.
+
+The existing `gpu_client_attribution_contract` and
+`gpu_client_policy_audit_contract` passed on native Windows and WSL Linux.
+Fault injection covers identity failures and reuse, competing clients during
+owned work, global utilization, cancellation, deadline and owned-job cleanup.
+The native Windows test also checks job membership and identity using a local
+CPU child. That Windows-specific test is skipped on Linux. No GPU search or
+pool connection was started.
+
+### Stage 11 offline acceptance and host overlap research
+
+The single read-only preflight on 2027-01-01 at 03:41:53 UTC held before
+CUDA search. The first sample reported 18 non-owned compute clients, 17 absent
+or redacted identities and one incomplete or conflicting identity. The
+separate GPU Engine query failed. The instantaneous 0% reading does not
+establish a 30-second idle average. The local `build/stage11-20270101/preflight.json`
+retains raw evidence and may contain private paths. No GPU work was launched.
+Stage 7 and GPU acceptance remain NO-GO.
+
+The [host overlap model](../tools/research/host_overlap_plan.py) is an isolated
+CPU planning tool. It models one device request and up to one prepared host
+successor. It does not change the production adapter. Preparation can overlap
+the preceding device interval, but dispatch remains serial. Generation must
+be checked before enqueue and before result submission. Replacement or cancel
+discards superseded results and drains both slots before reuse or shutdown.
+The model assumes non-preemptible preparation and device work, so cancellation
+can wait for both to drain. It does not model real CUDA scheduling or IPC.
+
+For eight hypothetical batches, a 26 ms device interval and 0.5 ms dispatch,
+3 ms of preparation gives 24.5 ms of inter-batch gaps with one slot and
+3.5 ms with two. With 40 ms preparation the gaps are 283.5 and 101.5 ms.
+These are simulated gaps, not measured GPU idle or throughput. The historical
+26 ms event envelope includes preparation and collection and cannot establish
+the actual device interval or host preparation cost. Measure correlated
+dispatch, preparation, transfers, device events and response first. The current
+IPC allows one request in flight. Prefetching a known immutable slice would
+require a separately owned buffer and a fence; it cannot predict a new job.
+An asynchronous stream or pinned transfers would be a separate experiment
+with explicit events and lifetime management. No speculative device enqueue
+is proposed. Windows and WSL targeted model CTest passed.
+
+#### Stage 11 follow-up — retained request residuals
+
+The [CPU residual audit](../tools/research/stage11_host_residual_audit.py)
+reconciled all ten retained profile hashes and source identities against the
+[Stage 9 evidence](VALIDATION_EVIDENCE/G4/stage9-focused-acceptance-20261226.json).
+For matrix-cache hits in the reversed short pairs, per-run median parent
+child-wait minus CUDA event time was 0.593–0.682 ms at 256, 0.474–0.496 ms
+at 512 and 0.362–0.363 ms at 1024. The corresponding worker-execution minus
+child-wait medians were 4.637–5.413 ms, 9.565–9.842 ms and 4.152–4.156 ms.
+No timing inversions appeared in these samples. Cold requests and stability
+runs are reported separately by the tool.
+
+These are differences of per-request durations, not measured idle gaps.
+The CUDA event and host clocks differ, and worker execution encloses startup,
+request handling, watcher join and candidate checking. Its residual cannot
+be assigned to a single cause. Inspect the cancellation watcher's 2 ms sleep
+and join alongside parent preparation and recheck with correlated intervals
+before considering changes. A stop-aware wakeup is a candidate for an isolated
+CPU lifecycle experiment. No production change or GPU gain is established.
+
+#### Stage 11 watcher lifecycle experiment, 2027-01-02
+
+The persistent adapter creates a `std::jthread` around `session_->search()`.
+The watcher checks cancellation and deadline, then sleeps for 2 ms. On normal
+return the parent sets `completed`, calls `request_stop()`, records child wait
+and joins the watcher. The sleep cannot be interrupted by that stop request.
+On an exception, the `jthread` destructor requests stop and joins. The join
+therefore falls outside the recorded child-wait interval. Session completion
+and the parent recheck still enforce generation fences.
+
+The opt-in [CPU experiment](../tools/research/watcher_lifecycle.cpp) compares
+the sleep loop with a stop-token-aware condition-variable wait using an
+in-process framed mock. It covers completion, cancel, cancel transport failure,
+replacement, shutdown, child error, concurrent cancellation and parent
+exception unwinding. It uses one request at a time and rejects a superseded
+generation before accepting a result. No socket, CUDA or miner is started.
+Build with `-DPEPEPOW_WATCHER_LIFECYCLE_RESEARCH=ON` and run
+`watcher_lifecycle_cpu_contract` through CTest. The executable accepts a round
+count from 1 to 200, for example `watcher-lifecycle-research 60`.
+
+Two runs per platform used 60 trials per scenario and mode, alternating order.
+Normal completion join medians on Windows were 16.03–16.12 ms for sleep and
+0.098–0.106 ms for stop-aware wait. WSL medians were 1.642–1.643 ms and
+0.052–0.058 ms respectively. Cancellation and shutdown p95 showed no
+consistent improvement. Replacement p95 fell from 48.27–48.39 to
+31.96–32.29 ms on Windows and 6.735–6.738 to 4.736–4.751 ms on WSL. All
+480 superseded responses were discarded. Parent exception unwinding and
+cancel transport failure also passed the mock checks. Timing is sensitive to
+host scheduling and the mock's timed waits.
+
+The [CPU evidence](VALIDATION_EVIDENCE/G4/stage11-watcher-lifecycle-cpu-20270102.json)
+contains per-run median, p95 and maximum timings, binary hashes and raw-output
+hashes. This is a measured mock result, not production IPC latency or GPU
+throughput. Stop-aware waiting wakes on the watcher's stop token; external
+cancel still uses polling. The candidate merits a separate opt-in integration
+experiment with the real CPU mock IPC adapter and stress tests. Production
+code, defaults and consensus remain unchanged. GPU acceptance and Stage 7
+remain NO-GO.
+
+#### Stage 11 stop-aware IPC follow-up
+
+The `PEPEPOW_RESEARCH_STOP_AWARE_WATCH` compile definition is enabled only
+for the opt-in CPU test targets under `PEPEPOW_WATCHER_LIFECYCLE_RESEARCH`.
+The default adapter retains its sleep loop. The candidate uses a stop-token
+aware condition-variable wait and retains the 2 ms external cancellation
+poll interval. Production defaults and consensus are unchanged.
+
+The real persistent IPC session was exercised with the fake child on Windows
+and WSL. Both variants passed lifecycle tests for cancellation, child error,
+generation changes and recheck fencing. The candidate also passed the pinned
+Core full-digest KAT and corruption checks. No CUDA helper ran.
+
+Two reversed pairs per platform used three warmups and 60 measured requests
+per process. Median mock request wall time was 15.851–15.892 ms with sleep
+and 0.128–0.131 ms with stop-aware wait on Windows. WSL medians were
+2.233–2.234 ms and 0.201–0.202 ms. The [IPC evidence](VALIDATION_EVIDENCE/G4/stop-aware-ipc-cpu-20270102.json)
+records child wait, wall time, residuals, p95, maxima and artifact hashes.
+The residual includes parent handling and join, so it is not a direct join
+measurement. The fake child returns quickly and does not represent GPU work.
+The result supports continued opt-in research. Production throughput and
+long-running cancellation behavior still require separate acceptance.
+
+#### Stage 11 paired adapter preparation
+
+The optional `PEPEPOW_WATCHER_PAIR_RESEARCH=ON` build adds
+`pepepow-watcher-control-miner` and `pepepow-watcher-candidate-miner`.
+Both use the production adapter and loopback-only endpoint checks. The control
+retains the sleep watcher and the candidate enables the stop-aware watcher.
+Neither changes `pepepow-live-miner` or its defaults. The `--mine --help`
+output identifies each variant.
+
+Windows and WSL targeted CTest passed the paired CLI isolation and plan
+contracts. The CLI test used a fake persistent IPC child and local Stratum
+fixture to exercise replacement and stop-file shutdown. The plan contract
+uses synthetic data to check pairing and reject mismatched identities.
+No CUDA helper or GPU search ran.
+
+The [proposed acceptance entry](../tools/research/gpu_stage11_watcher_acceptance.py)
+requires fresh Owner approval and the existing fail-closed supervisor.
+It compares two reversed 10-second pairs at 256 and 1024, runs a 60-second
+stability profile per variant at 1024, and exercises dense replacement and
+stop at both batches. The separate diagnostic parity phase checks 10,000 full
+digests per larger batch against the pinned oracle. This checks the strict
+helper, while the adapter retains its candidate recheck. The 600-second
+budget includes the 30-second idle preflight and stops owned work at 580
+seconds. Unknown clients, unsafe telemetry and stale submissions stop the
+run. No production gain has been established. Stage 7 and GPU acceptance
+remain NO-GO pending a new approved window and a passing preflight.
+
+The single Owner-approved run on 2027-01-03 Taipei time stopped after
+0.100 seconds. NVIDIA reported 18 clients. PID 1868 (dwm.exe) and PID 4
+(System) lacked NVIDIA identity and process-query access. LockApp PID 10440
+remained classified as compute_or_unknown. The supervisor stopped before
+recording an idle sample or starting search. No 30-second average, parity,
+throughput or cancellation result was established. The
+[hold record](VALIDATION_EVIDENCE/G4/stage11-watcher-preflight-hold-20270103.json)
+pins the local raw evidence and artifact hashes. Do not retry this window or
+relax attribution. A future run requires fresh approval and a passing preflight.
