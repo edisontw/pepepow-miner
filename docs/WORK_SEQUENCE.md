@@ -834,3 +834,13 @@ budget includes the 30-second idle preflight and stops owned work at 580
 seconds. Unknown clients, unsafe telemetry and stale submissions stop the
 run. No production gain has been established. Stage 7 and GPU acceptance
 remain NO-GO pending a new approved window and a passing preflight.
+
+The single Owner-approved run on 2027-01-03 Taipei time stopped after
+0.100 seconds. NVIDIA reported 18 clients. PID 1868 (dwm.exe) and PID 4
+(System) lacked NVIDIA identity and process-query access. LockApp PID 10440
+remained classified as compute_or_unknown. The supervisor stopped before
+recording an idle sample or starting search. No 30-second average, parity,
+throughput or cancellation result was established. The
+[hold record](VALIDATION_EVIDENCE/G4/stage11-watcher-preflight-hold-20270103.json)
+pins the local raw evidence and artifact hashes. Do not retry this window or
+relax attribution. A future run requires fresh approval and a passing preflight.
