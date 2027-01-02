@@ -745,3 +745,42 @@ be assigned to a single cause. Inspect the cancellation watcher's 2 ms sleep
 and join alongside parent preparation and recheck with correlated intervals
 before considering changes. A stop-aware wakeup is a candidate for an isolated
 CPU lifecycle experiment. No production change or GPU gain is established.
+
+#### Stage 11 watcher lifecycle experiment, 2027-01-02
+
+The persistent adapter creates a `std::jthread` around `session_->search()`.
+The watcher checks cancellation and deadline, then sleeps for 2 ms. On normal
+return the parent sets `completed`, calls `request_stop()`, records child wait
+and joins the watcher. The sleep cannot be interrupted by that stop request.
+On an exception, the `jthread` destructor requests stop and joins. The join
+therefore falls outside the recorded child-wait interval. Session completion
+and the parent recheck still enforce generation fences.
+
+The opt-in [CPU experiment](../tools/research/watcher_lifecycle.cpp) compares
+the sleep loop with a stop-token-aware condition-variable wait using an
+in-process framed mock. It covers completion, cancel, cancel transport failure,
+replacement, shutdown, child error, concurrent cancellation and parent
+exception unwinding. It uses one request at a time and rejects a superseded
+generation before accepting a result. No socket, CUDA or miner is started.
+Build with `-DPEPEPOW_WATCHER_LIFECYCLE_RESEARCH=ON` and run
+`watcher_lifecycle_cpu_contract` through CTest. The executable accepts a round
+count from 1 to 200, for example `watcher-lifecycle-research 60`.
+
+Two runs per platform used 60 trials per scenario and mode, alternating order.
+Normal completion join medians on Windows were 16.03–16.12 ms for sleep and
+0.098–0.106 ms for stop-aware wait. WSL medians were 1.642–1.643 ms and
+0.052–0.058 ms respectively. Cancellation and shutdown p95 showed no
+consistent improvement. Replacement p95 fell from 48.27–48.39 to
+31.96–32.29 ms on Windows and 6.735–6.738 to 4.736–4.751 ms on WSL. All
+480 superseded responses were discarded. Parent exception unwinding and
+cancel transport failure also passed the mock checks. Timing is sensitive to
+host scheduling and the mock's timed waits.
+
+The [CPU evidence](VALIDATION_EVIDENCE/G4/stage11-watcher-lifecycle-cpu-20270102.json)
+contains per-run median, p95 and maximum timings, binary hashes and raw-output
+hashes. This is a measured mock result, not production IPC latency or GPU
+throughput. Stop-aware waiting wakes on the watcher's stop token; external
+cancel still uses polling. The candidate merits a separate opt-in integration
+experiment with the real CPU mock IPC adapter and stress tests. Production
+code, defaults and consensus remain unchanged. GPU acceptance and Stage 7
+remain NO-GO.

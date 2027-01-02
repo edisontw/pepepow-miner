@@ -13,6 +13,7 @@ option(PEPEPOW_ENABLE_PROCESS_TEST_HOOKS
 option(PEPEPOW_SESSION_WAIT_RESEARCH "Build the loopback-only completion-wait research miner" OFF)
 option(PEPEPOW_SESSION_SOCKET_EVENT_RESEARCH "Build the Windows loopback socket-event research miner" OFF)
 option(PEPEPOW_STAGE9_BATCH_RESEARCH "Build the Windows loopback fixed-batch research miner" OFF)
+option(PEPEPOW_WATCHER_LIFECYCLE_RESEARCH "Build the CPU-only watcher lifecycle experiment" OFF)
 set(PEPEPOW_REFERENCE_LIBRARY "" CACHE FILEPATH "Reviewed library exporting hoohashv110")
 set(PEPEPOW_CORE_SOURCE_DIR "" CACHE PATH "Pinned external PePe-core checkout root (not vendored)")
 set(PEPEPOW_CORE_EXPECTED_SHA "" CACHE STRING "Full 40-hex reviewed Core commit SHA (required with source checkout)")
@@ -112,6 +113,9 @@ else()
 
   if(BUILD_TESTING)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    if(PEPEPOW_WATCHER_LIFECYCLE_RESEARCH)
+      add_subdirectory(tools/research/watcher_lifecycle)
+    endif()
     add_test(NAME stage9_acceptance_contract
       COMMAND "${Python3_EXECUTABLE}" -B
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_stage9_acceptance_contract.py")

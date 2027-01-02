@@ -79,5 +79,10 @@ jobs:
           cmake -S tools/research/session_wait -B build/session-wait-contract -DCMAKE_BUILD_TYPE=Release
           cmake --build build/session-wait-contract --config Release
           ctest --test-dir build/session-wait-contract -C Release --output-on-failure
+      - name: Build and test CPU watcher lifecycle experiment
+        run: |
+          cmake -S tools/research/watcher_lifecycle -B build/watcher-lifecycle-contract -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/watcher-lifecycle-contract --config Release
+          ctest --test-dir build/watcher-lifecycle-contract -C Release --output-on-failure
       - name: Run mock CUDA contracts
         run: python -B -c "import sys;sys.path.insert(0,'tests');import test_cuda_hoohash_digest as t;t.validate_success_contract_fixture();t.validate_batch_template_contract()"
