@@ -348,6 +348,29 @@ if(PEPEPOW_NATIVE_STRATUM_SEARCH)
     add_test(NAME stage10_adapter_lifecycle COMMAND test_stage10_adapter_lifecycle
       "$<TARGET_FILE:test_stage10_batch_fake_helper>" "${stage10_guard}")
     set_tests_properties(stage10_adapter_lifecycle PROPERTIES TIMEOUT 20)
+    if(PEPEPOW_WATCHER_LIFECYCLE_RESEARCH)
+      add_executable(test_stop_aware_adapter_lifecycle tests/test_cuda_persistent_search_engine.cpp
+        src/cuda_engine_ipc_process.cpp src/cuda_engine_ipc_session.cpp)
+      target_compile_features(test_stop_aware_adapter_lifecycle PRIVATE cxx_std_20)
+      target_compile_definitions(test_stop_aware_adapter_lifecycle PRIVATE PEPEPOW_RESEARCH_STOP_AWARE_WATCH=1)
+      target_include_directories(test_stop_aware_adapter_lifecycle PRIVATE include)
+      target_link_libraries(test_stop_aware_adapter_lifecycle PRIVATE Threads::Threads)
+      add_test(NAME stop_aware_adapter_lifecycle COMMAND test_stop_aware_adapter_lifecycle
+        "$<TARGET_FILE:test_stage10_batch_fake_helper>" "${stage10_guard}")
+      set_tests_properties(stop_aware_adapter_lifecycle PROPERTIES TIMEOUT 30)
+      add_executable(test_stop_aware_adapter_core tests/test_cuda_batch_adapter_core.cpp
+        src/cuda_engine_ipc_process.cpp src/cuda_engine_ipc_session.cpp)
+      target_compile_features(test_stop_aware_adapter_core PRIVATE cxx_std_20)
+      target_compile_definitions(test_stop_aware_adapter_core PRIVATE PEPEPO_RESEARCH_STOP_AWARE_WATCH=1)
+      target_include_directories(test_stop_aware_adapter_core PRIVATE include)
+      target_link_libraries(test_stop_aware_adapter_core PRIVATE pepepow_core_reference Threads::Threads)
+      add_test(NAME stop_aware_adapter_core_kat
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_stage10_adapter_core.py"
+          "${CMAKE_CURRENT_SOURCE_DIR}/tests/vectors/g1-offline-search-fixed.json"
+          "$<TARGET_FILE:test_stop_aware_adapter_core>" "$<TARGET_FILE:test_stage10_batch_fake_helper>"
+          "${stage10_guard}")
+      set_tests_properties(stop_aware_adapter_core_kat PROPERTIES TIMEOUT 120)
+    endif()
     add_test(NAME stage10_timing_audit_contract
       COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_stage10_timing_audit.py")
     set_tests_properties(stage10_timing_audit_contract PROPERTIES TIMEOUT 10)

@@ -12,6 +12,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <vector>
 
 std::atomic<std::uint64_t>* generation_during_recheck = nullptr;
 
@@ -236,6 +237,43 @@ void generation_change_during_parent_recheck_is_discarded(
   std::filesystem::remove(counter, ignored);
 }
 
+void cpu_mock_ipc_benchmark(const std::filesystem::path& helper, int argc, char** argv) {
+  pepepow::CpuWorkerPool cpu(1U);
+  const auto counter = counter_path();
+  std::vector<double> wall, wait, residual;
+  {
+    pepepow::PersistentCudaSearchEngine engine(
+        cpu, options_for(helper, counter, argc, argv, false, false));
+    for (unsigned i = 0; i < 63; ++i) {
+      pepepow::CudaSearchProcessTimings timings;
+      const auto start = pepepow::SearchClock::now();
+      const auto result = engine.search(work_for(100U + i), start + 5s, nullptr, nullptr, &timings);
+      const auto elapsed = std::chrono::duration<double, std::micro>(pepepow::SearchClock::now() - start).count();
+      require(result.status == pepepow::SearchStatus::Found && result.candidate &&
+                  result.candidate->nonce == 100U + i && elapsed >= timings.cuda_child_wait_us,
+              "mock IPC benchmark failed or timing bounds invalid");
+      if (i >= 3) {
+        wall.push_back(elapsed);
+        wait.push_back(static_cast<double>(timings.cuda_child_wait_us));
+        residual.push_back(elapsed - timings.cuda_child_wait_us);
+      }
+    }
+    (void)engine.shutdown_with_timings();
+  }
+  std::error_code ignored;
+  std::filesystem::remove(counter, ignored);
+  const auto stats = [](std::vector<double> values) {
+    std::sort(values.begin(), values.end());
+    const auto n = values.size();
+    std::cout << "{\"median\":" << (values[(n - 1) / 2] + values[n / 2]) / 2
+              << ",\"p95\":" << values[(95 * n + 99) / 100 - 1]
+              << ",\"max\":" << values.back() << '}';
+  };
+  std::cout << "{\"samples\":" << wall.size() << ",\"wall_us\":"; stats(wall);
+  std::cout << ",\"child_wait_us\":"; stats(wait);
+  std::cout << ",\"outside_child_wait_us\":"; stats(residual); std::cout << "}\n";
+}
+
 void native_cuda_child_adapter_roundtrip(
     const std::filesystem::path& engine_path,
     const std::filesystem::path& oracle_path) {
@@ -268,6 +306,10 @@ void native_cuda_child_adapter_roundtrip(
 int main(int argc, char** argv) {
   try {
     require(argc >= 2, "test requires the fake persistent engine path");
+    if (argc == 4 && std::string(argv[3]) == "--cpu-bench") {
+      cpu_mock_ipc_benchmark(argv[1], argc, argv);
+      return 0;
+    }
     search_deadline_policy_keeps_parent_managed_requests_open();
     const std::filesystem::path fake_engine(argv[1]);
     const auto reuse_counter = counter_path();

@@ -1,0 +1,172 @@
+{
+  "scope": "Real persistent IPC session with CPU fake child and synthetic zero digest; no CUDA",
+  "baseline_commit": "c0b946550c6ca3bfee37657d8bedc77ad27ff6a8",
+  "source_sha256": {
+    "include\\pepepow\\cuda_persistent_search_engine.hpp": "7c4b4edf1f69cc807d68e03ca879bc56cbafc1af5166e9ba5147ed6905dc73dd",
+    "tests\\test_cuda_persistent_search_engine.cpp": "5072d3c3f1fd382a2ed1f7d3f8ba1b867196074a2592ee5b6828f82882f59305",
+    "src\\cuda_engine_ipc_process.cpp": "b6e397db28a40476c8745d898b78f815572d4905675525ac54e3f46d0bd0af69",
+    "src\\cuda_engine_ipc_session.cpp": "f0c6ed7f33b4368785a2322eb4e8f8cdb91b9eedf52f2d7abf7c72e5eb29df65",
+    "tests\\fake_cuda_persistent_engine.cpp": "0b5921957686b4e14759b9fc2be47ca6cbc6a056fde9668f579a097ecc5c2324"
+  },
+  "binary_sha256": {
+    "build\\stage10-20261226\\windows\\test_stage10_adapter_lifecycle.exe": "4e6c3f21b0ececc5634c3164a62c1ffcdb0519414a335a831103fc86dddd8485",
+    "build\\stage10-20261226\\windows\\test_stop_aware_adapter_lifecycle.exe": "7a2453256bf51a7af40fea5563f9f297522b2712d93c4f8f12308ebb2fbc01b7",
+    "build\\stage10-20261226\\windows\\test_stage10_batch_fake_helper.exe": "d4cba36d76274a8e29652990fef72598be7b85834a04e4ed609a04416995a7e7",
+    "build\\stage10-20261226\\linux\\test_stage10_adapter_lifecycle": "a367e023138903f8c19c2ac35496f1652e9fb75443ee1f4e0248876e12754a59",
+    "build\\stage10-20261226\\linux\\test_stop_aware_adapter_lifecycle": "9a503fc788a89bbe0602ca130297724176bc9e80c74436f3a82dad251d371fd7",
+    "build\\stage10-20261226\\linux\\test_stage10_batch_fake_helper": "cb3c80b115108fba3e481ad407fc67170b83881fd5c2b164316c6ff646455f45",
+    "build\\stage10-20261226\\linux\\pepepow-v014-ipc-child-guard": "b3a7db1344fb3887cb8620b090b37a1a91f427cd81b47e00be0e61b48a6f4635"
+  },
+  "build": "CMake Release with PEPEPOW_WATCHER_LIFECYCLE_RESEARCH=ON; aware target defines PEPEPOW_RESEARCH_STOP_AWARE_WATCH",
+  "compilers": {
+    "windows": "MSYS2 GCC 16.2.0",
+    "wsl": "Ubuntu GCC 13.3.0"
+  },
+  "method": "Two reversed pairs per platform, 3 warmup requests then 60 measured requests per process. Wall and child-wait use steady clock; residual is per-request wall minus child wait.",
+  "runs": {
+    "windows-0-aware.json": {
+      "samples": 60,
+      "wall_us": {
+        "median": 131.4,
+        "p95": 146.7,
+        "max": 158.1
+      },
+      "child_wait_us": {
+        "median": 63,
+        "p95": 74,
+        "max": 78
+      },
+      "outside_child_wait_us": {
+        "median": 68.15,
+        "p95": 79.9,
+        "max": 80.7
+      }
+    },
+    "windows-0-sleep.json": {
+      "samples": 60,
+      "wall_us": {
+        "median": 15850.6,
+        "p95": 16097.8,
+        "max": 16218.3
+      },
+      "child_wait_us": {
+        "median": 108.5,
+        "p95": 148,
+        "max": 156
+      },
+      "outside_child_wait_us": {
+        "median": 15740.7,
+        "p95": 16015.5,
+        "max": 16149.3
+      }
+    },
+    "windows-1-aware.json": {
+      "samples": 60,
+      "wall_us": {
+        "median": 128.1,
+        "p95": 143,
+        "max": 146.8
+      },
+      "child_wait_us": {
+        "median": 61,
+        "p95": 69,
+        "max": 84
+      },
+      "outside_child_wait_us": {
+        "median": 68.15,
+        "p95": 79.6,
+        "max": 80.5
+      }
+    },
+    "windows-1-sleep.json": {
+      "samples": 60,
+      "wall_us": {
+        "median": 15891.8,
+        "p95": 16127.8,
+        "max": 16336
+      },
+      "child_wait_us": {
+        "median": 98.5,
+        "p95": 147,
+        "max": 178
+      },
+      "outside_child_wait_us": {
+        "median": 15783.3,
+        "p95": 16045.1,
+        "max": 16253
+      }
+    },
+    "wsl-0-aware.json": {
+      "samples": 60,
+      "wall_us": {
+        "median": 200.894,
+        "p95": 225.307,
+        "max": 239.968
+      },
+      "child_wait_us": {
+        "median": 130,
+        "p95": 152,
+        "max": 166
+      },
+      "outside_child_wait_us": {
+        "median": 69.566,
+        "p95": 77.139,
+        "max": 109.968
+      }
+    },
+    "wsl-0-sleep.json": {
+      "samples": 60,
+      "wall_us": {
+        "median": 2233.02,
+        "p95": 2278.61,
+        "max": 2296.54
+      },
+      "child_wait_us": {
+        "median": 128,
+        "p95": 178,
+        "max": 200
+      },
+      "outside_child_wait_us": {
+        "median": 2086.9,
+        "p95": 2152.55,
+        "max": 2176.54
+      }
+    },
+    "wsl-1-aware.json": {
+      "samples": 60,
+      "wall_us": {
+        "median": 202.329,
+        "p95": 254.777,
+        "max": 277.19
+      },
+      "child_wait_us": {
+        "median": 133,
+        "p95": 146,
+        "max": 186
+      },
+      "outside_child_wait_us": {
+        "median": 68.3015,
+        "p95": 109.17,
+        "max": 134.032
+      }
+    },
+    "wsl-1-sleep.json": {
+      "samples": 60,
+      "wall_us": {
+        "median": 2234.35,
+        "p95": 2297.86,
+        "max": 2348.85
+      },
+      "child_wait_us": {
+        "median": 136.5,
+        "p95": 192,
+        "max": 254
+      },
+      "outside_child_wait_us": {
+        "median": 2075.83,
+        "p95": 2158.86,
+        "max": 2200.85
+      }
+    }
+  }
+}

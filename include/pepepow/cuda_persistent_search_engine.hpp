@@ -6,6 +6,10 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#if defined(PEPEPOW_RESEARCH_STOP_AWARE_WATCH)
+#include <condition_variable>
+#include <mutex>
+#endif
 #include <cstdint>
 #include <stop_token>
 #include <string>
@@ -86,6 +90,12 @@ class PersistentCudaSearchEngine final : public ICudaSearchEngine {
       std::atomic_bool completed{false};
       std::atomic_bool cancellation_watch_stopped_session{false};
       std::jthread cancellation_watch([&](std::stop_token stop) {
+#if defined(PEPEPOW_RESEARCH_STOP_AWARE_WATCH)
+        // Research-only: stop wakes the wait immediately. External cancellation
+        // and deadlines retain the same polling interval.
+        std::mutex wait_mutex;
+        std::condition_variable_any wake;
+#endif
         while (!stop.stop_requested() &&
                !completed.load(std::memory_order_acquire)) {
           const bool requested = cancel && cancel->load(std::memory_order_acquire);
@@ -107,7 +117,12 @@ class PersistentCudaSearchEngine final : public ICudaSearchEngine {
             }
             return;
           }
+#if defined(PEPEPOW_RESEARCH_STOP_AWARE_WATCH)
+          std::unique_lock lock(wait_mutex);
+          wake.wait_for(lock, stop, std::chrono::milliseconds(2), [] { return false; });
+#else
           std::this_thread::sleep_for(std::chrono::milliseconds(2));
+#endif
         }
       });
 

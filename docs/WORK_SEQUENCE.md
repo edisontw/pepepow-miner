@@ -784,3 +784,26 @@ cancel still uses polling. The candidate merits a separate opt-in integration
 experiment with the real CPU mock IPC adapter and stress tests. Production
 code, defaults and consensus remain unchanged. GPU acceptance and Stage 7
 remain NO-GO.
+
+#### Stage 11 stop-aware IPC follow-up
+
+The `PEPEPOW_RESEARCH_STOP_AWARE_WATCH` compile definition is enabled only
+for the opt-in CPU test targets under `PEPEPOW_WATCHER_LIFECYCLE_RESEARCH`.
+The default adapter retains its sleep loop. The candidate uses a stop-token
+aware condition-variable wait and retains the 2 ms external cancellation
+poll interval. Production defaults and consensus are unchanged.
+
+The real persistent IPC session was exercised with the fake child on Windows
+and WSL. Both variants passed lifecycle tests for cancellation, child error,
+generation changes and recheck fencing. The candidate also passed the pinned
+Core full-digest KAT and corruption checks. No CUDA helper ran.
+
+Two reversed pairs per platform used three warmups and 60 measured requests
+per process. Median mock request wall time was 15.851–15.892 ms with sleep
+and 0.128–0.131 ms with stop-aware wait on Windows. WSL medians were
+2.233–2.234 ms and 0.201–0.202 ms. The [IPC evidence](VALIDATION_EVIDENCE/G4/stop-aware-ipc-cpu-20270102.json)
+records child wait, wall time, residuals, p95, maxima and artifact hashes.
+The residual includes parent handling and join, so it is not a direct join
+measurement. The fake child returns quickly and does not represent GPU work.
+The result supports continued opt-in research. Production throughput and
+long-running cancellation behavior still require separate acceptance.
