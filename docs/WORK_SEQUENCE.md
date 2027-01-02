@@ -807,3 +807,30 @@ The residual includes parent handling and join, so it is not a direct join
 measurement. The fake child returns quickly and does not represent GPU work.
 The result supports continued opt-in research. Production throughput and
 long-running cancellation behavior still require separate acceptance.
+
+#### Stage 11 paired adapter preparation
+
+The optional `PEPEPOW_WATCHER_PAIR_RESEARCH=ON` build adds
+`pepepow-watcher-control-miner` and `pepepow-watcher-candidate-miner`.
+Both use the production adapter and loopback-only endpoint checks. The control
+retains the sleep watcher and the candidate enables the stop-aware watcher.
+Neither changes `pepepow-live-miner` or its defaults. The `--mine --help`
+output identifies each variant.
+
+Windows and WSL targeted CTest passed the paired CLI isolation and plan
+contracts. The CLI test used a fake persistent IPC child and local Stratum
+fixture to exercise replacement and stop-file shutdown. The plan contract
+uses synthetic data to check pairing and reject mismatched identities.
+No CUDA helper or GPU search ran.
+
+The [proposed acceptance entry](../tools/research/gpu_stage11_watcher_acceptance.py)
+requires fresh Owner approval and the existing fail-closed supervisor.
+It compares two reversed 10-second pairs at 256 and 1024, runs a 60-second
+stability profile per variant at 1024, and exercises dense replacement and
+stop at both batches. The separate diagnostic parity phase checks 10,000 full
+digests per larger batch against the pinned oracle. This checks the strict
+helper, while the adapter retains its candidate recheck. The 600-second
+budget includes the 30-second idle preflight and stops owned work at 580
+seconds. Unknown clients, unsafe telemetry and stale submissions stop the
+run. No production gain has been established. Stage 7 and GPU acceptance
+remain NO-GO pending a new approved window and a passing preflight.

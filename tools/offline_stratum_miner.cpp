@@ -493,6 +493,11 @@ bool parse_live_options(int argc, char** argv, Options& options) {
   if (!options.endpoint || options.endpoint->host != "127.0.0.1" ||
       (options.fallback_endpoint && options.fallback_endpoint->host != "127.0.0.1")) return false;
 #endif
+#ifdef PEPEPOW_WATCHER_PAIR_RESEARCH
+  // The paired binaries may only contact the local acceptance fixture.
+  if (!options.endpoint || options.endpoint->host != "127.0.0.1" ||
+      (options.fallback_endpoint && options.fallback_endpoint->host != "127.0.0.1")) return false;
+#endif
   return true;
 }
 #endif
@@ -1854,6 +1859,14 @@ int main(int argc, char** argv) {
                  "including fallback endpoints. Use a local mock server.\n"
                  "Run --mine with explicit login, mode, threads and limits. "
                  "No public endpoint is accepted.\n";
+#elif defined(PEPEPOW_WATCHER_PAIR_RESEARCH)
+    std::cout << "\nWatcher comparison research mode accepts only "
+                 "stratum+tcp://127.0.0.1:PORT, including fallback endpoints.\n";
+#ifdef PEPEPOW_RESEARCH_STOP_AWARE_WATCH
+    std::cout << "Watcher variant: stop-aware\n";
+#else
+    std::cout << "Watcher variant: sleep-control\n";
+#endif
 #else
 #ifdef PEPEPOW_ENABLE_CUDA_PROCESS_SEARCH
     std::cout << "\nExplicit live mode (public TCP only; no TLS):\n"

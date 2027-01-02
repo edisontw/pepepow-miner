@@ -113,11 +113,12 @@ jobs:
             -DPEPEPOW_CORE_SOURCE_DIR="$GITHUB_WORKSPACE/core" \
             -DPEPEPOW_CORE_EXPECTED_SHA=bc08108ceccd957c79040dc7fedc1d56d8d47f97 \
             -DPEPEPOW_NATIVE_STRATUM_SEARCH=ON \
-            -DPEPEPOW_ENABLE_LIVE_POOL_MINER=ON
+            -DPEPEPOW_ENABLE_LIVE_POOL_MINER=ON \
+            -DPEPEPOW_WATCHER_PAIR_RESEARCH=ON
       - name: Build and link real Core reference
         run: cmake --build build --config Release --parallel 2
       - name: Run native CPU Stratum and loopback integration tests
-        run: ctest --test-dir build --output-on-failure -R 'native_stratum_search|offline_stratum_miner_loopback|cuda_search_process_contract|live_pool_miner_loopback|live_pool_miner_cuda_product_loopback'
+        run: ctest --test-dir build --output-on-failure -R 'native_stratum_search|offline_stratum_miner_loopback|cuda_search_process_contract|live_pool_miner_loopback|live_pool_miner_cuda_product_loopback|watcher_pair_'
       - name: Check reference executable exists without invoking hashing
         run: test -x build/pepepow-kat
       - name: Execute real reference binary and verify invalid-input exit codes

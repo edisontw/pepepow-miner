@@ -14,6 +14,7 @@ option(PEPEPOW_SESSION_WAIT_RESEARCH "Build the loopback-only completion-wait re
 option(PEPEPOW_SESSION_SOCKET_EVENT_RESEARCH "Build the Windows loopback socket-event research miner" OFF)
 option(PEPEPOW_STAGE9_BATCH_RESEARCH "Build the Windows loopback fixed-batch research miner" OFF)
 option(PEPEPOW_WATCHER_LIFECYCLE_RESEARCH "Build the CPU-only watcher lifecycle experiment" OFF)
+option(PEPEPOW_WATCHER_PAIR_RESEARCH "Build loopback-only watcher comparison miners" OFF)
 set(PEPEPOW_REFERENCE_LIBRARY "" CACHE FILEPATH "Reviewed library exporting hoohashv110")
 set(PEPEPOW_CORE_SOURCE_DIR "" CACHE PATH "Pinned external PePe-core checkout root (not vendored)")
 set(PEPEPOW_CORE_EXPECTED_SHA "" CACHE STRING "Full 40-hex reviewed Core commit SHA (required with source checkout)")
@@ -34,6 +35,9 @@ if(PEPEPOW_ENABLE_LIVE_POOL_MINER AND NOT PEPEPOW_NATIVE_STRATUM_SEARCH)
 endif()
 if(PEPEPOW_SESSION_WAIT_RESEARCH AND NOT PEPEPOW_ENABLE_LIVE_POOL_MINER)
   message(FATAL_ERROR "Session wait research requires the native live miner build")
+endif()
+if(PEPEPOW_WATCHER_PAIR_RESEARCH AND NOT PEPEPOW_ENABLE_LIVE_POOL_MINER)
+  message(FATAL_ERROR "Watcher pair research requires the native live miner build")
 endif()
 if(PEPEPOW_SESSION_SOCKET_EVENT_RESEARCH AND (NOT WIN32 OR NOT PEPEPOW_ENABLE_LIVE_POOL_MINER))
   message(FATAL_ERROR "Socket event research requires Windows and the native live miner build")
@@ -240,6 +244,33 @@ if(PEPEPOW_NATIVE_STRATUM_SEARCH)
       target_compile_options(pepepow-live-miner PRIVATE -Wall -Wextra -Werror -pedantic)
     endif()
 
+    if(PEPEPOW_WATCHER_PAIR_RESEARCH)
+      foreach(variant IN ITEMS control candidate)
+        set(target pepepow-watcher-${variant}-miner)
+        add_executable(${target}
+          tools/offline_stratum_miner.cpp tools/cpu_benchmark.cpp
+          src/cuda_engine_ipc_process.cpp src/cuda_engine_ipc_session.cpp)
+        target_compile_features(${target} PRIVATE cxx_std_20)
+        target_compile_definitions(${target} PRIVATE
+          PEPEPOW_ENABLE_LIVE_POOL_MINER=1 PEPEPOW_ENABLE_CUDA_PROCESS_SEARCH=1
+          PEPEPOW_WATCHER_PAIR_RESEARCH=1)
+        if(variant STREQUAL "candidate")
+          target_compile_definitions(${target} PRIVATE PEPEPOW_RESEARCH_STOP_AWARE_WATCH=1)
+        endif()
+        target_include_directories(${target} PRIVATE include)
+        target_link_libraries(${target} PRIVATE
+          pepepow_core_reference OpenSSL::Crypto Threads::Threads)
+        if(WIN32)
+          target_link_libraries(${target} PRIVATE ws2_32 psapi)
+        endif()
+        if(MSVC)
+          target_compile_options(${target} PRIVATE /W4 /WX)
+        else()
+          target_compile_options(${target} PRIVATE -Wall -Wextra -Werror -pedantic)
+        endif()
+      endforeach()
+    endif()
+
     if(PEPEPOW_SESSION_WAIT_RESEARCH)
       add_executable(pepepow-session-wait-research-miner
         tools/offline_stratum_miner.cpp tools/cpu_benchmark.cpp
@@ -328,6 +359,19 @@ if(PEPEPOW_NATIVE_STRATUM_SEARCH)
       set(stage10_guard "unused-on-windows")
     else()
       set(stage10_guard "$<TARGET_FILE:pepepow-v014-ipc-child-guard>")
+    endif()
+    if(PEPEPOW_WATCHER_PAIR_RESEARCH)
+      add_test(NAME watcher_pair_cli_isolation
+        COMMAND "${Python3_EXECUTABLE}" -B
+          "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_watcher_pair_cli.py"
+          "$<TARGET_FILE:pepepow-watcher-control-miner>"
+          "$<TARGET_FILE:pepepow-watcher-candidate-miner>"
+          "$<TARGET_FILE:test_stage10_batch_fake_helper>" "${stage10_guard}")
+      set_tests_properties(watcher_pair_cli_isolation PROPERTIES TIMEOUT 45)
+      add_test(NAME watcher_pair_plan_contract
+        COMMAND "${Python3_EXECUTABLE}" -B
+          "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_stage11_watcher_acceptance.py")
+      set_tests_properties(watcher_pair_plan_contract PROPERTIES TIMEOUT 15)
     endif()
     add_test(NAME stage10_batch_adapter_core_kat
       COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_stage10_adapter_core.py"
